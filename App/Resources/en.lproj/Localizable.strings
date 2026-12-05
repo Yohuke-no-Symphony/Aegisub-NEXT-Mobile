@@ -471,6 +471,10 @@
 "无" = "None";
 "连接" = "Connect";
 "授权工程文件夹" = "Authorize project folder";
+"授权工程文件夹？" = "Allow access to the project folder?";
+"选择文件夹" = "Choose folder";
+"稍后" = "Not now";
+"选择「%@」，以便读取工程引用的视频、图片和字体。" = "Select “%@” to let AegiNext read the project’s videos, images, and fonts.";
 "请选择工程文件夹以读取「%@」。" = "Select the project folder to access “%@”.";
 "无法读取工程文件夹中的「%@」。" = "Couldn’t read “%@” in the project folder.";
 "导入字幕" = "Import Subtitles";

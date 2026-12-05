@@ -15,6 +15,7 @@ final class WorkbenchSession {
     var sceneTool: SceneCanvasTool = .inactive
     var sceneRangeID: String?
     var errorMessage: String?
+    var projectDirectoryToAuthorize: URL?
     let media = MediaSession()
     var clipTrackState = ClipTrackWorkspace()
     private(set) var isSavingProject = false
@@ -225,6 +226,7 @@ final class WorkbenchSession {
 
     func prioritizeExplicitOpen() {
         automaticRestoreHandled = true
+        projectDirectoryToAuthorize = nil
         openingProjectURL = nil
         projectGeneration = UUID()
         mediaGeneration = UUID()
@@ -240,6 +242,12 @@ final class WorkbenchSession {
         [projectAccessNeedsRenewal ? nil : projectURL, openingProjectURL].compactMap { $0 }.contains {
             WorkbenchProjectStorage.sameLocation($0, url)
         }
+    }
+
+    func offerProjectDirectoryAuthorization(for url: URL) {
+        guard projectDirectoryGrant == nil, !projectAccessNeedsRenewal, let projectURL,
+              WorkbenchProjectStorage.sameLocation(projectURL, url) else { return }
+        projectDirectoryToAuthorize = projectURL.deletingLastPathComponent()
     }
 
     func begin(windowID: String) async {
@@ -330,7 +338,10 @@ final class WorkbenchSession {
             _ = try replacement.open(bytes)
             let state = try replacement.state(library: libraryDirectory)
             activate(replacement, state: state, url: url, directory: directoryAccess)
-            if !isRestoring { clearRecovery() }
+            if !isRestoring {
+                clearRecovery()
+                offerProjectDirectoryAuthorization(for: url)
+            }
             storeProjectBookmark(url)
             cacheSavedProject(bytes)
             let time = restorePosition(restore)
@@ -396,6 +407,7 @@ final class WorkbenchSession {
             storeProjectBookmark(url)
             cacheSavedProject(bytes)
             projectAccessNeedsRenewal = false
+            offerProjectDirectoryAuthorization(for: url)
             previewRevision &+= 1
             await openReferencedMedia(generation: generation, restoreTime: position)
         } catch {
@@ -498,6 +510,7 @@ final class WorkbenchSession {
         guard let projectURL else { return }
         storeProjectBookmark(projectURL)
         let position = projectTime
+        if let snapshot { refresh(snapshot) }
         await openReferencedMedia(generation: projectGeneration, restoreTime: position)
     }
 
@@ -1069,6 +1082,7 @@ final class WorkbenchSession {
     }
 
     private func setProjectDirectoryGrant(_ url: URL?) {
+        projectDirectoryToAuthorize = nil
         projectDirectoryGrant = url
         projectFolderScope = url.map(ScopedFileAccess.init)
     }

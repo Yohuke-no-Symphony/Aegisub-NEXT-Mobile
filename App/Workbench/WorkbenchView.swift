@@ -151,6 +151,15 @@ struct WorkbenchView: View {
                 Task { await session.resumeExplicitOpenFallback(windowID: windowID) }
             }
         }
+        .alert("授权工程文件夹？", isPresented: Binding(
+            get: { session.projectDirectoryToAuthorize != nil },
+            set: { if !$0 { session.projectDirectoryToAuthorize = nil } }
+        ), presenting: session.projectDirectoryToAuthorize) { _ in
+            Button("选择文件夹") { showImport(.projectDirectory) }
+            Button("稍后", role: .cancel) {}
+        } message: { directory in
+            Text("选择「\(directory.lastPathComponent)」，以便读取工程引用的视频、图片和字体。")
+        }
         .alert("AegiNext", isPresented: Binding(
             get: { session.errorMessage != nil },
             set: { if !$0 { session.errorMessage = nil } }
@@ -269,7 +278,7 @@ struct WorkbenchView: View {
     private var shortcutBindings: [MobileShortcut: MobileShortcutKey] {
         guard !session.isSavingProject, sheet == nil, !showingImporter, pendingSwitch == nil,
               saveDestination == nil, projectMerge == nil, mediaRelink == nil, subtitleImportReview == nil,
-              session.errorMessage == nil else { return [:] }
+              session.errorMessage == nil, session.projectDirectoryToAuthorize == nil else { return [:] }
         var commands: [MobileShortcut] = [.newProject, .openProject, .mergeProject, .importSubtitles, .openMedia,
                                           .saveProject, .saveProjectAs, .settings, .exportSubtitles, .exportVideo]
         if session.snapshot?.canUndo == true { commands.append(.undo) }
@@ -411,14 +420,16 @@ struct WorkbenchView: View {
             Task { await session.reauthorizeProject(url) }
             return
         }
-        guard !session.matchesOpenProject(url) else { return }
-        session.prioritizeExplicitOpen()
+        if !session.matchesOpenProject(url) { session.prioritizeExplicitOpen() }
         switchProject(.open(url))
     }
 
     private func switchProject(_ request: ProjectSwitch) {
         guard !session.isSavingProject else { return }
-        if case .open(let url) = request, session.matchesOpenProject(url) { return }
+        if case .open(let url) = request, session.matchesOpenProject(url) {
+            session.offerProjectDirectoryAuthorization(for: url)
+            return
+        }
         if session.containsUnsavedWork || (session.projectURL == nil && session.hasPendingRecovery) {
             pendingSwitch = request
         } else {
