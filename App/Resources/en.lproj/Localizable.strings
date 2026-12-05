@@ -10,7 +10,6 @@
 "上方" = "Top";
 "上移" = "Move up";
 "下一帧" = "Next frame";
-"下一条" = "Next subtitle";
 "下划线" = "Underline";
 "下方" = "Bottom";
 "下移" = "Move down";
@@ -375,6 +374,10 @@
 "试听入点前" = "Audition before in point";
 "试听出点后" = "Audition after out point";
 "试听当前字幕" = "Audition current subtitle";
+"试听字幕开头" = "Audition subtitle beginning";
+"试听字幕结尾" = "Audition subtitle ending";
+"定位到片段起点" = "Seek to clip start";
+"定位到片段终点" = "Seek to clip end";
 "该快捷键已分配给其他命令。" = "This shortcut is already assigned to another command.";
 "语言" = "Language";
 "语谱" = "Spectrogram";
@@ -453,6 +456,7 @@
 "启用轨道" = "Enable Track";
 "轨道已禁用" = "Track Disabled";
 "删除轨道" = "Delete Track";
+"删除片段" = "Delete Clips";
 "管理当前轨道" = "Manage Current Track";
 "「%@」包含 %lld 个片段，删除时会一并移除。" = "“%@” contains %lld clips. Deleting the track also deletes its clips.";
 "轨道片段数已经改变，请重新确认删除。" = "The number of clips has changed. Review the track before deleting it.";
@@ -574,3 +578,5 @@
 "App 退出前分析中断，请重新发起分析。" = "Analysis was interrupted when the app exited. Start the analysis again.";
 "候选 %lld · %@" = "Candidate %lld · %@";
 "工程引用的图片" = "Linked Images in the Project";
+"后退五秒" = "Back five seconds";
+"前进五秒" = "Forward five seconds";

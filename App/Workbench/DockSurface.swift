@@ -42,8 +42,16 @@ struct DockSurface: View {
                     .background(WorkbenchTheme.inset)
                     Divider().overlay(WorkbenchTheme.separator)
                 }
-                content(active)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Group {
+                    if active == .timeline {
+                        content(active)
+                            .environment(\.dockHeaderMenu, AnyView(panelActions(active, group: id)))
+                    } else {
+                        content(active)
+                            .contextMenu { panelActions(active, group: id) }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(WorkbenchTheme.panel)
             .clipShape(.rect(cornerRadius: 11))
@@ -52,9 +60,6 @@ struct DockSurface: View {
                 guard let raw = items.first, let panel = WorkbenchPanel(rawValue: raw) else { return false }
                 root = root.docking(panel, at: id, placement: .tab)
                 return true
-            }
-            .contextMenu {
-                panelActions(active, group: id)
             }
         }
     }

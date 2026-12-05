@@ -33,19 +33,20 @@ struct TimelineViewportState {
         return (increments.first(where: { $0 * decade >= minimum }) ?? 10) * decade
     }
 
-    static func snapped(_ time: Double, to points: [Double], tolerance: Double) -> Double? {
+    static func snapped<Point>(_ time: Double, to points: [Point], tolerance: Double,
+                               seconds: (Point) -> Double) -> Point? {
         var low = 0
         var high = points.count
         while low < high {
             let middle = (low + high) / 2
-            if points[middle] < time {
+            if seconds(points[middle]) < time {
                 low = middle + 1
             } else {
                 high = middle
             }
         }
         return [low - 1, low].filter(points.indices.contains).map { points[$0] }
-            .filter { abs($0 - time) <= tolerance }
-            .min { abs($0 - time) < abs($1 - time) }
+            .filter { abs(seconds($0) - time) <= tolerance }
+            .min { abs(seconds($0) - time) < abs(seconds($1) - time) }
     }
 }

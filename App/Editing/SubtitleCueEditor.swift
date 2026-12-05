@@ -28,7 +28,7 @@ struct SubtitleCueEditor: View {
             AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
         HStack(alignment: .top, spacing: 6) {
             selectionButton
-                .padding(.top, editing ? 6 : 3)
+                .padding(.top, 3)
             rowLayout {
                 metadata
                 textEditor
@@ -98,19 +98,17 @@ struct SubtitleCueEditor: View {
     @ViewBuilder
     private var textEditor: some View {
         if editing {
-            TextKitSelectionEditor(
-                value: Binding(get: { session.draftText(for: cue) }, set: { session.setDraftText($0, for: cue) }),
-                selection: $textSelection,
-                accessibilityID: "subtitles.text", onEnd: endEditing, onAdvance: advance, requestFocus: focus
-            )
-            .frame(height: rowHeight)
+            subtitleLabel.hidden()
+                .overlay {
+                    TextKitSelectionEditor(
+                        value: Binding(get: { session.draftText(for: cue) }, set: { session.setDraftText($0, for: cue) }),
+                        selection: $textSelection, isInline: true,
+                        accessibilityID: "subtitles.text", onEnd: endEditing, onAdvance: advance, requestFocus: focus
+                    )
+                }
         } else {
             Button(action: beginEditing) {
-                Text(session.draftText(for: cue).isEmpty ? "空字幕" : session.draftText(for: cue))
-                    .font(.subheadline)
-                    .foregroundStyle(session.draftText(for: cue).isEmpty ? .secondary : .primary)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, minHeight: 27, alignment: .leading)
+                subtitleLabel
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -119,9 +117,15 @@ struct SubtitleCueEditor: View {
         }
     }
 
-    private var rowHeight: CGFloat {
-        let count = session.draftText(for: cue).split(separator: "\n", omittingEmptySubsequences: false).count
-        return CGFloat(18 + min(3, max(1, count)) * 20)
+    private var subtitleLabel: some View {
+        let text = session.draftText(for: cue)
+        return Text(text.isEmpty ? "空字幕" : text)
+            .font(.subheadline)
+            .foregroundStyle(text.isEmpty ? .secondary : .primary)
+            .lineLimit(3)
+            .padding(.horizontal, TextKitSelectionEditor.inlineTextInsets.left)
+            .padding(.vertical, TextKitSelectionEditor.inlineTextInsets.top)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
     }
 
     private func timing(_ label: String, key: WritableKeyPath<CueTimingDraft, String>, field: TimingField) -> some View {

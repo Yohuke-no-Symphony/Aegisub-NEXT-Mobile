@@ -1,6 +1,19 @@
 import Foundation
 
 extension WorkbenchSession {
+    var canAuditionSubtitle: Bool {
+        guard let cue else { return false }
+        return !isSavingProject && selectedSceneLayerID == cue.layerId && media.hasAudio && media.duration > 0
+    }
+
+    func auditionSubtitle(_ command: MobileShortcut) {
+        guard canAuditionSubtitle, let cue,
+              let range = command.auditionRange(start: cue.start.seconds, end: cue.end.seconds, origin: playbackOffset,
+                                                duration: media.duration, milliseconds: MobileSettings.shared.auditionMilliseconds),
+              commitSubtitleDraft(cue) else { return }
+        media.audition(from: range.lowerBound, to: range.upperBound)
+    }
+
     func splitSubtitle(_ cue: SubtitleCue) {
         let time = projectTime
         guard time > cue.start.seconds, time < cue.end.seconds else {
@@ -70,5 +83,32 @@ extension WorkbenchSession {
         guard perform(change) else { return false }
         setDraftText(cue.text, for: cue)
         return true
+    }
+}
+
+extension MobileShortcut {
+    func auditionRange(start: Double, end: Double, origin: Double, duration: Double, milliseconds: Int) -> Range<Double>? {
+        let length = Double(milliseconds) / 1000
+        var from = start + origin
+        var to = end + origin
+        switch self {
+        case .auditionBeforeSubtitle:
+            to = from
+            from -= length
+        case .auditionAfterSubtitle:
+            from = to
+            to += length
+        case .auditionSubtitleBegin:
+            to = min(to, from + length)
+        case .auditionSubtitleEnd:
+            from = max(from, to - length)
+        case .auditionSubtitle:
+            break
+        default:
+            return nil
+        }
+        from = max(0, origin, from)
+        to = min(duration, to)
+        return from < to ? from..<to : nil
     }
 }

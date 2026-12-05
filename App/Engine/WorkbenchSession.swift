@@ -528,11 +528,15 @@ final class WorkbenchSession {
 
     func addCue(start: Double? = nil, end: Double? = nil, text: String = "") {
         let begin = max(0, start ?? projectTime)
+        addCue(start: MediaTimestamp(seconds: begin), end: MediaTimestamp(seconds: end ?? begin + 2), text: text)
+    }
+
+    func addCue(start: MediaTimestamp, end: MediaTimestamp, text: String = "") {
         var command = EngineCommand(kind: "appendCue")
         command.trackId = track?.id
         command.text = text
-        command.start = MediaTimestamp(seconds: begin)
-        command.end = MediaTimestamp(seconds: end ?? begin + 2)
+        command.start = start
+        command.end = end
         let previous = Set(track?.cues.map(\.id) ?? [])
         if perform(command), let created = track?.cues.first(where: { !previous.contains($0.id) }) {
             sceneLayerID = nil

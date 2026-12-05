@@ -10,6 +10,7 @@ final class MobileSettings {
     private let store: UserDefaults
     private var imported: SettingsPackage.Contents?
     private var overrides: [String: SettingsJSON] = [:]
+    private(set) var shortcutRows: [SettingsJSON] = []
     private var localPresets: [MobileVideoPreset] = []
     private(set) var transferInProgress = false
 
@@ -42,6 +43,7 @@ final class MobileSettings {
             localPresets = (try? JSONDecoder().decode([MobileVideoPreset].self, from: data)) ?? []
         }
         if FileManager.default.fileExists(atPath: source.path) { imported = try? SettingsPackage.inspect(source) }
+        refreshShortcutRows()
     }
 
     var appearance: Appearance {
@@ -167,6 +169,7 @@ final class MobileSettings {
         let incoming = try await SettingsPackage.importFile(url, to: source)
         imported = incoming
         overrides = [:]
+        refreshShortcutRows()
         persistOverrides()
     }
 
@@ -197,12 +200,26 @@ final class MobileSettings {
 
     func set(_ path: String, _ value: SettingsJSON) {
         overrides[path] = value
+        if path == "ShortcutBindings" { refreshShortcutRows() }
         persistOverrides()
     }
 
     func reset(_ path: String) {
         overrides[path] = nil
+        if path == "ShortcutBindings" { refreshShortcutRows() }
         persistOverrides()
+    }
+
+    private func refreshShortcutRows() {
+        let desktop = imported?.preferences["ShortcutBindings"]?.elements
+        let local = overrides["ShortcutBindings"]?.elements
+        let originalDesktopRows = desktop ?? (FileManager.default.fileExists(atPath: source.path) ? nil : [])
+        shortcutRows = MobileShortcutMigration.resolve(local ?? desktop ?? Self.defaultShortcutRows,
+                                                       defaults: Self.defaultShortcutRows,
+                                                       originalDesktopRows: local == nil ? nil : originalDesktopRows)
+        if let local, local != shortcutRows {
+            overrides["ShortcutBindings"] = .array(shortcutRows)
+        }
     }
 
     private func persistOverrides() {

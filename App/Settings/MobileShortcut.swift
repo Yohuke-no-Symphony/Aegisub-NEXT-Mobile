@@ -1,26 +1,34 @@
 import SwiftUI
 
 enum MobileShortcut: Int, CaseIterable, Identifiable {
-    case newProject = 0, openProject, saveProject, saveProjectAs, openMedia
-    case exportSubtitles = 6, undo, redo, settings, play, previousFrame, nextFrame
+    case newProject = 0, openProject, saveProject, saveProjectAs, openMedia, importSubtitles
+    case exportSubtitles = 6, undo, redo, settings, play, seekBackward, seekForward
     case addSubtitle = 15, deleteSubtitle, splitSubtitle, mergeSubtitle, exportVideo
-    case subtitleDetails = 32
+    case subtitleDetails = 34
     case copyClips = 39, pasteClips
+    case auditionBeforeSubtitle, auditionAfterSubtitle, auditionSubtitleBegin, auditionSubtitle
+    case mergeProject = 48
+    case seekClipStart = 49, seekClipEnd
+    case auditionSubtitleEnd = 64, previousFrame, nextFrame
 
     var id: Self { self }
 
-    var title: LocalizedStringKey {
+    var title: LocalizedStringResource {
         switch self {
         case .newProject: "新建工程"
         case .openProject: "打开工程"
+        case .mergeProject: "合并工程"
         case .saveProject: "保存工程"
         case .saveProjectAs: "另存为"
         case .openMedia: "打开媒体"
+        case .importSubtitles: "导入字幕"
         case .exportSubtitles: "字幕导出"
         case .undo: "撤销"
         case .redo: "重做"
         case .settings: "设置"
         case .play: "播放／暂停"
+        case .seekBackward: "后退五秒"
+        case .seekForward: "前进五秒"
         case .previousFrame: "上一帧"
         case .nextFrame: "下一帧"
         case .addSubtitle: "添加字幕"
@@ -31,6 +39,13 @@ enum MobileShortcut: Int, CaseIterable, Identifiable {
         case .subtitleDetails: "字幕详情"
         case .copyClips: "复制片段"
         case .pasteClips: "粘贴片段"
+        case .auditionBeforeSubtitle: "试听入点前"
+        case .auditionAfterSubtitle: "试听出点后"
+        case .auditionSubtitleBegin: "试听字幕开头"
+        case .auditionSubtitle: "试听当前字幕"
+        case .seekClipStart: "定位到片段起点"
+        case .seekClipEnd: "定位到片段终点"
+        case .auditionSubtitleEnd: "试听字幕结尾"
         }
     }
 
@@ -38,14 +53,17 @@ enum MobileShortcut: Int, CaseIterable, Identifiable {
         switch self {
         case .newProject: "CmdOrCtrl+N"
         case .openProject: "CmdOrCtrl+O"
+        case .mergeProject: ""
         case .saveProject: "CmdOrCtrl+S"
         case .saveProjectAs: "CmdOrCtrl+Shift+S"
         case .openMedia: "CmdOrCtrl+Shift+O"
+        case .importSubtitles: "CmdOrCtrl+I"
         case .exportSubtitles: "CmdOrCtrl+Shift+E"
         case .undo: "CmdOrCtrl+Z"
         case .redo: "CmdOrCtrl+Shift+Z"
         case .settings: "CmdOrCtrl+OemComma"
         case .play: "Space"
+        case .seekBackward, .seekForward: ""
         case .previousFrame: "Left"
         case .nextFrame: "Right"
         case .addSubtitle: "CmdOrCtrl+Enter"
@@ -56,6 +74,13 @@ enum MobileShortcut: Int, CaseIterable, Identifiable {
         case .subtitleDetails: ""
         case .copyClips: "CmdOrCtrl+C"
         case .pasteClips: "CmdOrCtrl+V"
+        case .auditionBeforeSubtitle: "Q"
+        case .auditionAfterSubtitle: "W"
+        case .auditionSubtitleBegin: "E"
+        case .auditionSubtitle: "R"
+        case .seekClipStart: "Shift+Q"
+        case .seekClipEnd: "Shift+W"
+        case .auditionSubtitleEnd: ""
         }
     }
 
@@ -123,13 +148,18 @@ extension MobileSettings {
         set("ShortcutBindings", .array(current.map { $0["Command"]?.integer == command.rawValue ? replacement : $0 }))
     }
 
-    private var shortcutRows: [SettingsJSON] {
-        value("ShortcutBindings")?.elements ?? Self.defaultShortcutRows
+    var hasBackspaceShortcut: Bool {
+        shortcutRows.contains {
+            $0["Gesture"]?.text?.trimmingCharacters(in: .whitespaces).lowercased() == "back"
+        }
     }
 
-    private static let defaultShortcutRows: [SettingsJSON] = {
-        guard let baseline = SettingsPackage.baseline else { return [] }
-        return (try? SettingsPackage.inspect(baseline).preferences["ShortcutBindings"]?.elements) ?? []
+    static let defaultShortcutRows: [SettingsJSON] = {
+        if let baseline = SettingsPackage.baseline,
+           let rows = try? SettingsPackage.inspect(baseline).preferences["ShortcutBindings"]?.elements {
+            return rows
+        }
+        return MobileShortcut.allCases.map { .object(["Command": .number(Double($0.rawValue)), "Gesture": .string($0.defaultGesture)]) }
     }()
 }
 

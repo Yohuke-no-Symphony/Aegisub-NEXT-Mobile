@@ -36,7 +36,7 @@ struct ShortcutSettingsPanel: View {
                     }
                     if let errorMessage { Text(errorMessage).foregroundStyle(WorkbenchTheme.warning) }
                 }
-                .navigationTitle(editing?.title ?? "快捷键")
+                .navigationTitle(Text(editing?.title ?? "快捷键"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { showEditor = false } }

@@ -50,60 +50,50 @@ class ClipShortcutResponderView: UIView {
             if (oldValue == nil) != (pasteClips == nil) && isFirstResponder { UIMenuSystem.main.setNeedsRebuild() }
         }
     }
+    var deleteClips: (() -> Void)? {
+        didSet {
+            if (oldValue == nil) != (deleteClips == nil) && isFirstResponder { UIMenuSystem.main.setNeedsRebuild() }
+        }
+    }
 
-    var hasClipActions: Bool { copyClips != nil || pasteClips != nil }
+    var hasClipActions: Bool { copyClips != nil || pasteClips != nil || deleteClips != nil }
     override var canBecomeFirstResponder: Bool { true }
 
     override var keyCommands: [UIKeyCommand]? {
         var commands: [UIKeyCommand] = []
         if copyClips != nil, let copy = shortcuts.copy {
-            commands.append(copy.command(title: String(localized: "复制片段"), action: #selector(copySelection)))
+            commands.append(copy.command(title: String(localized: "复制片段"), action: #selector(copySelection(_:))))
         }
         if pasteClips != nil, let paste = shortcuts.paste {
-            commands.append(paste.command(title: String(localized: "粘贴片段"), action: #selector(pasteSelection)))
+            commands.append(paste.command(title: String(localized: "粘贴片段"), action: #selector(pasteSelection(_:))))
+        }
+        if deleteClips != nil, let delete = shortcuts.delete {
+            let title = String(localized: "删除片段", locale: MobileSettings.shared.locale)
+            commands.append(delete.command(title: title, action: #selector(deleteSelection(_:))))
+            if let backspace = shortcuts.alternateBackspace {
+                commands.append(backspace.command(title: title, action: #selector(deleteSelection(_:))))
+            }
         }
         return commands
     }
 
-    @objc private func copySelection() { copyClips?() }
-    @objc private func pasteSelection() { pasteClips?() }
+    @objc private func copySelection(_ sender: UIKeyCommand) { copyClips?() }
+    @objc private func pasteSelection(_ sender: UIKeyCommand) { pasteClips?() }
+    @objc private func deleteSelection(_ sender: UIKeyCommand) { deleteClips?() }
 }
 
 struct ClipHardwareShortcuts: Equatable {
-    let copy: ClipShortcutKey?
-    let paste: ClipShortcutKey?
+    let copy: MobileShortcutKey?
+    let paste: MobileShortcutKey?
+    let delete: MobileShortcutKey?
+
+    let alternateBackspace: MobileShortcutKey?
 
     @MainActor init(settings: MobileSettings = .shared) {
-        copy = ClipShortcutKey(settings.shortcut(.copyClips))
-        paste = ClipShortcutKey(settings.shortcut(.pasteClips))
-    }
-}
-
-struct ClipShortcutKey: Equatable {
-    let input: String
-    let modifiers: UIKeyModifierFlags
-
-    init?(_ shortcut: String) {
-        guard let binding = MobileShortcut.parse(shortcut) else { return nil }
-        let mappedKeys: [Character: String] = [
-            KeyEquivalent.escape.character: UIKeyCommand.inputEscape,
-            KeyEquivalent.leftArrow.character: UIKeyCommand.inputLeftArrow,
-            KeyEquivalent.rightArrow.character: UIKeyCommand.inputRightArrow,
-            KeyEquivalent.upArrow.character: UIKeyCommand.inputUpArrow,
-            KeyEquivalent.downArrow.character: UIKeyCommand.inputDownArrow
-        ]
-        input = mappedKeys[binding.key.character] ?? String(binding.key.character)
-        var flags: UIKeyModifierFlags = []
-        if binding.modifiers.contains(.command) { flags.insert(.command) }
-        if binding.modifiers.contains(.control) { flags.insert(.control) }
-        if binding.modifiers.contains(.option) { flags.insert(.alternate) }
-        if binding.modifiers.contains(.shift) { flags.insert(.shift) }
-        modifiers = flags
-    }
-
-    @MainActor func command(title: String, action: Selector) -> UIKeyCommand {
-        let command = UIKeyCommand(title: title, action: action, input: input, modifierFlags: modifiers)
-        command.wantsPriorityOverSystemBehavior = true
-        return command
+        copy = MobileShortcutKey(settings.shortcut(.copyClips))
+        paste = MobileShortcutKey(settings.shortcut(.pasteClips))
+        delete = MobileShortcutKey(settings.shortcut(.deleteSubtitle))
+        alternateBackspace = delete == MobileShortcutKey("Delete") && !settings.hasBackspaceShortcut
+            ? MobileShortcutKey("Back") : nil
     }
 }

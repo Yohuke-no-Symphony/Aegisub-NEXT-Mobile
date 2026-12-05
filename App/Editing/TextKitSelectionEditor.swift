@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 
 struct TextKitSelectionEditor: UIViewRepresentable {
+    static let inlineTextInsets = UIEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
+
     @Binding var value: String
     @Binding var selection: NSRange
     var spans: [InlineSubtitleStyle] = []
@@ -9,6 +11,7 @@ struct TextKitSelectionEditor: UIViewRepresentable {
     var karaokeSpans: [InlineSubtitleStyle] = []
     var baseStyle: SubtitleAppearance? = nil
     var fontScale = 1.0
+    var isInline = false
     var accessibilityID = "subtitles.rich.text"
     var onBegin: (() -> Void)? = nil
     var onEnd: (() -> Void)? = nil
@@ -21,11 +24,15 @@ struct TextKitSelectionEditor: UIViewRepresentable {
         let view = SubtitleTextView(usingTextLayoutManager: true)
         view.delegate = context.coordinator
         view.backgroundColor = UIColor(WorkbenchTheme.inset)
-        view.textContainerInset = UIEdgeInsets(top: 7, left: 5, bottom: 7, right: 5)
+        if isInline {
+            view.textContainerInset = Self.inlineTextInsets
+            view.textContainer.lineFragmentPadding = 0
+        } else {
+            view.textContainerInset = UIEdgeInsets(top: 7, left: 5, bottom: 7, right: 5)
+        }
         view.layer.cornerRadius = 7
         view.adjustsFontForContentSizeCategory = true
         view.alwaysBounceVertical = false
-        if onAdvance != nil { view.configureEditingAccessory() }
         return view
     }
 
@@ -123,9 +130,10 @@ struct TextKitSelectionEditor: UIViewRepresentable {
     }
 
     private func attributes(for style: SubtitleAppearance, traits: UITraitCollection) -> [NSAttributedString.Key: Any] {
-        let defaultFont = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+        let textStyle: UIFont.TextStyle = isInline ? .subheadline : .body
+        let defaultFont = UIFont.preferredFont(forTextStyle: textStyle, compatibleWith: traits)
         let size = style.fontSize.map {
-            let scaledSize = UIFontMetrics(forTextStyle: .body).scaledValue(for: $0 * fontScale, compatibleWith: traits)
+            let scaledSize = UIFontMetrics(forTextStyle: textStyle).scaledValue(for: $0 * fontScale, compatibleWith: traits)
             return min(defaultFont.pointSize * 2, max(defaultFont.pointSize, scaledSize))
         } ?? defaultFont.pointSize
         let font = style.fontFamily.flatMap { UIFont(name: $0, size: size) }

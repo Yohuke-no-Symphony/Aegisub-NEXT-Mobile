@@ -29,7 +29,6 @@ final class MediaSession {
     private var playbackGeneration = UUID()
     private(set) var selectedAudioTrackID: CMPersistentTrackID?
     private(set) var selectedVideoTrackID: CMPersistentTrackID?
-    private var auditionEnd: Double?
     private var observer: Any?
     private var playbackObserver: NSKeyValueObservation?
     private var itemObserver: NSKeyValueObservation?
@@ -225,7 +224,10 @@ final class MediaSession {
     func updateSubtitles(_ cues: [SubtitleOverlayCue], provider: SubtitleFrameProvider?,
                          imageProvider: SubtitleImageProvider? = nil) {
         compositor.update(cues: cues, provider: provider, imageProvider: imageProvider)
-        if player.timeControlStatus == .paused, sourceURL != nil, !isAudioOnly { seek(to: timeSeconds) }
+        if playbackRequest == nil, player.currentItem?.forwardPlaybackEndTime.isValid != true,
+           player.timeControlStatus == .paused, sourceURL != nil, !isAudioOnly {
+            seek(to: timeSeconds)
+        }
     }
 
     func togglePlay() {
@@ -250,12 +252,15 @@ final class MediaSession {
                 try Task.checkCancellation()
                 configurePreview()
                 player.isMuted = false
-                if timeSeconds >= duration - 0.035 { seek(to: 0) }
+                if player.currentItem?.forwardPlaybackEndTime.isValid != true, timeSeconds >= duration - 0.035 {
+                    seek(to: 0)
+                }
                 player.play()
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled else { return }
                 let failure = error as NSError
+                pause()
                 lastError = "\(failure.localizedDescription) (\(failure.domain) \(failure.code))"
             }
         }
@@ -267,19 +272,27 @@ final class MediaSession {
         playbackRequest = nil
         player.pause()
         isPlaying = false
-        auditionEnd = nil
+        player.currentItem?.forwardPlaybackEndTime = .invalid
         if releaseAudio { PlaybackAudioSession.shared.release(self) }
     }
 
     func audition(from start: Double, to end: Double) {
-        guard end > start else { return }
-        seek(to: start)
+        let lower = max(0, start)
+        let upper = min(duration, end)
+        guard lower < upper, let item = player.currentItem else { return }
+        pause(releaseAudio: false)
+        seek(to: lower)
+        item.forwardPlaybackEndTime = CMTime(seconds: upper, preferredTimescale: 60_000)
         play()
-        auditionEnd = min(duration, end)
+    }
+
+    func seek(by seconds: Double) {
+        seek(to: timeSeconds + seconds)
     }
 
     func seek(to seconds: Double) {
-        guard player.currentItem != nil, seconds.isFinite else { return }
+        guard let item = player.currentItem, seconds.isFinite else { return }
+        if item.forwardPlaybackEndTime.isValid { pause() }
         let target = min(duration, max(0, seconds))
         timeSeconds = target
         player.seek(to: CMTime(seconds: target, preferredTimescale: 60_000),
@@ -314,13 +327,15 @@ final class MediaSession {
         }
         if let finishObserver { NotificationCenter.default.removeObserver(finishObserver) }
         finishObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.pause() }
+            MainActor.assumeIsolated {
+                guard let self, self.visit == observedVisit, self.playbackRequest == nil else { return }
+                self.pause()
+            }
         }
     }
 
     private func updateClock(_ time: CMTime) {
         guard time.seconds.isFinite else { return }
         timeSeconds = min(duration, max(0, time.seconds))
-        if let auditionEnd, timeSeconds >= auditionEnd { pause() }
     }
 }

@@ -9,6 +9,7 @@ struct TimelineViewportContent {
     var selectedLayers: Set<String> = []
     var disabledTracks: Set<String> = []
     var playhead: Double
+    var seekGeneration = 0
     var duration: Double
     var audioOffset: Double
     var audio: TimelineAudioAnalysis?
@@ -48,11 +49,13 @@ struct TimelineViewportContent {
     struct Clip {
         let id: String
         let trackID: String
-        let start: Double
-        let end: Double
+        let startTime: MediaTimestamp
+        let endTime: MediaTimestamp
         let title: String
         let scene: SceneTimelineClip?
 
+        var start: Double { startTime.seconds }
+        var end: Double { endTime.seconds }
         var markers: [SceneTimelineMarker] { scene?.keyframes ?? [] }
     }
 
@@ -65,7 +68,18 @@ struct TimelineViewportContent {
         let edge: Edge
         let time: Double
         var trackID: String
-        var start: Double
-        var end: Double
+        var startTime: MediaTimestamp?
+        var endTime: MediaTimestamp?
+        var snapTarget: Double?
+
+        var start: Double { startTime?.seconds ?? (endTime?.seconds ?? clip.end) - (clip.end - clip.start) }
+        var end: Double { endTime?.seconds ?? (startTime?.seconds ?? clip.start) + (clip.end - clip.start) }
+
+        func overlaps(_ other: Clip) -> Bool {
+            let roundingError = 2 * max(clip.start.ulp, clip.end.ulp, start.ulp, end.ulp)
+            let startsBeforeEnd = startTime.map { $0.precedes(other.endTime) } ?? (other.end - start > roundingError)
+            let endsAfterStart = endTime.map { other.startTime.precedes($0) } ?? (end - other.start > roundingError)
+            return startsBeforeEnd && endsAfterStart
+        }
     }
 }

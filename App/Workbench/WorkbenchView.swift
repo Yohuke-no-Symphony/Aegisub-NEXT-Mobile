@@ -44,6 +44,11 @@ struct WorkbenchView: View {
             }
         }
         .background(WorkbenchTheme.canvas)
+        .background {
+            WorkbenchKeyboardShortcuts(bindings: shortcutBindings, perform: runShortcut)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
         .disabled(session.isSavingProject)
         .tint(WorkbenchTheme.accent)
         .onChange(of: layout) { _, next in
@@ -162,19 +167,15 @@ struct WorkbenchView: View {
                 Button("新建工程", systemImage: "doc.badge.plus") {
                     switchProject(.fresh)
                 }
-                .mobileShortcut(.newProject)
                 Button("打开工程", systemImage: "folder") { showImport(.project) }
                 Button("合并工程", systemImage: "square.stack.3d.up") { showImport(.mergeProjects) }
                     .accessibilityIdentifier("workbench.merge")
-                    .mobileShortcut(.openProject)
                 Button("导入字幕", systemImage: "captions.bubble") { showImport(.subtitles) }
                     .accessibilityIdentifier("workbench.import.subtitles")
                 if session.media.sourceURL != nil || session.snapshot?.media != nil {
                     Button("重新连接媒体", systemImage: "link") { showImport(.media) }
-                        .mobileShortcut(.openMedia)
                 } else {
                     Button("打开媒体", systemImage: "video") { showImport(.media) }
-                        .mobileShortcut(.openMedia)
                 }
                 if let source = session.media.sourceURL, session.media.streamOptions.count > 1 {
                     Button("选择媒体流", systemImage: "list.bullet.rectangle") {
@@ -189,12 +190,9 @@ struct WorkbenchView: View {
                 }
                 Divider()
                 Button("保存", systemImage: "square.and.arrow.down") { save() }
-                    .mobileShortcut(.saveProject)
                 Button("另存为", systemImage: "doc.on.doc") { save(asNew: true) }
-                    .mobileShortcut(.saveProjectAs)
                 Divider()
                 Button("设置", systemImage: "gearshape") { sheet = .settings }
-                    .mobileShortcut(.settings)
                     .accessibilityIdentifier("workbench.settings")
                 Button("任务中心", systemImage: "tray") { sheet = .tasks }
                     .accessibilityIdentifier("workbench.tasks")
@@ -220,26 +218,23 @@ struct WorkbenchView: View {
 
             Spacer(minLength: 4)
 
+            Button { sheet = .tasks } label: {
+                Label("\(tasks.activeCount)", systemImage: "tray")
+                    .monospacedDigit()
+            }
+            .accessibilityLabel("任务中心")
+            .accessibilityValue(Text(verbatim: String(tasks.activeCount)))
+            .accessibilityIdentifier("workbench.tasks.active")
             Button("撤销", systemImage: "arrow.uturn.backward", action: session.undo)
                 .labelStyle(.iconOnly)
                 .disabled(session.snapshot?.canUndo != true)
-                .mobileShortcut(.undo)
             if !compact {
                 Button("重做", systemImage: "arrow.uturn.forward", action: session.redo)
                     .labelStyle(.iconOnly)
                     .disabled(session.snapshot?.canRedo != true)
-                    .mobileShortcut(.redo)
                 Button("布局", systemImage: "rectangle.split.2x1") { sheet = .layouts }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("workbench.layouts")
-            }
-            if tasks.activeCount > 0 {
-                Button { sheet = .tasks } label: {
-                    Label("\(tasks.activeCount)", systemImage: "tray")
-                        .monospacedDigit()
-                }
-                .accessibilityLabel("任务中心")
-                .accessibilityIdentifier("workbench.tasks.active")
             }
             Button {
                 sheet = .export
@@ -254,10 +249,8 @@ struct WorkbenchView: View {
             .foregroundStyle(WorkbenchTheme.canvas)
             .accessibilityLabel("导出")
             .accessibilityIdentifier("workbench.export")
-            .mobileShortcut(.exportSubtitles)
             .contextMenu {
                 Button("视频压制", systemImage: "film.stack") { sheet = .videoExport }
-                    .mobileShortcut(.exportVideo)
             }
         }
         .buttonStyle(.borderless)
@@ -271,6 +264,53 @@ struct WorkbenchView: View {
             }
         }
         .background(WorkbenchTheme.panel)
+    }
+
+    private var shortcutBindings: [MobileShortcut: MobileShortcutKey] {
+        guard !session.isSavingProject, sheet == nil, !showingImporter, pendingSwitch == nil,
+              saveDestination == nil, projectMerge == nil, mediaRelink == nil, subtitleImportReview == nil,
+              session.errorMessage == nil else { return [:] }
+        var commands: [MobileShortcut] = [.newProject, .openProject, .mergeProject, .importSubtitles, .openMedia,
+                                          .saveProject, .saveProjectAs, .settings, .exportSubtitles, .exportVideo]
+        if session.snapshot?.canUndo == true { commands.append(.undo) }
+        if session.snapshot?.canRedo == true { commands.append(.redo) }
+        if session.media.sourceURL != nil {
+            commands += [.play, .previousFrame, .nextFrame, .seekBackward, .seekForward]
+        }
+        if session.canAuditionSubtitle {
+            commands += [.auditionBeforeSubtitle, .auditionAfterSubtitle, .auditionSubtitleBegin, .auditionSubtitle,
+                         .auditionSubtitleEnd]
+        }
+        if session.canSeekSelectedClipBoundary { commands += [.seekClipStart, .seekClipEnd] }
+        return Dictionary(uniqueKeysWithValues: commands.compactMap { command in
+            MobileShortcutKey(settings.shortcut(command)).map { (command, $0) }
+        })
+    }
+
+    private func runShortcut(_ command: MobileShortcut) {
+        switch command {
+        case .newProject: switchProject(.fresh)
+        case .openProject: showImport(.project)
+        case .mergeProject: showImport(.mergeProjects)
+        case .importSubtitles: showImport(.subtitles)
+        case .openMedia: showImport(.media)
+        case .saveProject: save()
+        case .saveProjectAs: save(asNew: true)
+        case .settings: sheet = .settings
+        case .exportSubtitles: sheet = .export
+        case .exportVideo: sheet = .videoExport
+        case .undo: session.undo()
+        case .redo: session.redo()
+        case .play: session.media.togglePlay()
+        case .previousFrame: session.media.step(by: -1)
+        case .nextFrame: session.media.step(by: 1)
+        case .seekBackward: session.media.seek(by: -5)
+        case .seekForward: session.media.seek(by: 5)
+        case .auditionBeforeSubtitle, .auditionAfterSubtitle, .auditionSubtitleBegin, .auditionSubtitle, .auditionSubtitleEnd:
+            session.auditionSubtitle(command)
+        case .seekClipStart, .seekClipEnd: session.seekSelectedClipBoundary(command)
+        default: break
+        }
     }
 
     private var projectStatus: String {

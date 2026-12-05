@@ -22,6 +22,10 @@ struct MediaTimestamp: Codable, Hashable {
         return Double(numerator) / Double(denominator)
     }
 
+    func precedes(_ other: Self) -> Bool {
+        Int128(numerator) * Int128(other.denominator) < Int128(other.numerator) * Int128(denominator)
+    }
+
     var display: String {
         let milliseconds = Int64(max(0, (seconds * 1_000).rounded()))
         let hours = milliseconds / 3_600_000

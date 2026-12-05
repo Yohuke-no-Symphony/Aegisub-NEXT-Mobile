@@ -6,6 +6,8 @@ struct PastedClips: Decodable {
 }
 
 struct ClipTrackWorkspace {
+    var timelineSeekGeneration = 0
+    var timelineHasKeyboardFocus = false
     var clipboardProjectID: String?
     var clipboardEngine: ObjectIdentifier?
     var selectionProjectID: String?
@@ -32,6 +34,24 @@ struct TrackManagementTarget: Identifiable {
 }
 
 extension WorkbenchSession {
+    var canSeekSelectedClipBoundary: Bool {
+        !isSavingProject && (selectedSceneClip != nil || cue != nil)
+    }
+
+    func seekSelectedClipBoundary(_ command: MobileShortcut) {
+        guard canSeekSelectedClipBoundary else { return }
+        let target: MediaTimestamp?
+        switch command {
+        case .seekClipStart: target = selectedSceneClip?.start ?? cue?.start
+        case .seekClipEnd: target = selectedSceneClip?.end ?? cue?.end
+        default: return
+        }
+        if let target {
+            seek(target.seconds)
+            clipTrackState.timelineSeekGeneration &+= 1
+        }
+    }
+
     var defaultExportTrackIDs: Set<String> {
         guard let snapshot else { return [] }
         return Set(snapshot.tracks.map(\.id)).subtracting(disabledPreviewTrackIDs)
@@ -96,6 +116,20 @@ extension WorkbenchSession {
             show(error)
             return false
         }
+    }
+
+    @discardableResult
+    func removeClips(_ ids: Set<String>) -> Bool {
+        guard !ids.isEmpty, let snapshot else { return false }
+        let selectedCues = snapshot.tracks.flatMap(\.cues).filter { ids.contains($0.layerId) }
+        guard perform(EngineCommand(kind: "removeClips", ids: ids.sorted())) else { return false }
+        for cue in selectedCues where !draftText(for: cue).utf16.elementsEqual(cue.text.utf16) {
+            setDraftText(cue.text, for: cue)
+        }
+        if !clipTrackState.selectedLayerIDs.isDisjoint(with: ids) {
+            clipTrackState.clearClipSelection()
+        }
+        return true
     }
 
     @discardableResult

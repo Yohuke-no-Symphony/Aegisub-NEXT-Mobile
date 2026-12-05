@@ -8,6 +8,8 @@ enum WorkbenchTheme {
     @MainActor static var accent: Color { StyleColor.color(MobileSettings.shared.accentColor) }
     static let secondaryTrack = adaptive(light: 0x65539A, dark: 0xBAADE8)
     static let warning = adaptive(light: 0x95510D, dark: 0xF2B873)
+    static let timelineSnapFill = adaptive(light: 0x395EAC, dark: 0x4D90FF).opacity(0.17)
+    static let timelineSnapBorder = adaptive(light: 0x305DAD, dark: 0x9DC4FF)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(uiColor: UIColor { trait in

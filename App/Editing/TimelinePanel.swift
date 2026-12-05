@@ -6,15 +6,16 @@ struct TimelinePanel: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @SceneStorage("timeline.audioSnap") private var audioSnap = false
     @SceneStorage("timeline.follow") private var follow = true
-    @State private var tracks: [TimelineViewportContent.Track] = []
+    @State private var trackProjection: (revision: UInt64, tracks: [TimelineViewportContent.Track]) = (0, [])
     @State private var collapsed: Set<String> = []
-    @State private var classicStart: Double?
+    @State private var classicStart: MediaTimestamp?
     @State private var showPostProcessor = false
     @State private var zoom = TimelineViewport.ZoomRequest()
     @State private var scale = 45.0
     @State private var trackDialogs = TrackManagementDialogs()
 
     private var compact: Bool { sizeClass == .compact }
+    private var tracks: [TimelineViewportContent.Track] { trackProjection.tracks }
     private var settings: MobileSettings { .shared }
     private var snap: Bool { preference("TimelineSnapEnabled", default: true) }
     private var step: Bool { preference("TimelineStepEnabled", default: false) }
@@ -54,7 +55,7 @@ struct TimelinePanel: View {
                     .clipped()
             }
             if classic {
-                Text(classicStart.map { "起点 \(MediaTimestamp(seconds: $0).display) · 点选终点" } ?? "点选起点")
+                Text(classicStart.map { "起点 \($0.display) · 点选终点" } ?? "点选起点")
                     .font(.caption2)
                     .foregroundStyle(WorkbenchTheme.accent)
                     .padding(.horizontal, 9)
@@ -63,9 +64,11 @@ struct TimelinePanel: View {
                     .background(WorkbenchTheme.inset)
             }
         }
+        .modifier(TimelineToolTipOverlay(aboveButton: compact || UIDevice.current.userInterfaceIdiom == .phone))
         .accessibilityIdentifier("workbench.timeline")
+        .onDisappear { session.clipTrackState.timelineHasKeyboardFocus = false }
         .onChange(of: session.previewRevision, initial: true) {
-            tracks = projectTracks()
+            trackProjection = (session.previewRevision, projectTracks())
         }
         .sheet(isPresented: $showPostProcessor) {
             TimelinePostProcessorPanel(session: session)
@@ -76,11 +79,15 @@ struct TimelinePanel: View {
     private func timelineViewport(_ content: TimelineViewportContent) -> TimelineViewport {
         let copy: (() -> Void)? = content.selectedLayer != nil && !session.isSavingProject ? { copySelection() } : nil
         let paste: (() -> Void)? = session.canPasteClips ? { _ = session.pasteClips() } : nil
+        let delete: (() -> Void)? = !content.selectedLayers.isEmpty && !session.isSavingProject ? {
+            session.removeClips(session.selectedTimelineClipIDs)
+        } : nil
         return TimelineViewport(content: content, zoom: zoom, onScale: { scale = Double($0) },
                                 onSeek: seek, onStep: step(mediaFrames:), onSelect: select,
                                 onSelectTrack: select(trackID:), onCollapse: toggleCollapsed,
                                 onEdit: commit, onMoveMarker: moveMarker,
-                                shortcuts: ClipHardwareShortcuts(), onCopy: copy, onPaste: paste,
+                                shortcuts: ClipHardwareShortcuts(), onCopy: copy, onPaste: paste, onDelete: delete,
+                                onKeyboardFocus: { session.clipTrackState.timelineHasKeyboardFocus = $0 },
                                 onTrackMenu: trackContextActions,
                                 onClipMenu: { clipContextActions($0, selected: content.selectedLayers) })
     }
@@ -92,13 +99,13 @@ struct TimelinePanel: View {
             TimelineViewportContent.Track(id: track.id, name: track.name, clips: track.clips.map { clip in
                 let cue = clip.subtitleId.flatMap { cues[$0] }
                 let title = cue.map { $0.text.isEmpty ? "空字幕" : $0.text } ?? clip.name
-                return TimelineViewportContent.Clip(id: clip.id, trackID: track.id, start: clip.start.seconds,
-                                                   end: clip.end.seconds, title: title, scene: clip)
+                return TimelineViewportContent.Clip(id: clip.id, trackID: track.id, startTime: clip.start,
+                                                   endTime: clip.end, title: title, scene: clip)
             })
         } ?? subtitleTracks.map { track in
             TimelineViewportContent.Track(id: track.id, name: track.name, clips: track.cues.map { cue in
-                TimelineViewportContent.Clip(id: cue.layerId, trackID: track.id, start: cue.start.seconds,
-                                             end: cue.end.seconds, title: cue.text.isEmpty ? "空字幕" : cue.text, scene: nil)
+                TimelineViewportContent.Clip(id: cue.layerId, trackID: track.id, startTime: cue.start,
+                                             endTime: cue.end, title: cue.text.isEmpty ? "空字幕" : cue.text, scene: nil)
             })
         }
     }
@@ -109,9 +116,10 @@ struct TimelinePanel: View {
                                                      end: settings.clipEndColor, selected: settings.selectedClipColor,
                                                      inactive: settings.inactiveClipColor, low: settings.spectrumLowColor,
                                                      middle: settings.spectrumMidColor, high: settings.spectrumHighColor)
-        return TimelineViewportContent(revision: session.previewRevision, tracks: tracks, collapsed: collapsed, selectedLayer: session.selectedSceneLayerID,
+        return TimelineViewportContent(revision: trackProjection.revision, tracks: tracks, collapsed: collapsed, selectedLayer: session.selectedSceneLayerID,
                                       selectedTrack: session.trackID, selectedLayers: session.selectedTimelineClipIDs,
                                       disabledTracks: session.disabledPreviewTrackIDs, playhead: session.projectTime,
+                                      seekGeneration: session.clipTrackState.timelineSeekGeneration,
                                       duration: max(session.timelineDuration, layerEnd),
                                       audioOffset: session.playbackOffset, audio: session.media.audioAnalysis, palette: palette,
                                       wave: wave, spectrum: spectrum, waveformGain: settings.waveformGain,
@@ -120,38 +128,41 @@ struct TimelinePanel: View {
                                       modelBoundaries: settings.koumoriSnapEnabled ? session.media.koumori.boundaries : nil,
                                       maximumModelSnap: Double(settings.koumoriSnapMilliseconds) / 1000,
                                       follow: follow, step: step,
-                                      isPlaying: session.media.isPlaying, classic: classic, classicStart: classicStart)
+                                      isPlaying: session.media.isPlaying, classic: classic, classicStart: classicStart?.seconds)
     }
 
     private func toolbar(_ content: TimelineViewportContent, axis: Axis) -> some View {
         let layout = axis == .vertical ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 1))
         return ScrollView(axis == .vertical ? .vertical : .horizontal) {
             layout {
+                button("删除片段", icon: "trash", enabled: !content.selectedLayers.isEmpty && !session.isSavingProject) {
+                    session.removeClips(session.selectedTimelineClipIDs)
+                }
+                .accessibilityIdentifier("timeline.delete")
                 toggle("片段边界吸附", icon: "point.topleft.down.to.point.bottomright.curvepath", active: snap) { settings.set("TimelineSnapEnabled", .bool(!snap)) }
                 toggle("按最小刻度步进", icon: "ruler", active: step) { settings.set("TimelineStepEnabled", .bool(!step)) }
-                toggle("音频能量边界吸附", icon: "waveform.path", active: audioSnap) { audioSnap.toggle() }
-                    .disabled(content.audio == nil)
-                toggle("Koumori 智能吸附", icon: "wand.and.stars", active: settings.koumoriSnapEnabled) {
+                toggle("音频能量边界吸附", icon: "waveform.path", active: audioSnap, enabled: content.audio != nil) { audioSnap.toggle() }
+                toggle("Koumori 智能吸附", icon: "wand.and.stars", active: settings.koumoriSnapEnabled, enabled: session.media.hasAudio) {
                     settings.koumoriSnapEnabled.toggle()
                     if settings.koumoriSnapEnabled { session.media.analyzeTiming() }
                 }
-                .disabled(!session.media.hasAudio)
                 toggle("显示语谱能量图", icon: "chart.bar.xaxis", active: spectrum) { settings.set("TimelineSpectrumVisible", .bool(!spectrum)) }
                 toggle("显示波形", icon: "waveform", active: wave) { settings.set("TimelineWaveformVisible", .bool(!wave)) }
                 toggle("选中片段时自动定位", icon: "scope", active: autoSeek) { settings.set("TimelineAutoSeekEnabled", .bool(!autoSeek)) }
                 toggle("时间线跟随播放", icon: "location.viewfinder", active: follow) { follow.toggle() }
-                button("展开所有轨道动画", icon: "chevron.down.2") { collapsed.removeAll() }
-                    .disabled(collapsed.isEmpty)
-                button("折叠所有轨道动画", icon: "chevron.up.2") {
+                button("展开所有轨道动画", icon: "chevron.down.2", enabled: !collapsed.isEmpty) { collapsed.removeAll() }
+                button("折叠所有轨道动画", icon: "chevron.up.2", enabled: content.tracks.contains {
+                    !collapsed.contains($0.id) && $0.clips.contains { !$0.markers.isEmpty }
+                }) {
                     collapsed = Set(content.tracks.map(\.id))
                 }
-                .disabled(content.tracks.allSatisfy { $0.clips.allSatisfy { $0.markers.isEmpty } || collapsed.contains($0.id) })
                 toggle("经典打轴", icon: "cursorarrow.click.2", active: classic) {
                     settings.set("TimelineClassicTimingEnabled", .bool(!classic))
                     classicStart = nil
                 }
-                button("事件后续处理器", icon: "clock.arrow.circlepath") { showPostProcessor = true }
-                    .disabled(content.tracks.allSatisfy { $0.clips.isEmpty })
+                button("事件后续处理器", icon: "clock.arrow.circlepath", enabled: content.tracks.contains { !$0.clips.isEmpty }) {
+                    showPostProcessor = true
+                }
             }
             .padding(axis == .vertical ? .vertical : .horizontal, 3)
         }
@@ -161,7 +172,7 @@ struct TimelinePanel: View {
         .accessibilityLabel("时间线工具栏")
     }
 
-    private func button(_ label: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func button(_ label: LocalizedStringKey, icon: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 15, weight: .medium))
@@ -171,11 +182,12 @@ struct TimelinePanel: View {
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
         .accessibilityLabel(label)
-        .help(label)
+        .disabled(!enabled)
+        .modifier(TimelineToolTipSource(label: label))
     }
 
-    private func toggle(_ label: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
-        button(label, icon: icon, action: action)
+    private func toggle(_ label: LocalizedStringKey, icon: String, active: Bool, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        button(label, icon: icon, enabled: enabled, action: action)
             .foregroundStyle(active ? WorkbenchTheme.accent : .secondary)
             .background(active ? WorkbenchTheme.accent.opacity(0.10) : .clear, in: .rect(cornerRadius: 6))
             .accessibilityAddTraits(active ? .isSelected : [])
@@ -235,6 +247,8 @@ struct TimelinePanel: View {
 
     private func clipContextActions(_ clip: TimelineViewportContent.Clip, selected: Set<String>) -> [TimelineMenuAction] {
         let included = selected.contains(clip.id)
+        let deletionTargets: Set<String> = included ? selected : [clip.id]
+        let projectID = session.snapshot?.id
         return [
             TimelineMenuAction(title: String(localized: "复制片段"), symbol: "doc.on.doc", enabled: !session.isSavingProject) {
                 let group = included ? session.selectedTimelineClipIDs : [clip.id]
@@ -247,6 +261,11 @@ struct TimelinePanel: View {
                                symbol: included ? "minus.circle" : "plus.circle",
                                enabled: !included || selected.count > 1) {
                 toggleClipSelection(clip)
+            },
+            TimelineMenuAction(title: String(localized: "删除片段", locale: settings.locale), symbol: "trash",
+                               enabled: !session.isSavingProject, destructive: true) {
+                guard session.snapshot?.id == projectID else { return }
+                session.removeClips(deletionTargets)
             }
         ]
     }
@@ -272,16 +291,15 @@ struct TimelinePanel: View {
         session.rememberClipSelection(selected, primary: session.selectedSceneLayerID)
     }
 
-    private func seek(_ time: Double) {
-        session.seek(time)
+    private func seek(_ time: MediaTimestamp) {
+        session.seek(time.seconds)
         guard classic else { return }
         guard let start = classicStart else {
             classicStart = time
             return
         }
-        guard abs(time - start) >= 0.001 else { return }
-        let begin = min(start, time)
-        let end = max(start, time)
+        guard abs(time.seconds - start.seconds) >= 0.001 else { return }
+        let (begin, end) = start.seconds <= time.seconds ? (start, time) : (time, start)
         if let cue = session.cue {
             guard updateTiming(layer: cue.layerId, track: session.track?.id ?? "", start: begin, end: end, move: false) else {
                 return
@@ -300,12 +318,12 @@ struct TimelinePanel: View {
         }
     }
 
-    private func moveMarker(_ marker: SceneTimelineMarker, layer: String, time: Double) {
-        session.moveSceneKeyframe(marker, clipID: layer, to: MediaTimestamp(seconds: time))
+    private func moveMarker(_ marker: SceneTimelineMarker, layer: String, time: MediaTimestamp) {
+        session.moveSceneKeyframe(marker, clipID: layer, to: time)
     }
 
     private func commit(_ draft: TimelineViewportContent.Drag) {
-        guard updateTiming(layer: draft.clip.id, track: draft.trackID, start: draft.start, end: draft.end,
+        guard updateTiming(layer: draft.clip.id, track: draft.trackID, start: draft.startTime, end: draft.endTime,
                            move: draft.edge == .move) else { return }
         if let updated = session.sceneClip(id: draft.clip.id) {
             session.selectSceneClip(updated, seekToStart: false)
@@ -316,12 +334,12 @@ struct TimelinePanel: View {
         }
     }
 
-    private func updateTiming(layer: String, track: String, start: Double, end: Double, move: Bool) -> Bool {
+    private func updateTiming(layer: String, track: String, start: MediaTimestamp?, end: MediaTimestamp?, move: Bool) -> Bool {
         var command = EngineCommand(kind: "updateLayerTiming")
         command.id = layer
         command.trackId = track
-        command.start = MediaTimestamp(seconds: start)
-        command.end = MediaTimestamp(seconds: end)
+        command.start = start
+        command.end = end
         command.isEnabled = move
         return session.perform(command)
     }

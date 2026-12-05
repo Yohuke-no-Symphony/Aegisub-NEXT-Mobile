@@ -21,9 +21,12 @@ internal sealed partial class EngineSession
                 editor.RemoveTrack(request.RequiredId("trackId"));
                 handled = true;
                 break;
+            case "removeClips":
+                editor.RemoveClips(SelectionIds(request));
+                handled = true;
+                break;
             case "updateLayerTiming":
-                editor.MoveClip(request.RequiredId("id"), request.RequiredId("trackId"), request.RequiredTime("start"),
-                    request.RequiredTime("end"), TimelineEditMode.CROP, request.OptionalBool("isEnabled") == true);
+                UpdateLayerTiming(request);
                 handled = true;
                 break;
             case "applyTimingPostProcessor":
@@ -31,6 +34,24 @@ internal sealed partial class EngineSession
                 handled = true;
                 break;
         }
+    }
+
+    private void UpdateLayerTiming(JsonElement request)
+    {
+        var id = request.RequiredId("id");
+        var move = request.OptionalBool("isEnabled") == true;
+        var start = request.OptionalTime("start");
+        var end = request.OptionalTime("end");
+        if (move && start.HasValue != end.HasValue)
+        {
+            var layer = editor.Snapshot.Layers.First(layer => layer.Id == id);
+            var duration = layer.End - layer.Start;
+            start ??= end - duration;
+            end ??= start + duration;
+        }
+
+        editor.MoveClip(id, request.RequiredId("trackId"), start ?? throw new InvalidDataException("Missing start."),
+            end ?? throw new InvalidDataException("Missing end."), TimelineEditMode.CROP, move);
     }
 
     private void ApplyTimelineTimingPostProcessor(JsonElement request)

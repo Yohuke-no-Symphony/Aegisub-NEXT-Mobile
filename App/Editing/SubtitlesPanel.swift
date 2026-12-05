@@ -207,7 +207,8 @@ struct SubtitlesPanel: View {
     private var editActions: some View {
         Button("删除字幕", systemImage: "trash", role: .destructive) { delete(selectedCues) }
             .disabled(selectedCues.isEmpty)
-            .mobileShortcut(.deleteSubtitle, enabled: editingRow == nil && timingFocusRows.isEmpty && !showingDetails)
+            .mobileShortcut(.deleteSubtitle, enabled: editingRow == nil && timingFocusRows.isEmpty && !showingDetails &&
+                                !session.clipTrackState.timelineHasKeyboardFocus)
         Button("在播放头拆分字幕", systemImage: "scissors") {
             if let cue = focusedCue { session.splitSubtitle(cue) }
         }
@@ -320,7 +321,7 @@ struct SubtitlesPanel: View {
                 }
             }
             .onChange(of: requestedFocus) { _, next in
-                if let next { reader.scrollTo(next, anchor: .center) }
+                if let next { reader.scrollTo(next) }
             }
         }
     }

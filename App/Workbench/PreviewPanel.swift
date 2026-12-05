@@ -5,7 +5,6 @@ struct PreviewPanel: View {
     let session: WorkbenchSession
     var compact: Bool = false
     let showImport: (ImportAction) -> Void
-    private let settings = MobileSettings.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -82,7 +81,6 @@ struct PreviewPanel: View {
                     .frame(minWidth: 35, minHeight: 37)
             }
             .accessibilityLabel("上一帧")
-            .mobileShortcut(.previousFrame)
             Button {
                 session.media.togglePlay()
             } label: {
@@ -93,21 +91,13 @@ struct PreviewPanel: View {
             }
             .accessibilityLabel(session.media.isPlaying ? "暂停" : "播放")
             .accessibilityIdentifier("transport.play")
-            .mobileShortcut(.play)
             .contextMenu {
-                if let cue = session.cue {
-                    Button("试听当前字幕", systemImage: "waveform") {
-                        let offset = session.playbackOffset
-                        session.media.audition(from: cue.start.seconds + offset, to: cue.end.seconds + offset)
-                    }
-                    Button("试听入点前", systemImage: "backward") {
-                        let endpoint = cue.start.seconds + session.playbackOffset
-                        session.media.audition(from: max(0, endpoint - Double(settings.auditionMilliseconds) / 1000), to: endpoint)
-                    }
-                    Button("试听出点后", systemImage: "forward") {
-                        let endpoint = cue.end.seconds + session.playbackOffset
-                        session.media.audition(from: endpoint, to: endpoint + Double(settings.auditionMilliseconds) / 1000)
-                    }
+                if session.canAuditionSubtitle {
+                    auditionButton(.auditionSubtitle, symbol: "waveform")
+                    auditionButton(.auditionBeforeSubtitle, symbol: "backward")
+                    auditionButton(.auditionAfterSubtitle, symbol: "forward")
+                    auditionButton(.auditionSubtitleBegin, symbol: "play.fill")
+                    auditionButton(.auditionSubtitleEnd, symbol: "play.end.fill")
                 }
             }
             Button {
@@ -117,7 +107,6 @@ struct PreviewPanel: View {
                     .frame(minWidth: 35, minHeight: 37)
             }
             .accessibilityLabel("下一帧")
-            .mobileShortcut(.nextFrame)
             Spacer(minLength: 0)
             if session.media.frameRate > 0 {
                 Text("\(session.media.frameRate, specifier: "%g") fps")
@@ -128,5 +117,9 @@ struct PreviewPanel: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 10)
         .frame(minHeight: 43)
+    }
+
+    private func auditionButton(_ command: MobileShortcut, symbol: String) -> some View {
+        Button(command.title, systemImage: symbol) { session.auditionSubtitle(command) }
     }
 }
