@@ -61,22 +61,23 @@ enum WaveformReader {
         return TimelineAudioDetail(startSample: requested.lowerBound, samples: samples, spectrum: spectrum)
     }
 
-    private static func decode(url: URL, trackID: CMPersistentTrackID?, range: Range<Int>?,
+    static func decode(url: URL, trackID: CMPersistentTrackID?, range: Range<Int>?,
+                               sampleRate: Int = TimelineAudioAnalysis.sampleRate,
                                prepare: (Double) throws -> Void,
                                consume: (Int, Int, [Float]) throws -> Void) async throws -> Double {
         do {
-            return try await decode(url: url, trackID: trackID, range: range, floatPCM: true,
+            return try await decode(url: url, trackID: trackID, range: range, sampleRate: sampleRate, floatPCM: true,
                                     prepare: prepare, consume: consume)
         } catch {
             try Task.checkCancellation()
             guard error is MediaError || (error as NSError).domain == AVFoundationErrorDomain ||
                 (error as NSError).domain == NSOSStatusErrorDomain else { throw error }
-            return try await decode(url: url, trackID: trackID, range: range, floatPCM: false,
+            return try await decode(url: url, trackID: trackID, range: range, sampleRate: sampleRate, floatPCM: false,
                                     prepare: prepare, consume: consume)
         }
     }
 
-    private static func decode(url: URL, trackID: CMPersistentTrackID?, range: Range<Int>?, floatPCM: Bool,
+    private static func decode(url: URL, trackID: CMPersistentTrackID?, range: Range<Int>?, sampleRate: Int, floatPCM: Bool,
                                prepare: (Double) throws -> Void,
                                consume: (Int, Int, [Float]) throws -> Void) async throws -> Double {
         let hasScope = url.startAccessingSecurityScopedResource()
@@ -85,12 +86,13 @@ enum WaveformReader {
         let duration = try await asset.load(.duration).seconds
         guard duration.isFinite, duration > 0 else { return 0 }
         let tracks = try await asset.loadTracks(withMediaType: .audio)
-        guard let track = trackID.flatMap({ id in tracks.first { $0.trackID == id } }) ?? tracks.first else {
+        let selected = trackID.map { id in tracks.first { $0.trackID == id } } ?? tracks.first
+        guard let track = selected else {
+            if trackID != nil { throw MediaError.unableToRead }
             return duration
         }
 
         try prepare(duration)
-        let sampleRate = TimelineAudioAnalysis.sampleRate
         let maxSample = Int(ceil(duration * Double(sampleRate)))
         let limit = min(maxSample, range?.upperBound ?? maxSample)
         let reader = try AVAssetReader(asset: asset)

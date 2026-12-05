@@ -2,6 +2,55 @@ import XCTest
 @testable import AegiNextMobile
 
 final class SubtitleImportAndTransformTests: XCTestCase {
+    func testEnhancedLrcImportsWordTimingAndExportsFourFormatsAtPlaybackOrigin() throws {
+        let engine = try EngineSession()
+        let media = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "SubtitleExport", withExtension: "mp4"))
+        _ = try engine.apply(EngineCommand(kind: "bindMedia", path: media.path))
+        var project = try XCTUnwrap(JSONSerialization.jsonObject(with: engine.save()) as? [String: Any])
+        var binding = try XCTUnwrap(project["media"] as? [String: Any])
+        binding["mediaOrigin"] = ["numerator": 5, "denominator": 2]
+        binding["playbackOrigin"] = ["numerator": 1, "denominator": 1]
+        project["media"] = binding
+        _ = try engine.open(JSONSerialization.data(withJSONObject: project))
+
+        let source = try engine.save()
+        let text = "\u{FEFF}[ti:Test]\n[00:02.00]<00:02.00>Hello <00:02.50>world<00:03.00>\n"
+        let review = try prepare(text, format: "lrc", in: engine)
+        XCTAssertTrue(review.diagnostics.contains { $0.code == "Lrc.Metadata" })
+        XCTAssertEqual(review.samples.first?.start, MediaTimestamp(numerator: 1, denominator: 2))
+        let state = try engine.apply(commitRequest(review, from: engine))
+        let track = try XCTUnwrap(state.tracks.first { !$0.cues.isEmpty })
+        let expected: [(SubtitleExportFormat, String)] = [
+            (.ass, "0:00:02.00"), (.srt, "00:00:02,000 --> 00:00:03,000"),
+            (.lrc, "[00:02.00]Hello world"), (.enhancedLrc, "[00:02.00]<00:02.00>Hello <00:02.50>world<00:03.00>")
+        ]
+        let before = try engine.save()
+        for (format, content) in expected {
+            let result = try engine.query(SubtitleExportRequest(format: format, trackId: track.id), as: SubtitleExportReview.self)
+            XCTAssertTrue(result.text.contains(content), result.text)
+            XCTAssertEqual(result.diagnostics.contains { $0.code == "Lrc.Karaoke" }, format == .lrc)
+            XCTAssertFalse(result.diagnostics.contains { $0.code == "Subtitle.PlaybackOriginUnknown" })
+        }
+        XCTAssertEqual(try engine.save(), before)
+        _ = try engine.apply(EngineCommand(kind: "undo"))
+        XCTAssertEqual(try engine.save(), source)
+    }
+
+    func testLrcHandlesRepeatedTagsOffsetAndUnknownPlaybackOrigin() throws {
+        let engine = try EngineSession()
+        let media = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "SubtitleExport", withExtension: "mp4"))
+        _ = try engine.apply(EngineCommand(kind: "bindMedia", path: media.path))
+        let review = try prepare("[offset:250]\n[00:01.00][00:03.00]Repeated\n[00:04.00]", format: "lrc", in: engine)
+        XCTAssertEqual(review.samples.map(\.start), [MediaTimestamp(numerator: 3, denominator: 4),
+                                                   MediaTimestamp(numerator: 11, denominator: 4)])
+        XCTAssertTrue(review.diagnostics.contains { $0.code == "Subtitle.PlaybackOriginUnknown" })
+        _ = try engine.apply(commitRequest(review, from: engine))
+        for format in SubtitleExportFormat.allCases {
+            let result = try engine.query(SubtitleExportRequest(format: format), as: SubtitleExportReview.self)
+            XCTAssertTrue(result.diagnostics.contains { $0.code == "Subtitle.PlaybackOriginUnknown" })
+        }
+    }
+
     func testSrtReviewPartitionsOverlapsAndCommitsOneUndo() throws {
         let engine = try EngineSession()
         let source = try engine.save()

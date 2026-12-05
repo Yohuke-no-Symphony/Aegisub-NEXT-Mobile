@@ -40,6 +40,13 @@
     <key>UTImportedTypeDeclarations</key>
     <array>
         <dict>
+            <key>UTTypeIdentifier</key><string>com.yosymph.aeginext.lrc</string>
+            <key>UTTypeDescription</key><string>LRC Lyrics</string>
+            <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>lrc</string></array></dict>
+        </dict>
+        <dict>
             <key>UTTypeIdentifier</key><string>com.yosymph.aeginext.settings</string>
             <key>UTTypeDescription</key><string>AegiNext Settings Package</string>
             <key>UTTypeConformsTo</key><array><string>com.pkware.zip-archive</string></array>

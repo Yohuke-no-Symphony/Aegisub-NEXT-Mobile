@@ -89,6 +89,22 @@ internal static unsafe class NativeExports
         });
     }
 
+    [UnmanagedCallersOnly(EntryPoint = "aegnext_session_commit_resources")]
+    internal static int CommitResources(ulong target, ulong preparation, NativeBuffer* result)
+    {
+        return Execute(Math.Min(target, preparation), null, 0, result, (first, _) =>
+        {
+            if (target == preparation || !sessions.TryGetValue(Math.Max(target, preparation), out var second))
+            {
+                throw new InvalidOperationException("工程资源准备会话已失效。");
+            }
+            lock (second.Gate)
+            {
+                return target < preparation ? first.CommitResourceEdit(second) : second.CommitResourceEdit(first);
+            }
+        });
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "aegnext_session_query")]
     internal static int Query(ulong handle, byte* data, nuint length, NativeBuffer* result)
     {
@@ -164,7 +180,7 @@ internal static unsafe class NativeExports
         }
     }
 
-    private static void CopyResult(NativeBuffer* result, ReadOnlySpan<byte> bytes)
+    internal static void CopyResult(NativeBuffer* result, ReadOnlySpan<byte> bytes)
     {
         if (bytes.IsEmpty)
         {

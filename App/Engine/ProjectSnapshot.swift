@@ -11,6 +11,7 @@ struct ProjectSnapshot: Decodable {
     let canRedo: Bool
     let media: ProjectMediaReference?
     let fontPaths: [ProjectFontReference]?
+    let assetLibrary: ProjectAssetLibrary?
     let stylePresets: [SubtitleStylePreset]?
     let effectPresets: [SubtitleEffectPreset]?
     let colorTags: [SubtitleColorTag]?

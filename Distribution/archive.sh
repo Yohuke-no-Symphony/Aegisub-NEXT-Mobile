@@ -2,6 +2,7 @@
 set -euo pipefail
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/koumori-assets.sh"
 
 version=''
 build_number=''
@@ -130,6 +131,14 @@ framework="$app/Frameworks/$engine_name.framework"
 verify_device_binary "$app/$project_name"
 verify_device_binary "$framework/$engine_name"
 codesign --verify --strict "$framework"
+if $new_archive || grep -q '^KoumoriManifestSHA256=' "$artifact_dir/build-info.txt"; then
+    expected_koumori_info="$artifact_dir/build-info.txt"
+    if $new_archive; then expected_koumori_info="$publish/build-info.txt"; fi
+    expected_koumori_hash=$(awk -F= '$1 == "KoumoriManifestSHA256" {print $2}' "$expected_koumori_info")
+    verify_koumori_model "$app/Models/Koumori" "$expected_koumori_hash"
+    [[ -s "$app/Licenses/Koumori/ONNXRuntime-LICENSE.txt" && -s "$app/Licenses/Koumori/ONNXRuntime-ThirdPartyNotices.txt" ]] ||
+        fail '归档缺少 ONNX Runtime 的许可声明。'
+fi
 if $shared_renderer; then
     for renderer_name in libSkiaSharp libHarfBuzzSharp; do
         renderer_framework="$app/Frameworks/$renderer_name.framework"

@@ -6,6 +6,7 @@ struct SubtitlesPanel: View {
     @State private var askingTrackName = false
     @State private var trackName = ""
     @State private var showingDetails = false
+    @State private var showingAutoTiming = false
     @State private var filter = SubtitleTagFilter.all
     @State private var multiSelect = false
     @State private var selection = Set<String>()
@@ -28,7 +29,7 @@ struct SubtitlesPanel: View {
     }
     private var focusedCue: SubtitleCue? { selectedCues.first { $0.id == session.cueID } ?? selectedCues.first }
     private var clipShortcutsEnabled: Bool {
-        editingRow == nil && timingFocusRows.isEmpty && !showingDetails && !askingShift && !askingTrackName &&
+        editingRow == nil && timingFocusRows.isEmpty && !showingDetails && !showingAutoTiming && !askingShift && !askingTrackName &&
             trackDialogs.rename == nil && trackDialogs.delete == nil && !session.isSavingProject
     }
 
@@ -100,6 +101,7 @@ struct SubtitlesPanel: View {
             Text("输入偏移量，正数向后移动，负数向前移动。")
         }
         .trackManagementDialogs(session: session, state: $trackDialogs)
+        .sheet(isPresented: $showingAutoTiming) { KoumoriTimingPanel(session: session) }
         .sheet(isPresented: $showingDetails) {
             NavigationStack {
                 if let cue = session.cue {
@@ -227,6 +229,11 @@ struct SubtitlesPanel: View {
     private func moreMenu(showPrimary: Bool) -> some View {
         Menu {
             Button(multiSelect ? "结束多选" : "多选字幕", systemImage: "checklist") { toggleMultiSelect() }
+            Button("自动打轴", systemImage: "wand.and.stars") {
+                if commitFocused() { showingAutoTiming = true }
+            }
+            .disabled(!session.media.hasAudio)
+            .accessibilityIdentifier("subtitles.autoTiming")
             if showPrimary {
                 editActions
                 Divider()

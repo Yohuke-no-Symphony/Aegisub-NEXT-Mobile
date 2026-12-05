@@ -114,6 +114,11 @@ struct SettingsPanel: View {
                 Slider(value: $settings.spectrumContrast, in: 0.25...4) { Text("语谱对比度") }
             }
             NavigationLink("分析参数") { AudioRecipeSettingsPanel() }
+            Section("Koumori") {
+                Stepper(value: $settings.koumoriSnapMilliseconds, in: 1...1000, step: 1) {
+                    LabeledContent("智能吸附最大距离", value: "\(settings.koumoriSnapMilliseconds) ms")
+                }
+            }
         }
         .navigationTitle("音频分析")
     }

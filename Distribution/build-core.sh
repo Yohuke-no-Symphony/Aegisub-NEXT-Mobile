@@ -3,6 +3,7 @@ set -euo pipefail
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/renderer-assets.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/koumori-assets.sh"
 
 configuration=Debug
 source_override=''
@@ -49,7 +50,7 @@ source_root=${source_override:-"$project_root/Vendor/AegiNext"}
 [[ -d $source_root ]] || fail '找不到桌面源码，请初始化子模块或用 --core-source 指定开发目录。'
 source_root=$(cd -- "$source_root" && pwd -P)
 source_repository=$source_root
-for project in Core Application SubtitleFormats; do
+for project in Core Application SubtitleFormats Koumori; do
     [[ -f "$source_root/src/AegiNext.$project/AegiNext.$project.csproj" ]] ||
         fail "桌面源码缺少 AegiNext.$project：$source_root"
 done
@@ -107,12 +108,12 @@ trap 'exit 143' TERM
 staging=$(mktemp -d "$configuration_dir/.build.XXXXXX")
 patch_sha=none
 
+source_root="$staging/source"
+mkdir -- "$source_root"
 if [[ -z $source_override ]]; then
-    source_root="$staging/source"
-    mkdir -- "$source_root"
     git -C "$source_repository" archive "$source_commit" -- \
         Directory.Build.props Directory.Build.targets Directory.Packages.props NuGet.Config scripts/build \
-        src/AegiNext.Core src/AegiNext.Application src/AegiNext.SubtitleFormats src/AegiNext.Rendering |
+        src/AegiNext.Core src/AegiNext.Application src/AegiNext.SubtitleFormats src/AegiNext.Rendering src/AegiNext.Koumori |
         tar -xf - -C "$source_root"
     source_patch="$project_root/NativeCore/AegiNext.Aot.patch"
     if [[ -f $source_patch ]]; then
@@ -120,7 +121,17 @@ if [[ -z $source_override ]]; then
         GIT_CEILING_DIRECTORIES="$staging" git -C "$source_root" apply "$source_patch"
         patch_sha=$(shasum -a 256 "$source_patch" | awk '{print $1}')
     fi
+else
+    mkdir -p -- "$source_root/src" "$source_root/scripts"
+    cp "$source_repository"/{Directory.Build.props,Directory.Build.targets,Directory.Packages.props,NuGet.Config} "$source_root/"
+    cp -R "$source_repository/scripts/build" "$source_root/scripts/"
+    for project in Core Application SubtitleFormats Rendering Koumori; do
+        rsync -a --exclude bin --exclude obj "$source_repository/src/AegiNext.$project" "$source_root/src/"
+    done
 fi
+koumori_patch="$project_root/NativeCore/AegiNext.Koumori.Aot.patch"
+GIT_CEILING_DIRECTORIES="$staging" git -C "$source_root" apply "$koumori_patch"
+prepare_koumori_assets
 
 renderer_assets=''
 if $shared_renderer; then
@@ -138,10 +149,13 @@ build_slice() {
     local binary="$framework/$engine_name"
     local reported_platform install_name
     local slice_install_name="@rpath/$engine_name.framework/$engine_name"
+    local ort_slice=ios-arm64
+    if [[ $platform == IOSSIMULATOR ]]; then ort_slice=ios-arm64_x86_64-simulator; fi
 
     AegiNextBuildRoot="$slice_dir/dotnet" \
     CustomAfterDirectoryBuildProps="$project_root/Distribution/IsolatedCoreArtifacts.props" \
     AegiNextSourceRoot="$source_root" AegiNextRepositoryRoot="$source_repository" \
+    AegiNextOrtLibrary="$staging/ort/onnxruntime.xcframework/$ort_slice/onnxruntime.framework/onnxruntime" \
     AegiNextSharedRenderer="$shared_renderer" AegiNextRendererAssetsRoot="$renderer_assets" \
     AppleMinOSVersion=26.0 SharedLibraryInstallName="$slice_install_name" \
         dotnet publish "$engine_project" -r "$runtime" -c "$configuration" -o "$publish_dir"
@@ -204,7 +218,9 @@ xcodebuild -create-xcframework \
 printf 'CoreCommit=%s\nCoreStatus=%s\nCorePatchSHA256=%s\nDotnet=%s\nXcode=%s\nConfiguration=%s\n' \
     "$source_commit" "$source_status" "$patch_sha" "$dotnet_version" "$xcode_version" "$configuration" > "$staging/build-info.txt"
 
-deliverables=("$engine_name.xcframework" build-info.txt)
+printf 'Koumori=%s\nKoumoriManifestSHA256=%s\nKoumoriPatchSHA256=%s\nONNXRuntime=%s\n' \
+    "$koumori_version" "$koumori_manifest_sha" "$(shasum -a 256 "$koumori_patch" | awk '{print $1}')" "$ort_version" >> "$staging/build-info.txt"
+deliverables=("$engine_name.xcframework" build-info.txt Koumori KoumoriNotices)
 if $shared_renderer; then
     printf 'SkiaSharp=%s\nHarfBuzzSharp=%s\n' "$skia_renderer_version" "$harfbuzz_renderer_version" >> "$staging/build-info.txt"
     for framework in "${renderer_framework_names[@]}"; do deliverables+=("$framework.xcframework"); done

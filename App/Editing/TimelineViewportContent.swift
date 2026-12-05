@@ -20,6 +20,8 @@ struct TimelineViewportContent {
     var spectrumContrast: Double
     var snap: Bool
     var audioSnap: Bool
+    var modelBoundaries: KoumoriBoundaries?
+    var maximumModelSnap = 0.25
     var follow: Bool
     var step: Bool
     var isPlaying: Bool

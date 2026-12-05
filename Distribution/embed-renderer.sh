@@ -1,6 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
+resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+mkdir -p -- "$resources/Models" "$resources/Licenses"
+[[ -f "$AEGINEXT_NATIVE_DIR/Koumori/manifest.json" ]] || { printf 'Missing Koumori model. Run Distribution/build-core.sh.\n' >&2; exit 1; }
+/usr/bin/ditto "$AEGINEXT_NATIVE_DIR/Koumori" "$resources/Models/Koumori"
+/usr/bin/ditto "$AEGINEXT_NATIVE_DIR/KoumoriNotices" "$resources/Licenses/Koumori"
 [[ ${AEGINEXT_SHARED_RENDERER:-NO} == YES ]] || exit 0
 case "$PLATFORM_NAME" in
     iphoneos) slice=ios-arm64 ;;

@@ -15,7 +15,9 @@ struct ExportPanel: View {
     @State private var jobID: UUID?
     @State private var subtitleOutput: WorkbenchDocument?
     @State private var savingSubtitle = false
-    @State private var isSRT = false
+    @State private var subtitleFormat = SubtitleExportFormat.ass
+    @State private var subtitleReview: SubtitleExportReview?
+    @State private var subtitleTask: Task<Void, Never>?
     @State private var errorMessage: String?
     private let settings = MobileSettings.shared
     private let center = MobileTaskCenter.shared
@@ -61,27 +63,48 @@ struct ExportPanel: View {
         .onChange(of: session.exportResource) { _, _ in
             burnedTracks = session.defaultExportTrackIDs
             jobID = nil
+            clearSubtitleReview()
         }
+        .onChange(of: subtitleFormat) { clearSubtitleReview() }
+        .onChange(of: trackID) { clearSubtitleReview() }
+        .onChange(of: mode) { clearSubtitleReview() }
+        .onChange(of: session.previewRevision) { subtitleReview = nil }
+        .onDisappear { subtitleTask?.cancel() }
         .fileExporter(isPresented: $savingSubtitle, document: subtitleOutput,
-                      contentType: isSRT ? WorkbenchDocument.srtType : WorkbenchDocument.assType,
+                      contentType: subtitleFormat.contentType,
                       defaultFilename: session.title) { result in
             if case .failure(let error) = result { errorMessage = error.localizedDescription }
             subtitleOutput = nil
         }
     }
 
-    private var subtitleSettings: some View {
+    @ViewBuilder private var subtitleSettings: some View {
         Section("字幕文件") {
-            Picker("格式", selection: $isSRT) {
-                Text(verbatim: "ASS").tag(false)
-                Text(verbatim: "SRT").tag(true)
+            Picker("格式", selection: $subtitleFormat) {
+                ForEach(SubtitleExportFormat.allCases, id: \.self) { format in
+                    Text(verbatim: format.title).tag(format)
+                }
             }
             Picker("轨道", selection: $trackID) {
                 Text("全部轨道").tag(String?.none)
                 ForEach(session.snapshot?.tracks ?? []) { track in Text(track.name).tag(Optional(track.id)) }
             }
-            Button(isSRT ? "导出 SRT" : "导出 ASS", systemImage: "square.and.arrow.up", action: exportSubtitles)
-                .disabled(session.snapshot?.tracks.isEmpty != false)
+            if subtitleTask != nil {
+                ProgressView("正在转换字幕")
+            } else if subtitleReview == nil {
+                Button("导出字幕文件", systemImage: "square.and.arrow.up", action: exportSubtitles)
+                    .disabled(session.snapshot?.tracks.isEmpty != false)
+            }
+        }
+        if let subtitleReview {
+            Section("转换诊断") {
+                ForEach(Array(subtitleReview.diagnostics.enumerated()), id: \.offset) { _, diagnostic in
+                    Label(diagnostic.message, systemImage: "exclamationmark.triangle")
+                }
+                Button("继续导出") { saveSubtitle(subtitleReview) }
+                    .accessibilityIdentifier("subtitle-export.confirm")
+                Button("取消", role: .cancel) { clearSubtitleReview() }
+            }
         }
     }
 
@@ -150,12 +173,30 @@ struct ExportPanel: View {
     }
 
     private func exportSubtitles() {
-        do {
-            let track = session.snapshot?.tracks.first { $0.id == trackID }
-            subtitleOutput = WorkbenchDocument(bytes: try session.exportSubtitles(track: track, isSRT: isSRT))
-            savingSubtitle = true
-            errorMessage = nil
-        } catch { errorMessage = error.localizedDescription }
+        clearSubtitleReview()
+        errorMessage = nil
+        subtitleTask = Task {
+            defer { if !Task.isCancelled { subtitleTask = nil } }
+            do {
+                let review = try await session.prepareSubtitleExport(trackID: trackID, format: subtitleFormat)
+                try Task.checkCancellation()
+                if review.diagnostics.isEmpty { saveSubtitle(review) }
+                else { subtitleReview = review }
+            } catch is CancellationError {
+            } catch { if !Task.isCancelled { errorMessage = error.localizedDescription } }
+        }
+    }
+
+    private func clearSubtitleReview() {
+        subtitleTask?.cancel()
+        subtitleTask = nil
+        subtitleReview = nil
+    }
+
+    private func saveSubtitle(_ review: SubtitleExportReview) {
+        subtitleOutput = WorkbenchDocument(bytes: Data(review.text.utf8))
+        subtitleReview = nil
+        savingSubtitle = true
     }
 
     private func startExport() {

@@ -116,7 +116,10 @@ struct TimelinePanel: View {
                                       audioOffset: session.playbackOffset, audio: session.media.audioAnalysis, palette: palette,
                                       wave: wave, spectrum: spectrum, waveformGain: settings.waveformGain,
                                       spectrumBrightness: settings.spectrumBrightness, spectrumContrast: settings.spectrumContrast,
-                                      snap: snap, audioSnap: audioSnap, follow: follow, step: step,
+                                      snap: snap, audioSnap: audioSnap,
+                                      modelBoundaries: settings.koumoriSnapEnabled ? session.media.koumori.boundaries : nil,
+                                      maximumModelSnap: Double(settings.koumoriSnapMilliseconds) / 1000,
+                                      follow: follow, step: step,
                                       isPlaying: session.media.isPlaying, classic: classic, classicStart: classicStart)
     }
 
@@ -128,6 +131,11 @@ struct TimelinePanel: View {
                 toggle("按最小刻度步进", icon: "ruler", active: step) { settings.set("TimelineStepEnabled", .bool(!step)) }
                 toggle("音频能量边界吸附", icon: "waveform.path", active: audioSnap) { audioSnap.toggle() }
                     .disabled(content.audio == nil)
+                toggle("Koumori 智能吸附", icon: "wand.and.stars", active: settings.koumoriSnapEnabled) {
+                    settings.koumoriSnapEnabled.toggle()
+                    if settings.koumoriSnapEnabled { session.media.analyzeTiming() }
+                }
+                .disabled(!session.media.hasAudio)
                 toggle("显示语谱能量图", icon: "chart.bar.xaxis", active: spectrum) { settings.set("TimelineSpectrumVisible", .bool(!spectrum)) }
                 toggle("显示波形", icon: "waveform", active: wave) { settings.set("TimelineWaveformVisible", .bool(!wave)) }
                 toggle("选中片段时自动定位", icon: "scope", active: autoSeek) { settings.set("TimelineAutoSeekEnabled", .bool(!autoSeek)) }

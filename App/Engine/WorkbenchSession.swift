@@ -22,10 +22,12 @@ final class WorkbenchSession {
     private(set) var projectAccessNeedsRenewal = false
 
     @ObservationIgnored let defaults: UserDefaults
+    @ObservationIgnored let imageGrants = ImageFileGrants()
     private let storageRoot: URL
     @ObservationIgnored private var projectDirectoryGrant: URL?
     @ObservationIgnored private var projectFolderScope: ScopedFileAccess?
     @ObservationIgnored private var projectGeneration = UUID()
+    var resourceEditGeneration: UUID { projectGeneration }
     @ObservationIgnored private var mediaGeneration = UUID()
     @ObservationIgnored private var openingProjectURL: URL?
     @ObservationIgnored private var automaticRestoreHandled = false
@@ -103,7 +105,16 @@ final class WorkbenchSession {
 
     var directory: URL { storageRoot }
 
-    var projectDirectoryURL: URL? { projectURL?.deletingLastPathComponent() }
+    var projectDirectoryURL: URL? {
+        if let projectURL { return projectURL.deletingLastPathComponent() }
+        guard let draftResourceDirectory, FileManager.default.fileExists(atPath: draftResourceDirectory.path) else { return nil }
+        return draftResourceDirectory
+    }
+
+    var draftResourceDirectory: URL? {
+        guard let id = snapshot?.id, projectURL == nil else { return nil }
+        return directory.appending(path: "DraftResources/\(windowID)/\(id)", directoryHint: .isDirectory)
+    }
 
     var projectDirectoryAccessURL: URL? { projectDirectoryGrant ?? projectURL }
 
@@ -765,6 +776,7 @@ final class WorkbenchSession {
         let current = try engine()
         let sourceDirectory = projectDirectoryURL
         let sourceAccess = projectDirectoryAccessURL
+        let draftResources = draftResourceDirectory
         isSavingProject = true
         defer { isSavingProject = false }
         let saved: ProjectSnapshot
@@ -779,6 +791,9 @@ final class WorkbenchSession {
             throw error
         }
         projectURL = destination
+        if let draftResources, FileManager.default.fileExists(atPath: draftResources.path) {
+            try? FileManager.default.removeItem(at: draftResources)
+        }
         if WorkbenchProjectStorage.sameLocation(targetAccess, destination.deletingLastPathComponent()) {
             setProjectDirectoryGrant(targetAccess)
         }
@@ -841,6 +856,7 @@ final class WorkbenchSession {
 
     func refresh(_ snapshot: ProjectSnapshot, resetSelection: Bool = false) {
         self.snapshot = snapshot
+        imageGrants.restore(snapshot: snapshot, directory: projectDirectoryURL, defaults: defaults)
         previewRevision &+= 1
         ProjectFontRegistry.register(project: projectURL, fonts: snapshot.fontPaths ?? [], library: libraryDirectory)
         if resetSelection {
@@ -879,6 +895,32 @@ final class WorkbenchSession {
     func engine() throws -> EngineSession {
         guard let core else { throw EngineError(message: "核心尚未就绪。") }
         return core
+    }
+
+    func commitResourcePreparation(_ preparation: EngineSession, target: EngineSession, revision: UInt64, generation: UUID,
+                                   destination: URL, access: URL?) async throws {
+        try Task.checkCancellation()
+        guard !isSavingProject, try engine() === target, generation == projectGeneration, openingProjectURL == nil,
+              revision == previewRevision, !hasSubtitleDrafts else {
+            throw EngineError(message: "工程内容已变化，请重新选择。")
+        }
+        isSavingProject = true
+        defer { isSavingProject = false }
+        let updated = try await Task.detached(priority: .userInitiated) {
+            let scope = access.map(ScopedFileAccess.init)
+            defer { withExtendedLifetime(scope) {} }
+            var error: NSError?
+            var result: Result<ProjectSnapshot, Error>?
+            NSFileCoordinator().coordinate(writingItemAt: destination, options: .forMerging, error: &error) { _ in
+                result = Result { try target.commitResources(from: preparation) }
+            }
+            if let error { throw error }
+            guard let result else { throw CocoaError(.fileWriteUnknown) }
+            return try result.get()
+        }.value
+        refresh(updated)
+        hasRecovery = true
+        scheduleRecovery()
     }
 
     private func coordinatedRead(_ url: URL) throws -> Data {

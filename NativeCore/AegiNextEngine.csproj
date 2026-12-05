@@ -15,6 +15,12 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="$(AegiNextSourceRoot)/src/AegiNext.Application/AegiNext.Application.csproj" />
+    <ProjectReference Include="$(AegiNextSourceRoot)/src/AegiNext.Koumori/AegiNext.Koumori.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(AegiNextOrtLibrary)' != ''">
+    <DirectPInvoke Include="onnxruntime" />
+    <LinkerArg Include="&quot;$(AegiNextOrtLibrary)&quot;" />
+    <LinkerArg Include="-lsqlite3;-framework Accelerate;-framework Foundation;-framework CoreML;-framework SystemConfiguration;-framework Security;-framework CFNetwork;-framework UIKit" />
   </ItemGroup>
   <PropertyGroup Condition="'$(AegiNextSharedRenderer)' == 'true'">
     <DefineConstants>$(DefineConstants);AEGINEXT_SHARED_RENDERER</DefineConstants>

@@ -29,6 +29,14 @@ internal sealed class SharedOverlayRenderer : IDisposable
             measurer, new AssMaskGeometryCombiner());
     }
 
+    internal static SubtitleFormatWriteResult ExportAss(ProjectDocument document, MediaTime offset, string? projectDirectory,
+        ImmutableArray<FontFamilyBundle> privateFonts)
+    {
+        var catalog = privateFonts.IsDefaultOrEmpty ? systemFonts.Value : new SystemFontCatalog(privateFonts, systemFonts.Value);
+        using var measurer = new AssSubtitlePlacementMeasurer(projectDirectory ?? AppContext.BaseDirectory, catalog);
+        return AssSubtitleFormat.Write(document, offset, measurer);
+    }
+
     internal byte[] Render(ProjectDocument document, MediaTime time, string? projectDirectory,
         ImmutableArray<FontFamilyBundle> privateFonts, Guid requestedFontRevision)
     {

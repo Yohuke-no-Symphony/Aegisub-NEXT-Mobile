@@ -45,9 +45,20 @@ internal sealed partial class EngineSession
             diagnostics = diagnostics.AddRange(imported.Diagnostics);
             result = ProjectEditingOperations.ImportSubtitleLines(source, SubtitleTimelineExchange.ToProjectTime(imported, mapping ?? default), name);
         }
-        else if (format == "srt")
+        else if (format is "srt" or "lrc")
         {
-            var lines = SubtitleTimelineExchange.ToProjectTime(SubtitleTextFormat.ParseSrt(text), mapping ?? default);
+            ImmutableArray<SubtitleLine> lines;
+            if (format == "lrc")
+            {
+                var imported = LrcSubtitleFormat.Parse(text);
+                lines = imported.Lines;
+                diagnostics = diagnostics.AddRange(imported.Diagnostics);
+            }
+            else
+            {
+                lines = SubtitleTextFormat.ParseSrt(text);
+            }
+            lines = SubtitleTimelineExchange.ToProjectTime(lines, mapping ?? default);
             var trackId = request.OptionalId("trackId");
             var track = source.Tracks.FirstOrDefault(item => item.Id == trackId);
             if (track is { AutoApplyStyle: true, DefaultStyle: { } style })
@@ -61,7 +72,7 @@ internal sealed partial class EngineSession
         }
         else
         {
-            throw new InvalidDataException("只支持导入 ASS 和 SRT 字幕文件。");
+            throw new InvalidDataException("只支持导入 ASS、SRT 和 LRC 字幕文件。");
         }
 
         var newTracks = result.Tracks.Take(result.Tracks.Length - source.Tracks.Length).ToImmutableArray();
@@ -98,15 +109,7 @@ internal sealed partial class EngineSession
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
-            writer.WriteStartArray("diagnostics");
-            foreach (var diagnostic in diagnostics)
-            {
-                writer.WriteStartObject();
-                writer.WriteString("code", diagnostic.Code);
-                writer.WriteString("message", diagnostic.Message);
-                writer.WriteEndObject();
-            }
-            writer.WriteEndArray();
+            WriteSubtitleDiagnostics(writer, diagnostics);
             writer.WriteEndObject();
         });
         preparedSubtitleImport = plan;

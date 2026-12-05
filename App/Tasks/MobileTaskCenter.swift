@@ -264,7 +264,7 @@ final class MobileTaskCenter {
                 entries[index].state = .failed
                 entries[index].detail = error.localizedDescription
             }
-            if entries[index].kind == .audioAnalysis { operations[id] = nil }
+            if entries[index].kind != .videoExport { operations[id] = nil }
         }
         entries[index].isBackgroundScheduled = false
         let identifier = backgroundIdentifiers.removeValue(forKey: id)
@@ -337,7 +337,8 @@ final class MobileTaskCenter {
         } else if entry.state.isActive {
             recovered.state = .interrupted
             if job == nil {
-                recovered.detail = String(localized: "App 退出前未完成，请重新发起压制。")
+                recovered.detail = entry.kind == .videoExport ? String(localized: "App 退出前未完成，请重新发起压制。")
+                    : String(localized: "App 退出前分析中断，请重新发起分析。")
                 if !FileManager.default.fileExists(atPath: VideoExportJob.manifestURL(in: directory).path) {
                     try? FileManager.default.removeItem(at: directory)
                 }

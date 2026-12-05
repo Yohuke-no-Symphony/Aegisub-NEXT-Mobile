@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum WorkbenchPanel: String, Codable, CaseIterable, Identifiable {
-    case preview, timeline, subtitles, styles, effects, more
+    case preview, timeline, subtitles, styles, effects, assets, more
 
     static let phonePanels: [Self] = [.timeline, .subtitles, .styles, .effects, .more]
 
@@ -14,6 +14,7 @@ enum WorkbenchPanel: String, Codable, CaseIterable, Identifiable {
         case .subtitles: "字幕"
         case .styles: "样式"
         case .effects: "特效"
+        case .assets: "工程素材"
         case .more: "更多"
         }
     }
@@ -25,6 +26,7 @@ enum WorkbenchPanel: String, Codable, CaseIterable, Identifiable {
         case .subtitles: "captions.bubble"
         case .styles: "paintbrush"
         case .effects: "sparkles"
+        case .assets: "photo.stack"
         case .more: "ellipsis"
         }
     }

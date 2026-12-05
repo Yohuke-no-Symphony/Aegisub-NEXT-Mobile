@@ -12,8 +12,8 @@ extension WorkbenchSession {
             let library = libraryDirectory.path
             let selectedTrack = trackID
             let format = url.pathExtension.lowercased()
-            guard ["ass", "srt"].contains(format) else {
-                throw EngineError(message: "只支持导入 ASS 和 SRT 字幕文件。")
+            guard ["ass", "srt", "lrc"].contains(format) else {
+                throw EngineError(message: "只支持导入 ASS、SRT 和 LRC 字幕文件。")
             }
             let name = url.deletingPathExtension().lastPathComponent
             let task = Task.detached(priority: .userInitiated) {

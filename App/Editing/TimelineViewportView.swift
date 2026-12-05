@@ -1,5 +1,22 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
+
+private final class TimelineTouchPan: UIPanGestureRecognizer {
+    private(set) var initialLocation: CGPoint?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if initialLocation == nil, let view, let touch = touches.first {
+            initialLocation = touch.location(in: view)
+        }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func reset() {
+        super.reset()
+        initialLocation = nil
+    }
+}
 
 @MainActor
 final class TimelineViewportView: ClipShortcutResponderView, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
@@ -61,7 +78,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIGestureRecognizer
         isMultipleTouchEnabled = true
         accessibilityIdentifier = "workbench.timeline.viewport"
 
-        let drag = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
+        let drag = TimelineTouchPan(target: self, action: #selector(pan(_:)))
         drag.delegate = self
         addGestureRecognizer(drag)
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(magnify(_:)))
@@ -186,7 +203,8 @@ final class TimelineViewportView: ClipShortcutResponderView, UIGestureRecognizer
         case .began:
             lastPan = .zero
             userNavigatedUntil = .now.addingTimeInterval(2)
-            let startPoint = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+            let startPoint = (gesture as? TimelineTouchPan)?.initialLocation
+                ?? CGPoint(x: location.x - translation.x, y: location.y - translation.y)
             if gesture.numberOfTouches == 1, pinchTime == nil, let hit = marker(at: startPoint) {
                 onSelect?(hit.clip)
                 prepareSnap(excluding: hit.clip.id)
@@ -286,23 +304,26 @@ final class TimelineViewportView: ClipShortcutResponderView, UIGestureRecognizer
     }
 
     private func finishSeek(_ time: Double) {
-        onSeek?(snapped(time))
+        let kind: KoumoriPrediction.Boundary.Kind? = content?.classic == true
+            ? (content?.classicStart == nil ? .start : .end) : nil
+        onSeek?(snapped(time, kind: kind))
     }
 
     private func updateDrag(_ draft: inout TimelineViewportContent.Drag, point: CGPoint) {
         let minimumDuration = min(0.001, draft.clip.end - draft.clip.start)
         let time = timelineTime(at: point.x)
         let original = draft.clip
+        let subtitle = original.scene == nil || original.scene?.subtitleId != nil
         switch draft.edge {
         case .start:
-            draft.start = min(draft.end - minimumDuration, max(0, snapped(time, excluding: original.id)))
+            draft.start = min(draft.end - minimumDuration, max(0, snapped(time, excluding: original.id, kind: subtitle ? .start : nil)))
         case .end:
-            draft.end = max(draft.start + minimumDuration, snapped(time, excluding: original.id))
+            draft.end = max(draft.start + minimumDuration, snapped(time, excluding: original.id, kind: subtitle ? .end : nil))
         case .move:
             let length = original.end - original.start
             let unadjusted = max(0, original.start + time - draft.time)
-            let fromStart = snapCandidate(unadjusted, excluding: original.id)
-            let fromEnd = snapCandidate(unadjusted + length, excluding: original.id).map { $0 - length }
+            let fromStart = snapCandidate(unadjusted, excluding: original.id, kind: subtitle ? .start : nil)
+            let fromEnd = snapCandidate(unadjusted + length, excluding: original.id, kind: subtitle ? .end : nil).map { $0 - length }
             let nearest = [fromStart, fromEnd].compactMap { $0 }
                 .min { abs($0 - unadjusted) < abs($1 - unadjusted) }
             draft.start = max(0, nearest ?? stepped(unadjusted))
@@ -322,9 +343,9 @@ final class TimelineViewportView: ClipShortcutResponderView, UIGestureRecognizer
             .flatMap { [$0.start, $0.end] }.sorted()
     }
 
-    private func snapped(_ time: Double, excluding id: String? = nil) -> Double {
+    private func snapped(_ time: Double, excluding id: String? = nil, kind: KoumoriPrediction.Boundary.Kind? = nil) -> Double {
         let safe = min(duration, max(0, time))
-        return snapCandidate(safe, excluding: id) ?? stepped(safe)
+        return snapCandidate(safe, excluding: id, kind: kind) ?? stepped(safe)
     }
 
     private func stepped(_ time: Double) -> Double {
@@ -333,13 +354,21 @@ final class TimelineViewportView: ClipShortcutResponderView, UIGestureRecognizer
         return min(duration, (time / interval).rounded() * interval)
     }
 
-    private func snapCandidate(_ safe: Double, excluding id: String?) -> Double? {
+    private func snapCandidate(_ safe: Double, excluding id: String?, kind: KoumoriPrediction.Boundary.Kind? = nil) -> Double? {
         guard let content else { return nil }
         let tolerance = min(0.25, 10 / Double(viewport.scale))
         let points = id == nil ? snapPoints : dragSnapPoints
-        if content.snap, let edge = TimelineViewportState.snapped(safe, to: points, tolerance: tolerance) {
-            return edge
+        var candidate = content.snap ? TimelineViewportState.snapped(safe, to: points, tolerance: tolerance) : nil
+        if let kind, let boundaries = content.modelBoundaries,
+           let point = TimelineViewportState.snapped(safe + content.audioOffset,
+                    to: kind == .start ? boundaries.starts : boundaries.ends,
+                    tolerance: min(content.maximumModelSnap, 8 / Double(viewport.scale))) {
+            let projectTime = point - content.audioOffset
+            if projectTime >= 0, candidate.map({ abs(projectTime - safe) < abs($0 - safe) }) ?? true {
+                candidate = projectTime
+            }
         }
+        if let candidate { return candidate }
         if content.audioSnap, let audio = content.audio,
            let boundary = audio.energyBoundary(around: safe + content.audioOffset, tolerance: tolerance) {
             return max(0, boundary - content.audioOffset)

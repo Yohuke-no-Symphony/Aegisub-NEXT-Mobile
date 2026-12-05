@@ -13,6 +13,7 @@ struct VideoExportPreparation: Sendable {
     let audioTrackID: CMPersistentTrackID?
     let trackIDs: Set<String>
     let options: BurnInOptions
+    var linkedImageAccess: [URL] = []
 
     private struct FreezeRequest: Encodable {
         let kind = "freezeExport"
@@ -24,6 +25,8 @@ struct VideoExportPreparation: Sendable {
 
     func write(id: UUID, created: Date, to staging: URL) throws -> VideoExportJob {
         let access = projectAccess?.startAccessingSecurityScopedResource() == true
+        let imageAccess = linkedImageAccess.map(ScopedFileAccess.init)
+        defer { withExtendedLifetime(imageAccess) {} }
         defer { if access { projectAccess?.stopAccessingSecurityScopedResource() } }
 
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false,

@@ -43,6 +43,7 @@ internal static partial class EngineSnapshot
                 writer.WriteEndObject();
             }
             WriteMedia(writer, document);
+            WriteAssetLibrary(writer, document);
             WriteFonts(writer, document);
             WriteTracks(writer, document);
             WriteSceneTracks(writer, document);

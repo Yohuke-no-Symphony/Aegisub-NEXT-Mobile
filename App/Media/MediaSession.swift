@@ -6,6 +6,7 @@ import Observation
 @Observable
 final class MediaSession {
     let player = AVPlayer()
+    let koumori = KoumoriWorkspace()
     private(set) var timeSeconds = 0.0
     private(set) var duration = 0.0
     private(set) var isPlaying = false
@@ -49,6 +50,7 @@ final class MediaSession {
         if let observer { player.removeTimeObserver(observer) }
         if let finishObserver { NotificationCenter.default.removeObserver(finishObserver) }
         if let analysisID { MobileTaskCenter.shared.cancel(analysisID) }
+        koumori.reset()
         playbackRequest?.cancel()
         PlaybackAudioSession.shared.release(self)
     }
@@ -109,6 +111,7 @@ final class MediaSession {
     }
 
     func adopt(_ media: PreparedMedia) {
+        koumori.reset()
         opening = UUID()
         visit = UUID()
         cancelAnalysis()
@@ -131,6 +134,7 @@ final class MediaSession {
         lastError = nil
         configurePreview()
         analyzeAudio()
+        if MobileSettings.shared.koumoriSnapEnabled { analyzeTiming() }
     }
 
     private func describe(_ tracks: [AVAssetTrack]) async -> [MediaStreamOption] {
@@ -193,6 +197,7 @@ final class MediaSession {
     }
 
     func close() {
+        koumori.reset()
         opening = UUID()
         visit = UUID()
         cancelAnalysis()

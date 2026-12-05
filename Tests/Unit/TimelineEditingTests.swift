@@ -2,6 +2,33 @@ import XCTest
 @testable import AegiNextMobile
 
 final class TimelineEditingTests: XCTestCase {
+    @MainActor
+    func testKoumoriAppliesOverlappingIntervalsAsOneUndoAndRejectsAReplacedTrack() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let session = WorkbenchSession(directory: root, defaults: defaults)
+        defer {
+            session.media.close()
+            try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: name)
+        }
+        session.initialize(windowID: "koumori")
+        let old = try XCTUnwrap(session.snapshot)
+        let intervals = [KoumoriTimingInterval(start: .init(seconds: 0.5), end: .init(seconds: 2)),
+                         KoumoriTimingInterval(start: .init(seconds: 1), end: .init(seconds: 3))]
+        let generation = session.media.koumori.generation
+        try session.applyKoumoriIntervals(intervals, generation: generation, revision: session.previewRevision)
+        XCTAssertEqual(session.snapshot?.tracks.count, old.tracks.count + 2)
+        let cues = try XCTUnwrap(session.snapshot).tracks.flatMap(\.cues)
+        XCTAssertEqual(cues.count, 2)
+        XCTAssertTrue(cues.allSatisfy { $0.text.isEmpty })
+        session.undo()
+        XCTAssertEqual(session.snapshot?.tracks.count, old.tracks.count)
+        session.media.close()
+        XCTAssertThrowsError(try session.applyKoumoriIntervals(intervals, generation: generation, revision: session.previewRevision))
+    }
+
     func testContinuousZoomRetainsTheTimeBetweenTouchesAsTheCenterMoves() {
         var viewport = TimelineViewportState(scale: 62.5, horizontal: 3_200, vertical: 41)
         let anchor = viewport.time(at: 275)

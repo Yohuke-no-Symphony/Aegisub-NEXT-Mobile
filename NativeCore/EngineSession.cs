@@ -40,6 +40,7 @@ internal sealed partial class EngineSession : IDisposable
     {
         var loaded = new ProjectEditor(ProjectStore.Deserialize(bytes));
         var state = EngineSnapshot.State(loaded, ReadLibrary());
+        DiscardResourceEdit();
         editor = loaded;
         preparedScene = null;
         return state;
@@ -49,6 +50,7 @@ internal sealed partial class EngineSession : IDisposable
 
     public void Dispose()
     {
+        DiscardResourceEdit();
 #if AEGINEXT_SHARED_RENDERER
         sharedRenderer?.Dispose();
         sharedRenderer = null;
@@ -101,7 +103,9 @@ internal sealed partial class EngineSession : IDisposable
             "state" => State(request),
             "frame" => Frame(request),
             "freezeExport" => FreezeExport(request),
+            "prepareProjectMerge" or "prepareImageImport" or "prepareImageRelink" => PrepareResourceEdit(kind, request),
             "prepareSubtitleImport" => PrepareSubtitleImport(request),
+            "prepareSubtitleExport" => PrepareSubtitleExport(request),
             "inspectSettings" => MobileSettingsPackage.Inspect(request.RequiredString("path")),
             "writeSettings" => MobileSettingsPackage.Write(request.RequiredString("path"), request.RequiredString("target"),
                 request.Field("preferences"), request.Field("exportPresets")),
@@ -120,6 +124,9 @@ internal sealed partial class EngineSession : IDisposable
             case "saveProject":
                 SaveProjectAt(request);
                 break;
+            case "editAssetLibrary":
+                EditAssetLibrary(request);
+                break;
             case "undo":
                 editor.Undo();
                 break;
@@ -135,6 +142,9 @@ internal sealed partial class EngineSession : IDisposable
                 break;
             case "appendTrack":
                 editor.AddTrack(request.RequiredString("name"));
+                break;
+            case "applyKoumoriTiming":
+                ApplyKoumoriTiming(request);
                 break;
             case "renameTrack":
                 editor.RenameTrack(request.RequiredId("trackId"), request.RequiredString("name"));
@@ -216,9 +226,9 @@ internal sealed partial class EngineSession : IDisposable
                 CommitSubtitleImport(request);
                 return EngineSnapshot.State(editor, importLibrary);
             case "exportAss":
-                return Encoding.UTF8.GetBytes(AssSubtitleFormat.Write(ExportDocument(request)).Text);
+                return Encoding.UTF8.GetBytes(ConvertSubtitles(request, "ass").Text);
             case "exportSrt":
-                return Encoding.UTF8.GetBytes(SubtitleTextFormat.WriteSrt(ExportDocument(request).Subtitles));
+                return Encoding.UTF8.GetBytes(ConvertSubtitles(request, "srt").Text);
             default:
                 var handled = false;
                 HandleSubtitleCommand(request, kind, ref handled);

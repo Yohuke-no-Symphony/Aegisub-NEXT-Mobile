@@ -1,0 +1,119 @@
+--- a/src/AegiNext.Koumori/KoumoriModelPackage.cs
++++ b/src/AegiNext.Koumori/KoumoriModelPackage.cs
+@@ -5,14 +5,8 @@
+ 
+ internal sealed class KoumoriModelPackage
+ {
+-    private static readonly JsonSerializerOptions jsonOptions = new()
+-    {
+-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+-        RespectNullableAnnotations = true
+-    };
+-
+     private KoumoriModelPackage(KoumoriManifest manifest, KoumoriFrontendDefinition frontend, KoumoriDecoderDefinition decoder,
+-        byte[] model, KoumoriEncoderFrontendDefinition? encoderFrontend, byte[]? encoderModel, byte[]? snapModel)
++        byte[] model, KoumoriEncoderFrontendDefinition? encoderFrontend, string? encoderModel, byte[]? snapModel)
+     {
+         Manifest = manifest;
+         Frontend = frontend;
+@@ -28,7 +22,7 @@
+     public KoumoriDecoderDefinition Decoder { get; }
+     public byte[] Model { get; }
+     public KoumoriEncoderFrontendDefinition? EncoderFrontend { get; }
+-    public byte[]? EncoderModel { get; }
++    public string? EncoderModel { get; }
+     public byte[]? SnapModel { get; }
+ 
+     public static async Task<KoumoriModelPackage> LoadAsync(string directory, CancellationToken cancellationToken)
+@@ -113,7 +107,7 @@
+         ValidateFrontend(frontend);
+         ValidateDecoder(decoder);
+         KoumoriEncoderFrontendDefinition? encoderFrontend = null;
+-        byte[]? encoderModel = null;
++        string? encoderModel = null;
+         if (manifest.SchemaVersion is 2 or 3)
+         {
+             var license = await ReadVerifiedAsync(root, manifest.EncoderLicenseFile!, manifest.EncoderLicenseSha256!, cancellationToken).ConfigureAwait(false);
+@@ -125,7 +119,7 @@
+             encoderFrontend = Deserialize<KoumoriEncoderFrontendDefinition>(await ReadVerifiedAsync(root,
+                 manifest.EncoderFrontendFile!, manifest.EncoderFrontendSha256!, cancellationToken).ConfigureAwait(false));
+             ValidateEncoderFrontend(encoderFrontend);
+-            encoderModel = await ReadVerifiedAsync(root, manifest.EncoderFile!, manifest.EncoderSha256!, cancellationToken).ConfigureAwait(false);
++            encoderModel = await VerifyModelPathAsync(root, manifest.EncoderFile!, manifest.EncoderSha256!, cancellationToken).ConfigureAwait(false);
+         }
+ 
+         var snapModel = manifest.SchemaVersion == 3
+@@ -138,7 +132,7 @@
+     {
+         try
+         {
+-            return JsonSerializer.Deserialize<T>(bytes, jsonOptions) ?? throw new InvalidDataException("Empty Koumori package document.");
++            return JsonSerializer.Deserialize(bytes, (System.Text.Json.Serialization.Metadata.JsonTypeInfo<T>)KoumoriJsonContext.Default.GetTypeInfo(typeof(T))!) ?? throw new InvalidDataException("Empty Koumori package document.");
+         }
+         catch (JsonException exception)
+         {
+@@ -147,6 +141,31 @@
+     }
+ 
+     private static async Task<byte[]> ReadVerifiedAsync(string root, string file, string expectedHash, CancellationToken cancellationToken)
++    {
++        var path = ValidatePath(root, file, expectedHash);
++        var bytes = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
++        var actualHash = Convert.ToHexStringLower(SHA256.HashData(bytes));
++        if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
++        {
++            throw new InvalidDataException($"Koumori package digest mismatch: {file}.");
++        }
++
++        return bytes;
++    }
++
++    private static async Task<string> VerifyModelPathAsync(string root, string file, string expectedHash, CancellationToken cancellationToken)
++    {
++        var path = ValidatePath(root, file, expectedHash);
++        await using var stream = File.OpenRead(path);
++        var actual = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
++        if (!Convert.ToHexStringLower(actual).Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
++        {
++            throw new InvalidDataException($"Koumori package digest mismatch: {file}.");
++        }
++        return path;
++    }
++
++    private static string ValidatePath(string root, string file, string expectedHash)
+     {
+         if (string.IsNullOrWhiteSpace(file) || file != Path.GetFileName(file) || file.Contains('\\') || file.Contains('/')
+             || file.Contains(':') || file.Contains('\0') || file is "." or ".." || string.IsNullOrWhiteSpace(expectedHash)
+@@ -157,15 +176,7 @@
+ 
+         var path = Path.Combine(root, file);
+         RejectSymbolicLink(path);
+-
+-        var bytes = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+-        var actualHash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+-        if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+-        {
+-            throw new InvalidDataException($"Koumori package digest mismatch: {file}.");
+-        }
+-
+-        return bytes;
++        return path;
+     }
+ 
+     private static void RejectSymbolicLink(string path)
+--- /dev/null
++++ b/src/AegiNext.Koumori/KoumoriJsonContext.cs
+@@ -0,0 +1,13 @@
++using System.Text.Json.Serialization;
++
++namespace AegiNext.Koumori;
++
++[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, RespectNullableAnnotations = true,
++    GenerationMode = JsonSourceGenerationMode.Metadata)]
++[JsonSerializable(typeof(KoumoriManifest))]
++[JsonSerializable(typeof(KoumoriFrontendDefinition))]
++[JsonSerializable(typeof(KoumoriEncoderFrontendDefinition))]
++[JsonSerializable(typeof(KoumoriDecoderDefinition))]
++internal sealed partial class KoumoriJsonContext : JsonSerializerContext
++{
++}

@@ -127,7 +127,7 @@
 				A60100000000000000000021 /* Frameworks */,
 				A60100000000000000000022 /* Resources */,
 				A60100000000000000000023 /* Embed Frameworks */,
-				A6010000000000000000002E /* Embed Shared Renderer */,
+				A6010000000000000000002E /* Embed Engine Assets */,
 			);
 			buildRules = (
 			);
@@ -252,7 +252,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		A6010000000000000000002E /* Embed Shared Renderer */ = {
+		A6010000000000000000002E /* Embed Engine Assets */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -260,7 +260,7 @@
 			);
 			inputPaths = (
 			);
-			name = "Embed Shared Renderer";
+			name = "Embed Engine Assets";
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;

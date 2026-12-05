@@ -21,6 +21,8 @@ struct WorkbenchView: View {
     @State private var saveDestination: ProjectSaveDestination?
     @State private var mediaRelink: MediaRelinkRequest?
     @State private var subtitleImportReview: SubtitleImportReview?
+    @State private var projectMerge: ProjectMergeSelection?
+    @State private var mergeTarget: String?
     @State private var initialized = false
     @State private var pendingSwitch: ProjectSwitch?
     @State private var deferredOpenURL: URL?
@@ -85,13 +87,17 @@ struct WorkbenchView: View {
         }
         .fileImporter(
             isPresented: $showingImporter,
-            allowedContentTypes: importer.types
+            allowedContentTypes: importer.types, allowsMultipleSelection: importer == .mergeProjects
         ) { result in
             let action = importer
             Task {
                 switch result {
-                case .success(let url):
+                case .success(let urls):
+                    guard let url = urls.first else { return }
                     switch action {
+                    case .mergeProjects:
+                        guard mergeTarget == session.snapshot?.id else { return }
+                        projectMerge = ProjectMergeSelection(urls: urls, target: mergeTarget)
                     case .project: switchProject(.open(url))
                     case .projectAuthorization: await session.reauthorizeProject(url)
                     case .media: mediaRelink = await session.prepareMediaRelink(url)
@@ -109,6 +115,9 @@ struct WorkbenchView: View {
         .sheet(item: $saveDestination) { destination in
             ProjectSavePanel(session: session, directory: destination.directory)
         }
+        .sheet(item: $projectMerge) { selection in
+            ProjectMergePanel(session: session, selection: selection)
+        }
         .sheet(item: $mediaRelink) { request in
             MediaRelinkPanel(session: session, request: request)
         }
@@ -122,6 +131,11 @@ struct WorkbenchView: View {
             case .videoExport: ExportPanel(session: session, initialMode: .video)
             case .settings: SettingsPanel()
             case .tasks: TaskCenterView()
+            case .assets:
+                NavigationStack {
+                    ProjectAssetsPanel(session: session)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { self.sheet = nil } } }
+                }
             }
         }
         .confirmationDialog("放弃当前工程的未保存修改？", isPresented: Binding(
@@ -150,6 +164,8 @@ struct WorkbenchView: View {
                 }
                 .mobileShortcut(.newProject)
                 Button("打开工程", systemImage: "folder") { showImport(.project) }
+                Button("合并工程", systemImage: "square.stack.3d.up") { showImport(.mergeProjects) }
+                    .accessibilityIdentifier("workbench.merge")
                     .mobileShortcut(.openProject)
                 Button("导入字幕", systemImage: "captions.bubble") { showImport(.subtitles) }
                     .accessibilityIdentifier("workbench.import.subtitles")
@@ -308,10 +324,13 @@ struct WorkbenchView: View {
         case .subtitles: AnyView(SubtitlesPanel(session: session))
         case .styles: AnyView(StylesPanel(session: session) { showImport(.styles) })
         case .effects: AnyView(EffectsPanel(session: session))
+        case .assets: AnyView(ProjectAssetsPanel(session: session))
         case .more:
             AnyView(
                 List {
                     Button("打开工程", systemImage: "folder") { showImport(.project) }
+                    Button("工程素材", systemImage: "photo.stack") { sheet = .assets }
+                        .accessibilityIdentifier("workbench.assets")
                     Button("导入字幕", systemImage: "captions.bubble") { showImport(.subtitles) }
                         .accessibilityIdentifier("workbench.import.subtitles")
                     Button("打开或重新连接媒体", systemImage: "link") { showImport(.media) }
@@ -331,6 +350,7 @@ struct WorkbenchView: View {
     }
 
     private func showImport(_ action: ImportAction) {
+        if action == .mergeProjects { mergeTarget = session.snapshot?.id }
         importer = action
         showingImporter = true
     }

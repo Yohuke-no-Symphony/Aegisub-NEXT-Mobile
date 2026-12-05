@@ -86,6 +86,12 @@ final class EngineSession: @unchecked Sendable {
         }
     }
 
+    func commitResources(from preparation: EngineSession) throws -> ProjectSnapshot {
+        var result = AegiNextBuffer()
+        let status = aegnext_session_commit_resources(handle, preparation.handle, &result)
+        return try JSONDecoder().decode(ProjectSnapshot.self, from: receive(status, buffer: &result))
+    }
+
     var hasSharedRenderer: Bool { aegnext_renderer_available() == 1 }
 
     func render(seconds: Double, width: Int, height: Int, projectDirectory: String?, trackID: String? = nil, trackIDs: Set<String>? = nil) throws -> CGImage? {

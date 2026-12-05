@@ -45,7 +45,7 @@ indirect enum DockNode: Codable, Equatable, Identifiable {
     }
 
     static var standard: Self {
-        let controls = Self.tabs(id: UUID(), panels: [.subtitles, .styles, .effects], active: .subtitles)
+        let controls = Self.tabs(id: UUID(), panels: [.subtitles, .styles, .effects, .assets], active: .subtitles)
         let upper = Self.split(id: UUID(), axis: .horizontal, ratio: 0.59, first: .panel(.preview), second: controls)
         return .split(id: UUID(), axis: .vertical, ratio: 0.61, first: upper, second: .panel(.timeline))
     }
