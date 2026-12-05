@@ -95,7 +95,7 @@ final class ClipTrackEditingTests: XCTestCase {
         try project.write(to: document)
 
         let first = WorkbenchSession(directory: directory, defaults: defaults)
-        await first.begin(windowID: "first")
+        first.initialize(windowID: "first")
         await first.openProject(document)
         XCTAssertNil(first.visiblePreviewTrackIDs)
         let target = try XCTUnwrap(first.trackManagementTarget(firstID))
@@ -107,10 +107,10 @@ final class ClipTrackEditingTests: XCTestCase {
         XCTAssertEqual(try first.bytes(), project)
 
         let restored = WorkbenchSession(directory: directory, defaults: defaults)
-        await restored.begin(windowID: "first")
+        await restored.restorePreviousProject(windowID: "first")
         XCTAssertEqual(restored.defaultExportTrackIDs, [secondID])
         let second = WorkbenchSession(directory: directory, defaults: defaults)
-        await second.begin(windowID: "second")
+        second.initialize(windowID: "second")
         await second.openProject(document)
         XCTAssertEqual(second.defaultExportTrackIDs, [firstID, secondID])
         first.setTrackVisibility(try XCTUnwrap(first.trackManagementTarget(secondID)), visible: false)

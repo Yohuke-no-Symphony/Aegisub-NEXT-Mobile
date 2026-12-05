@@ -5,7 +5,7 @@ import Foundation
 
 @MainActor
 final class ProjectContinuationTests: XCTestCase {
-    func testColdStartReopensCleanProjectAndRestoresPosition() async throws {
+    func testWelcomeDefersOpeningCleanProjectUntilSelectedAndRestoresPosition() async throws {
         let root = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: root) }
         let (name, defaults) = try testDefaults()
@@ -14,7 +14,7 @@ final class ProjectContinuationTests: XCTestCase {
         try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true)
 
         let first = WorkbenchSession(directory: root, defaults: defaults)
-        await first.begin(windowID: "clean")
+        first.initialize(windowID: "clean")
         first.addCue(start: 1, end: 4, text: "clean project")
         first.seek(2.375)
         try await first.saveCopy(in: location, named: "first.aeginext", overwrite: false)
@@ -22,7 +22,12 @@ final class ProjectContinuationTests: XCTestCase {
         XCTAssertFalse(first.hasPendingRecovery)
 
         let second = WorkbenchSession(directory: root, defaults: defaults)
-        await second.begin(windowID: "clean")
+        second.prepareWelcome(windowID: "clean")
+        XCTAssertNil(second.snapshot)
+        XCTAssertNil(second.projectURL)
+        let entry = try XCTUnwrap(second.recentProjects.entries.first)
+        XCTAssertTrue(second.isPreviousProject(entry))
+        await second.restorePreviousProject(windowID: "clean", recent: entry)
         XCTAssertEqual(second.projectURL?.lastPathComponent, "first.aeginext")
         XCTAssertEqual(second.cue?.text, "clean project")
         XCTAssertEqual(second.cueID, first.cueID)
@@ -36,7 +41,7 @@ final class ProjectContinuationTests: XCTestCase {
         let (name, defaults) = try testDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
         let session = WorkbenchSession(directory: root, defaults: defaults)
-        await session.begin(windowID: "drafts")
+        session.initialize(windowID: "drafts")
         session.addCue(start: 0.5, end: 4, text: "saved")
         try await session.saveCopy(in: root, named: "base", overwrite: false)
         let cue = try XCTUnwrap(session.cue)
@@ -45,7 +50,10 @@ final class ProjectContinuationTests: XCTestCase {
         session.flushRecovery()
 
         let recovered = WorkbenchSession(directory: root, defaults: defaults)
-        await recovered.begin(windowID: "drafts")
+        recovered.prepareWelcome(windowID: "drafts")
+        XCTAssertNil(recovered.snapshot)
+        XCTAssertTrue(recovered.hasPendingRecovery)
+        await recovered.restorePreviousProject(windowID: "drafts")
         XCTAssertEqual(recovered.draftText(for: try XCTUnwrap(recovered.cue)), "retained draft")
         XCTAssertEqual(recovered.projectTime, 1.75, accuracy: 0.001)
         XCTAssertTrue(recovered.containsUnsavedWork)
@@ -56,9 +64,37 @@ final class ProjectContinuationTests: XCTestCase {
         explicit.initialize(windowID: "drafts")
         explicit.prioritizeExplicitOpen()
         await explicit.openProject(other)
-        await explicit.begin(windowID: "drafts")
+        await explicit.restorePreviousProject(windowID: "drafts")
         XCTAssertEqual(explicit.projectURL?.lastPathComponent, "independent.aeginext")
         XCTAssertNil(explicit.cue)
+    }
+
+    func testRecentHistoryMigratesReordersAndRemovesOnlyTheRecord() async throws {
+        let root = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (name, defaults) = try testDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let first = root.appending(path: "First.aeginext")
+        let second = root.appending(path: "Second.aeginext")
+        let bytes = try EngineSession().save()
+        try bytes.write(to: first)
+        try bytes.write(to: second)
+        defaults.set(first.path, forKey: "projectPath.legacy")
+        defaults.set(WorkbenchProjectStorage.bookmark(first), forKey: "projectBookmark.legacy")
+
+        let session = WorkbenchSession(directory: root, defaults: defaults)
+        session.prepareWelcome(windowID: "another-window")
+        XCTAssertEqual(session.recentProjects.entries.map(\.name), ["First"])
+        await session.openProject(second)
+        await session.openProject(first)
+        await session.openProject(root.appending(path: "Missing.aeginext"))
+        XCTAssertEqual(session.recentProjects.entries.map(\.name), ["First", "Second"])
+        let reloaded = RecentProjectHistory(defaults: defaults)
+        let entry = try XCTUnwrap(reloaded.entries.first)
+        XCTAssertEqual(try WorkbenchProjectStorage.read(entry.accessURL), bytes)
+        reloaded.remove(entry)
+        XCTAssertEqual(RecentProjectHistory(defaults: defaults).entries.map(\.name), ["Second"])
+        XCTAssertEqual(try Data(contentsOf: first), bytes)
     }
 
     func testExpiredBookmarkKeepsSavedProjectAndReauthorizationKeepsDraft() async throws {
@@ -67,7 +103,7 @@ final class ProjectContinuationTests: XCTestCase {
         let (name, defaults) = try testDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
         let first = WorkbenchSession(directory: root, defaults: defaults)
-        await first.begin(windowID: "reauthorize")
+        first.initialize(windowID: "reauthorize")
         first.addCue(start: 1, end: 4, text: "cached clean")
         try await first.saveCopy(in: root, named: "original", overwrite: false)
         let original = try XCTUnwrap(first.projectURL)
@@ -76,7 +112,7 @@ final class ProjectContinuationTests: XCTestCase {
         defaults.removeObject(forKey: "projectBookmark.reauthorize")
 
         let reopened = WorkbenchSession(directory: root, defaults: defaults)
-        await reopened.begin(windowID: "reauthorize")
+        await reopened.restorePreviousProject(windowID: "reauthorize")
         let cue = try XCTUnwrap(reopened.cue)
         XCTAssertTrue(reopened.projectAccessNeedsRenewal)
         XCTAssertEqual(cue.text, "cached clean")

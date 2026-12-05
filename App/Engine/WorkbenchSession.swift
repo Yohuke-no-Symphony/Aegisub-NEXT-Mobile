@@ -19,6 +19,7 @@ final class WorkbenchSession {
     var errorMessage: String?
     var projectDirectoryToAuthorize: URL?
     let media = MediaSession()
+    let recentProjects: RecentProjectHistory
     var clipTrackState = ClipTrackWorkspace()
     private(set) var isSavingProject = false
     private(set) var mediaIssue: ProjectMediaIssue?
@@ -33,7 +34,6 @@ final class WorkbenchSession {
     var resourceEditGeneration: UUID { projectGeneration }
     @ObservationIgnored private var mediaGeneration = UUID()
     @ObservationIgnored private var openingProjectURL: URL?
-    @ObservationIgnored private var automaticRestoreHandled = false
 
     private var core: EngineSession?
     private(set) var windowID = ""
@@ -46,9 +46,11 @@ final class WorkbenchSession {
     private var richSelections: [String: NSRange] = [:]
 
     init(directory: URL = URL.applicationSupportDirectory.appending(path: "AegiNext"),
-         defaults: UserDefaults = .standard) {
+         defaults: UserDefaults = .standard,
+         recentProjects: RecentProjectHistory? = nil) {
         storageRoot = directory
         self.defaults = defaults
+        self.recentProjects = recentProjects ?? RecentProjectHistory(defaults: defaults)
     }
 
     var track: SubtitleTrack? {
@@ -213,8 +215,17 @@ final class WorkbenchSession {
     private var recoveryEnvelopeURL: URL { recoveryURL.deletingPathExtension().appendingPathExtension("recovery.json") }
 
     var hasPendingRecovery: Bool {
-        FileManager.default.fileExists(atPath: recoveryEnvelopeURL.path) ||
+        guard !windowID.isEmpty else { return false }
+        return FileManager.default.fileExists(atPath: recoveryEnvelopeURL.path) ||
             FileManager.default.fileExists(atPath: recoveryURL.path)
+    }
+
+    func prepareWelcome(windowID: String) {
+        self.windowID = windowID
+    }
+
+    func isPreviousProject(_ entry: RecentProject) -> Bool {
+        rememberedProjectURL.map { WorkbenchProjectStorage.sameLocation($0, entry.file) } ?? false
     }
 
     func initialize(windowID: String) {
@@ -232,17 +243,10 @@ final class WorkbenchSession {
     }
 
     func prioritizeExplicitOpen() {
-        automaticRestoreHandled = true
         projectDirectoryToAuthorize = nil
         openingProjectURL = nil
         projectGeneration = UUID()
         mediaGeneration = UUID()
-    }
-
-    func resumeExplicitOpenFallback(windowID: String) async {
-        guard projectURL == nil, !containsUnsavedWork, hasPendingRecovery else { return }
-        automaticRestoreHandled = false
-        await begin(windowID: windowID)
     }
 
     func matchesOpenProject(_ url: URL) -> Bool {
@@ -257,13 +261,14 @@ final class WorkbenchSession {
         projectDirectoryToAuthorize = projectURL.deletingLastPathComponent()
     }
 
-    func begin(windowID: String) async {
+    func restorePreviousProject(windowID: String, recent: RecentProject? = nil) async {
         initialize(windowID: windowID)
-        guard core != nil, !automaticRestoreHandled else { return }
-        automaticRestoreHandled = true
+        guard core != nil, projectURL == nil, !containsUnsavedWork else { return }
+        prioritizeExplicitOpen()
         let generation = projectGeneration
-        let location = WorkbenchProjectStorage.resolve(defaults.data(forKey: projectBookmarkKey))
-        let previousURL = location?.url ?? rememberedProjectURL
+        let location = WorkbenchProjectStorage.resolve(recent?.bookmark) ??
+            WorkbenchProjectStorage.resolve(defaults.data(forKey: projectBookmarkKey))
+        let previousURL = location?.url ?? recent?.file ?? rememberedProjectURL
         let directory = matchingProjectDirectoryGrant(for: previousURL)
         let position = defaults.data(forKey: positionKey).flatMap { try? JSONDecoder().decode(WorkbenchPosition.self, from: $0) }
 
@@ -283,6 +288,9 @@ final class WorkbenchSession {
                     } ?? false))
                 subtitleDrafts = envelope.drafts
                 hasRecovery = true
+                if let previousURL, !projectAccessNeedsRenewal {
+                    storeProjectBookmark(previousURL, replacing: rememberedProjectURL?.path)
+                }
                 let source = FileManager.default.fileExists(atPath: recoveryEnvelopeURL.path) ? recoveryEnvelopeURL : recoveryURL
                 recoveryDate = try? source.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                 let time = restorePosition(envelope.position ?? position)
@@ -293,8 +301,9 @@ final class WorkbenchSession {
             }
         }
 
-        if let location {
-            await loadProject(location.url, directoryAccess: directory, restore: position, generation: generation, isRestoring: true)
+        if let file = location?.url ?? recent?.file {
+            await loadProject(file, directoryAccess: directory, restore: position, generation: generation,
+                              isRestoring: true, replacing: rememberedProjectURL?.path)
         } else if previousURL != nil || defaults.data(forKey: projectBookmarkKey) != nil {
             await restoreSavedMirror(at: previousURL, directory: directory, position: position, generation: generation)
             if generation == projectGeneration {
@@ -306,18 +315,19 @@ final class WorkbenchSession {
         }
     }
 
-    func openProject(_ url: URL) async {
+    func openProject(_ url: URL, replacing previousPath: String? = nil) async {
         guard !isSavingProject, !matchesOpenProject(url) else { return }
         prioritizeExplicitOpen()
         let generation = projectGeneration
         await loadProject(url, directoryAccess: matchingProjectDirectoryGrant(for: url), restore: nil,
-                          generation: generation, isRestoring: false)
+                          generation: generation, isRestoring: false, replacing: previousPath)
     }
 
     func resetProject() async {
         guard !isSavingProject else { return }
         prioritizeExplicitOpen()
         do {
+            try FileManager.default.createDirectory(at: libraryDirectory, withIntermediateDirectories: true)
             let replacement = try EngineSession()
             let snapshot = try replacement.state(library: libraryDirectory)
             activate(replacement, state: snapshot, url: nil, directory: nil)
@@ -333,10 +343,11 @@ final class WorkbenchSession {
     }
 
     private func loadProject(_ url: URL, directoryAccess: URL?, restore: WorkbenchPosition?,
-                             generation: UUID, isRestoring: Bool) async {
+                             generation: UUID, isRestoring: Bool, replacing previousPath: String?) async {
         openingProjectURL = url
         defer { if generation == projectGeneration { openingProjectURL = nil } }
         do {
+            try FileManager.default.createDirectory(at: libraryDirectory, withIntermediateDirectories: true)
             let bytes = try await Task.detached(priority: .userInitiated) {
                 try WorkbenchProjectStorage.read(url, directoryAccess: directoryAccess)
             }.value
@@ -349,7 +360,7 @@ final class WorkbenchSession {
                 clearRecovery()
                 offerProjectDirectoryAuthorization(for: url)
             }
-            storeProjectBookmark(url)
+            storeProjectBookmark(url, replacing: previousPath)
             cacheSavedProject(bytes)
             let time = restorePosition(restore)
             await openReferencedMedia(generation: generation, restoreTime: time)
@@ -409,9 +420,10 @@ final class WorkbenchSession {
                 throw EngineError(message: String(localized: "请选择原工程文件。"))
             }
             let position = projectTime
+            let previousPath = projectURL?.path
             projectURL = url
             setProjectDirectoryGrant(matchingProjectDirectoryGrant(for: url))
-            storeProjectBookmark(url)
+            storeProjectBookmark(url, replacing: previousPath)
             cacheSavedProject(bytes)
             projectAccessNeedsRenewal = false
             offerProjectDirectoryAuthorization(for: url)
@@ -1105,13 +1117,11 @@ final class WorkbenchSession {
         return nil
     }
 
-    private func storeProjectBookmark(_ url: URL) {
+    private func storeProjectBookmark(_ url: URL, replacing previousPath: String? = nil) {
         defaults.set(url.path, forKey: projectPathKey)
-        if let data = WorkbenchProjectStorage.bookmark(url) {
-            defaults.set(data, forKey: projectBookmarkKey)
-        } else {
-            defaults.removeObject(forKey: projectBookmarkKey)
-        }
+        let bookmark = WorkbenchProjectStorage.bookmark(url)
+        defaults.set(bookmark, forKey: projectBookmarkKey)
+        recentProjects.record(url, bookmark: bookmark, replacing: previousPath)
         let directoryBookmark = projectDirectoryGrant.flatMap(WorkbenchProjectStorage.bookmark)
         defaults.set(directoryBookmark, forKey: projectDirectoryBookmarkKey)
         if let directory = projectDirectoryGrant, let directoryBookmark {

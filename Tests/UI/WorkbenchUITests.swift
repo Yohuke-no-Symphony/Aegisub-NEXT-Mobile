@@ -2,9 +2,8 @@ import XCTest
 
 @MainActor
 final class WorkbenchUITests: XCTestCase {
-    func testWorkspaceStartsWithPreviewAndCanOpenExport() {
-        let app = XCUIApplication()
-        app.launch()
+    func testWelcomeCreatesWorkspaceWithPreviewAndCanOpenExport() {
+        let app = createProjectFromWelcome()
         XCTAssertTrue(app.descendants(matching: .any)["workbench.preview"].firstMatch.waitForExistence(timeout: 12))
         attachScreenshot("Workbench", app: app)
         let export = app.buttons["workbench.export"]
@@ -14,8 +13,7 @@ final class WorkbenchUITests: XCTestCase {
     }
 
     func testPanelNavigationForDeviceFamily() {
-        let app = XCUIApplication()
-        app.launch()
+        let app = createProjectFromWelcome()
         let phoneStyles = app.buttons["phone.styles"]
         if phoneStyles.waitForExistence(timeout: 3) {
             phoneStyles.tap()
@@ -29,8 +27,7 @@ final class WorkbenchUITests: XCTestCase {
     }
 
     func testSettingsAndTaskCenterOpenFromWorkbench() {
-        let app = XCUIApplication()
-        app.launch()
+        let app = createProjectFromWelcome()
         let project = app.descendants(matching: .any)["workbench.project"].firstMatch
         XCTAssertTrue(project.waitForExistence(timeout: 12))
         project.tap()
@@ -47,6 +44,16 @@ final class WorkbenchUITests: XCTestCase {
         XCTAssertTrue(tasks.waitForExistence(timeout: 5))
         tasks.tap()
         XCTAssertTrue(app.descendants(matching: .any)["tasks.sheet"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    private func createProjectFromWelcome() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launch()
+        let create = app.buttons["welcome.new"]
+        XCTAssertTrue(create.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.descendants(matching: .any)["workbench.preview"].firstMatch.exists)
+        create.tap()
+        return app
     }
 
     private func attachScreenshot(_ name: String, app: XCUIApplication) {

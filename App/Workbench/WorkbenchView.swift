@@ -9,7 +9,9 @@ struct WorkbenchView: View {
     @SceneStorage("workbench.phone-tab") private var storedTab = WorkbenchPanel.timeline.rawValue
     @AppStorage("workbench.presets") private var storedPresets: Data?
 
-    @State private var session = WorkbenchSession()
+    @State private var session = WorkbenchSession(recentProjects: .shared)
+    @State private var showingWelcome = true
+    @State private var switchingProject = false
     private let settings = MobileSettings.shared
     private let tasks = MobileTaskCenter.shared
     @State private var layout = DockNode.standard
@@ -29,7 +31,21 @@ struct WorkbenchView: View {
     @State private var windowControlsInsets = EdgeInsets()
     @State private var windowContentHeight: CGFloat?
 
-    var body: some View {
+    private var pageContent: some View {
+        Group {
+            if showingWelcome {
+                ProjectWelcomeView(history: session.recentProjects, hasRecovery: session.hasPendingRecovery,
+                                   create: { switchProject(.fresh) }, browse: { showImport(.project) },
+                                   open: { switchProject(.recent($0)) }, recover: { switchProject(.recover) },
+                                   settings: { sheet = .settings })
+            } else {
+                workspace
+            }
+        }
+        .overlay { if switchingProject { ProgressView().controlSize(.large) } }
+    }
+
+    private var workspace: some View {
         GeometryReader { geometry in
             let compact = UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact
                 || geometry.size.width < 670 || (windowContentHeight ?? geometry.size.height) < 390
@@ -45,12 +61,16 @@ struct WorkbenchView: View {
             }
         }
         .background(WorkbenchTheme.canvas)
+    }
+
+    var body: some View {
+        pageContent
         .background {
             WorkbenchKeyboardShortcuts(bindings: shortcutBindings, perform: runShortcut)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
-        .disabled(session.isSavingProject)
+        .disabled(session.isSavingProject || switchingProject)
         .onChange(of: layout) { _, next in
             if initialized { storedLayout = try? JSONEncoder().encode(next) }
         }
@@ -66,7 +86,7 @@ struct WorkbenchView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { MobileTaskCenter.shared.resumeQueued() }
-            else { session.flushRecovery() }
+            else if !showingWelcome { session.flushRecovery() }
             if phase == .background { session.media.pause() }
         }
         .task {
@@ -81,11 +101,11 @@ struct WorkbenchView: View {
                 phoneTab = WorkbenchPanel(rawValue: storedTab) ?? .timeline
                 initialized = true
             }
-            await session.begin(windowID: windowID)
+            session.prepareWelcome(windowID: windowID)
         }
         .onOpenURL(perform: handleExternalOpen)
-        .onChange(of: session.isSavingProject) { _, saving in
-            if !saving, let url = deferredOpenURL {
+        .onChange(of: session.isSavingProject || switchingProject) { _, busy in
+            if !busy, let url = deferredOpenURL {
                 deferredOpenURL = nil
                 handleExternalOpen(url)
             }
@@ -147,9 +167,7 @@ struct WorkbenchView: View {
             get: { pendingSwitch != nil }, set: { if !$0 { pendingSwitch = nil } }
         ), titleVisibility: .visible, presenting: pendingSwitch) { request in
             Button("放弃修改", role: .destructive) { performSwitch(request) }
-            Button("取消", role: .cancel) {
-                Task { await session.resumeExplicitOpenFallback(windowID: windowID) }
-            }
+            Button("取消", role: .cancel) {}
         }
         .alert("授权工程文件夹？", isPresented: Binding(
             get: { session.projectDirectoryToAuthorize != nil },
@@ -173,6 +191,8 @@ struct WorkbenchView: View {
     private func header(compact: Bool) -> some View {
         HStack(spacing: compact ? 8 : 12) {
             Menu {
+                Button("返回欢迎页", systemImage: "house") { returnToWelcome() }
+                    .accessibilityIdentifier("workbench.welcome")
                 Button("新建工程", systemImage: "doc.badge.plus") {
                     switchProject(.fresh)
                 }
@@ -276,11 +296,13 @@ struct WorkbenchView: View {
     }
 
     private var shortcutBindings: [MobileShortcut: MobileShortcutKey] {
-        guard !session.isSavingProject, sheet == nil, !showingImporter, pendingSwitch == nil,
+        guard !session.isSavingProject, !switchingProject, sheet == nil, !showingImporter, pendingSwitch == nil,
               saveDestination == nil, projectMerge == nil, mediaRelink == nil, subtitleImportReview == nil,
               session.errorMessage == nil, session.projectDirectoryToAuthorize == nil else { return [:] }
-        var commands: [MobileShortcut] = [.newProject, .openProject, .mergeProject, .importSubtitles, .openMedia,
-                                          .saveProject, .saveProjectAs, .settings, .exportSubtitles, .exportVideo]
+        var commands: [MobileShortcut] = [.newProject, .openProject, .settings]
+        if !showingWelcome {
+            commands += [.mergeProject, .importSubtitles, .openMedia, .saveProject, .saveProjectAs, .exportSubtitles, .exportVideo]
+        }
         if session.snapshot?.canUndo == true { commands.append(.undo) }
         if session.snapshot?.canRedo == true { commands.append(.redo) }
         if session.media.sourceURL != nil {
@@ -413,23 +435,42 @@ struct WorkbenchView: View {
     }
 
     private func handleExternalOpen(_ url: URL) {
-        if session.isSavingProject {
+        if session.isSavingProject || switchingProject {
             deferredOpenURL = url
             return
         }
         ensureWindowID()
-        session.initialize(windowID: windowID)
+        session.prepareWelcome(windowID: windowID)
         if session.projectAccessNeedsRenewal, let project = session.projectURL,
            WorkbenchProjectStorage.sameLocation(project, url) {
             Task { await session.reauthorizeProject(url) }
             return
         }
-        if !session.matchesOpenProject(url) { session.prioritizeExplicitOpen() }
         switchProject(.open(url))
     }
 
+    private func returnToWelcome() {
+        session.flushRecovery()
+        guard session.errorMessage == nil else { return }
+        session.prioritizeExplicitOpen()
+        session.media.close()
+        session = WorkbenchSession(recentProjects: .shared)
+        session.prepareWelcome(windowID: windowID)
+        showingWelcome = true
+    }
+
     private func switchProject(_ request: ProjectSwitch) {
-        guard !session.isSavingProject else { return }
+        guard !session.isSavingProject, !switchingProject else { return }
+        ensureWindowID()
+        session.prepareWelcome(windowID: windowID)
+        if case .recover = request {
+            performSwitch(request)
+            return
+        }
+        if case .recent(let entry) = request, session.isPreviousProject(entry) {
+            performSwitch(request)
+            return
+        }
         if case .open(let url) = request, session.matchesOpenProject(url) {
             session.offerProjectDirectoryAuthorization(for: url)
             return
@@ -443,10 +484,28 @@ struct WorkbenchView: View {
 
     private func performSwitch(_ request: ProjectSwitch) {
         pendingSwitch = nil
+        switchingProject = true
         Task {
+            defer { switchingProject = false }
             switch request {
-            case .fresh: await session.resetProject()
-            case .open(let url): await session.openProject(url)
+            case .fresh:
+                await session.resetProject()
+                if session.snapshot != nil, session.errorMessage == nil { showingWelcome = false }
+            case .open(let url):
+                await session.openProject(url)
+                if session.matchesOpenProject(url) { showingWelcome = false }
+            case .recent(let entry):
+                if session.isPreviousProject(entry) {
+                    await session.restorePreviousProject(windowID: windowID, recent: entry)
+                    if session.projectURL != nil || session.containsUnsavedWork { showingWelcome = false }
+                } else {
+                    let url = entry.accessURL
+                    await session.openProject(url, replacing: entry.path)
+                    if session.matchesOpenProject(url) { showingWelcome = false }
+                }
+            case .recover:
+                await session.restorePreviousProject(windowID: windowID)
+                if session.projectURL != nil || session.containsUnsavedWork { showingWelcome = false }
             }
         }
     }

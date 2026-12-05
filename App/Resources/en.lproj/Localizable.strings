@@ -635,3 +635,11 @@
 "所选字幕位于媒体可预览范围外。" = "The selected subtitle is outside the available media range.";
 "精确编辑计时" = "Edit precise timing";
 "长按词块左半边调整起点，右半边调整终点。" = "Touch and hold the left half of a word to adjust its start, or the right half to adjust its end.";
+"欢迎使用 AegiNext" = "Welcome to AegiNext";
+"最近工程" = "Recent Projects";
+"还没有最近打开的工程" = "No recent projects";
+"没有匹配的工程" = "No matching projects";
+"搜索工程" = "Search projects";
+"从列表移除" = "Remove from List";
+"返回欢迎页" = "Back to Welcome";
+"恢复未保存的工程" = "Recover Unsaved Project";
