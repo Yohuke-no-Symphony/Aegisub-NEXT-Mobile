@@ -51,7 +51,6 @@ struct WorkbenchView: View {
                 .accessibilityHidden(true)
         }
         .disabled(session.isSavingProject)
-        .tint(WorkbenchTheme.accent)
         .onChange(of: layout) { _, next in
             if initialized { storedLayout = try? JSONEncoder().encode(next) }
         }

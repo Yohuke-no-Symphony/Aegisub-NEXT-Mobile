@@ -82,7 +82,9 @@ struct SettingsPanel: View {
 
     private var colors: some View {
         Form {
-            Section("工作台") { color("强调色", key: \.accentColor, opacity: false) }
+            Section("工作台") {
+                ColorPicker("强调色", selection: $settings.accentColor, supportsOpacity: false)
+            }
             Section("音频分析") {
                 color("波形", key: \.waveformColor)
                 color("语谱低能量", key: \.spectrumLowColor, opacity: false)

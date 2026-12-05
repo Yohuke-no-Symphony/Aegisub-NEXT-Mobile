@@ -42,6 +42,8 @@ struct TextKitSelectionEditor: UIViewRepresentable {
         view.accessibilityIdentifier = accessibilityID
         view.accessibilityLabel = "字幕内容"
         view.isEditable = editable
+        let accent = UIColor(WorkbenchTheme.accent)
+        view.tintColor = accent
         view.onAdvance = onAdvance
         if requestFocus, !view.isFirstResponder {
             Task { @MainActor [weak view, weak coordinator] in
@@ -58,7 +60,7 @@ struct TextKitSelectionEditor: UIViewRepresentable {
         let attributed = styledText(for: traits)
         let newSelection = validSelection
         if highlightSelection, newSelection.length > 0 {
-            attributed.addAttribute(.backgroundColor, value: UIColor.systemBlue.withAlphaComponent(0.22), range: newSelection)
+            attributed.addAttribute(.backgroundColor, value: accent.withAlphaComponent(0.28), range: newSelection)
         }
         coordinator.isUpdating = true
         defer { coordinator.isUpdating = false }

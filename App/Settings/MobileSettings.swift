@@ -58,41 +58,41 @@ final class MobileSettings {
 
     var locale: Locale { language == "system" ? .autoupdatingCurrent : Locale(identifier: language) }
 
-    var accentColor: String {
-        get { color("AccentColor", fallback: "#8CDBC2") }
-        set { set("AccentColor", .string(newValue)) }
+    var accentColor: Color {
+        get { color("AccentColor").map { StyleColor.color($0) } ?? WorkbenchTheme.defaultAccent }
+        set { set("AccentColor", .string(StyleColor.hex(newValue))) }
     }
 
     var waveformColor: String {
-        get { color("AudioGraph.Waveform", fallback: "#79D5DBB0") }
+        get { color("AudioGraph.Waveform") ?? "#79D5DBB0" }
         set { set("AudioGraph.Waveform", .string(newValue)) }
     }
     var spectrumLowColor: String {
-        get { color("AudioGraph.Low", fallback: "#121C16") }
+        get { color("AudioGraph.Low") ?? "#121C16" }
         set { set("AudioGraph.Low", .string(newValue)) }
     }
     var spectrumMidColor: String {
-        get { color("AudioGraph.Mid", fallback: "#2F53AC") }
+        get { color("AudioGraph.Mid") ?? "#2F53AC" }
         set { set("AudioGraph.Mid", .string(newValue)) }
     }
     var spectrumHighColor: String {
-        get { color("AudioGraph.High", fallback: "#FFF816") }
+        get { color("AudioGraph.High") ?? "#FFF816" }
         set { set("AudioGraph.High", .string(newValue)) }
     }
     var clipStartColor: String {
-        get { color("TimelineClips.StartLine", fallback: "#75D4A4") }
+        get { color("TimelineClips.StartLine") ?? "#75D4A4" }
         set { set("TimelineClips.StartLine", .string(newValue)) }
     }
     var clipEndColor: String {
-        get { color("TimelineClips.EndLine", fallback: "#EB8795") }
+        get { color("TimelineClips.EndLine") ?? "#EB8795" }
         set { set("TimelineClips.EndLine", .string(newValue)) }
     }
     var selectedClipColor: String {
-        get { color("TimelineClips.SelectedClip", fallback: "#4568DCB8") }
+        get { color("TimelineClips.SelectedClip") ?? "#4568DCB8" }
         set { set("TimelineClips.SelectedClip", .string(newValue)) }
     }
     var inactiveClipColor: String {
-        get { color("TimelineClips.InactiveClip", fallback: "#8490A033") }
+        get { color("TimelineClips.InactiveClip") ?? "#8490A033" }
         set { set("TimelineClips.InactiveClip", .string(newValue)) }
     }
 
@@ -232,9 +232,9 @@ final class MobileSettings {
         min(range.upperBound, max(range.lowerBound, value(path)?.numeric ?? fallback))
     }
 
-    private func color(_ path: String, fallback: String) -> String {
+    private func color(_ path: String) -> String? {
         guard let hex = value(path)?.text, hex.first == "#", [7, 9].contains(hex.count),
-              UInt32(hex.dropFirst(), radix: 16) != nil else { return fallback }
+              UInt32(hex.dropFirst(), radix: 16) != nil else { return nil }
         return hex
     }
 }

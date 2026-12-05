@@ -5,7 +5,8 @@ enum WorkbenchTheme {
     static let panel = adaptive(light: 0xF8FAFC, dark: 0x1B1D22)
     static let inset = adaptive(light: 0xEDF2F5, dark: 0x15171C)
     static let separator = adaptive(light: 0xBCC7D1, dark: 0x303840)
-    @MainActor static var accent: Color { StyleColor.color(MobileSettings.shared.accentColor) }
+    static let defaultAccent = adaptive(light: 0x0B6852, dark: 0x13856B)
+    @MainActor static var accent: Color { MobileSettings.shared.accentColor }
     static let secondaryTrack = adaptive(light: 0x65539A, dark: 0xBAADE8)
     static let warning = adaptive(light: 0x95510D, dark: 0xF2B873)
     static let timelineSnapFill = adaptive(light: 0x395EAC, dark: 0x4D90FF).opacity(0.17)
