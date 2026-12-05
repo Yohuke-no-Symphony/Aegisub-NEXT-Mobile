@@ -53,7 +53,15 @@ struct TimelinePanel: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
             }
-            footer(content)
+            if classic {
+                Text(classicStart.map { "起点 \(MediaTimestamp(seconds: $0).display) · 点选终点" } ?? "点选起点")
+                    .font(.caption2)
+                    .foregroundStyle(WorkbenchTheme.accent)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(WorkbenchTheme.inset)
+            }
         }
         .accessibilityIdentifier("workbench.timeline")
         .onChange(of: session.previewRevision, initial: true) {
@@ -163,26 +171,6 @@ struct TimelinePanel: View {
             .foregroundStyle(active ? WorkbenchTheme.accent : .secondary)
             .background(active ? WorkbenchTheme.accent.opacity(0.10) : .clear, in: .rect(cornerRadius: 6))
             .accessibilityAddTraits(active ? .isSelected : [])
-    }
-
-    private func footer(_ content: TimelineViewportContent) -> some View {
-        HStack {
-            if classic {
-                Text(classicStart.map { "起点 \(MediaTimestamp(seconds: $0).display) · 点选终点" } ?? "点选起点")
-                    .foregroundStyle(WorkbenchTheme.accent)
-            } else {
-                Text("\(content.tracks.count) 条轨道 · \(content.tracks.reduce(0) { $0 + $1.clips.count }) 个片段")
-            }
-            Spacer()
-            if let snapshot = session.snapshot {
-                Text("\(snapshot.width) × \(snapshot.height)").monospacedDigit()
-            }
-        }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .background(WorkbenchTheme.inset)
     }
 
     private func toggleCollapsed(_ id: String) {
