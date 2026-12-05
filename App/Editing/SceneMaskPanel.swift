@@ -43,7 +43,7 @@ struct SceneMaskPanel: View {
     }
 
     private var toolbar: some View {
-        MaskToolLayout {
+        WorkbenchFlowLayout(horizontalSpacing: 8, verticalSpacing: 4) {
             HStack(spacing: 2) {
                 if mask == nil {
                     tool("拖出矩形", "rectangle.dashed", "rectangle", active: session.sceneTool == .rectangleMask) {
@@ -207,35 +207,6 @@ struct SceneMaskPanel: View {
 private extension ScenePointValue {
     var displayCoordinates: String {
         [x, y].map { $0.formatted(.number.precision(.fractionLength(0...2))) }.joined(separator: ", ")
-    }
-}
-
-private struct MaskToolLayout: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrangement(width: proposal.width ?? .infinity, subviews: subviews).size
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let positions = arrangement(width: bounds.width, subviews: subviews).positions
-        for (subview, point) in zip(subviews, positions) {
-            subview.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), anchor: .topLeading, proposal: .unspecified)
-        }
-    }
-
-    private func arrangement(width: CGFloat, subviews: Subviews) -> (size: CGSize, positions: [CGPoint]) {
-        var size = CGSize.zero
-        var positions: [CGPoint] = []
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        for view in subviews {
-            let item = view.sizeThatFits(.unspecified)
-            if x > 0 && x + item.width > width { x = 0; y = size.height + 4 }
-            positions.append(CGPoint(x: x, y: y))
-            size.width = max(size.width, x + item.width)
-            size.height = max(size.height, y + item.height)
-            x += item.width + 8
-        }
-        return (size, positions)
     }
 }
 

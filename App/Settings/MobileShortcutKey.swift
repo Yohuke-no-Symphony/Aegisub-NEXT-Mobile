@@ -5,28 +5,37 @@ struct MobileShortcutKey: Equatable {
     let input: String
     let modifiers: UIKeyModifierFlags
 
+    private static let specialInputs = [
+        "Back": UIKeyCommand.inputDelete, "Escape": UIKeyCommand.inputEscape,
+        "Left": UIKeyCommand.inputLeftArrow, "Right": UIKeyCommand.inputRightArrow,
+        "Up": UIKeyCommand.inputUpArrow, "Down": UIKeyCommand.inputDownArrow,
+        "Home": UIKeyCommand.inputHome, "End": UIKeyCommand.inputEnd,
+        "PageUp": UIKeyCommand.inputPageUp, "PageDown": UIKeyCommand.inputPageDown
+    ]
+    private static let functionKeys = [UIKeyCommand.f1, UIKeyCommand.f2, UIKeyCommand.f3, UIKeyCommand.f4,
+                                       UIKeyCommand.f5, UIKeyCommand.f6, UIKeyCommand.f7, UIKeyCommand.f8,
+                                       UIKeyCommand.f9, UIKeyCommand.f10, UIKeyCommand.f11, UIKeyCommand.f12]
+
     var reservedForTextInput: Bool {
-        if let scalar = input.unicodeScalars.first, (0xF704...0xF70F).contains(scalar.value) { return false }
+        if Self.functionKeys.contains(input) { return false }
         if modifiers.isDisjoint(with: [.command, .control]) { return true }
         if modifiers.contains(.alternate) && !modifiers.contains(.command) { return true }
-        return ["a", "c", "v", "x", "z", "y", " ", "\r", "\t", UIKeyCommand.inputDelete,
-                String(KeyEquivalent.deleteForward.character), UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow,
-                UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, UIKeyCommand.inputEscape,
-                String(KeyEquivalent.home.character), String(KeyEquivalent.end.character),
-                String(KeyEquivalent.pageUp.character), String(KeyEquivalent.pageDown.character)].contains(input)
+        return ["a", "c", "v", "x", "z", "y", " ", "\r", "\t", String(KeyEquivalent.deleteForward.character)].contains(input)
+            || Self.specialInputs.values.contains(input)
+    }
+
+    init(input: String, modifiers: UIKeyModifierFlags) {
+        self.input = input
+        self.modifiers = modifiers
     }
 
     init?(_ shortcut: String) {
-        guard let binding = MobileShortcut.parse(shortcut) else { return nil }
-        let mappedKeys: [Character: String] = [
-            KeyEquivalent.delete.character: UIKeyCommand.inputDelete,
-            KeyEquivalent.escape.character: UIKeyCommand.inputEscape,
-            KeyEquivalent.leftArrow.character: UIKeyCommand.inputLeftArrow,
-            KeyEquivalent.rightArrow.character: UIKeyCommand.inputRightArrow,
-            KeyEquivalent.upArrow.character: UIKeyCommand.inputUpArrow,
-            KeyEquivalent.downArrow.character: UIKeyCommand.inputDownArrow
-        ]
-        input = mappedKeys[binding.key.character] ?? String(binding.key.character)
+        guard let binding = MobileShortcutGesture(shortcut) else { return nil }
+        if binding.name.first == "F", let number = Int(binding.name.dropFirst()), (1...12).contains(number) {
+            input = Self.functionKeys[number - 1]
+        } else {
+            input = Self.specialInputs[binding.name] ?? String(binding.key.character)
+        }
         var flags: UIKeyModifierFlags = []
         if binding.modifiers.contains(.command) { flags.insert(.command) }
         if binding.modifiers.contains(.control) { flags.insert(.control) }

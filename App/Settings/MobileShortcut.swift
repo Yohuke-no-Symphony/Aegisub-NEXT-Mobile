@@ -85,39 +85,8 @@ enum MobileShortcut: Int, CaseIterable, Identifiable {
     }
 
     static func parse(_ gesture: String) -> (key: KeyEquivalent, modifiers: EventModifiers)? {
-        let parts = gesture.trimmingCharacters(in: .whitespaces).split(separator: "+", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-        guard let base = parts.last, !base.isEmpty else { return nil }
-        let symbols: [String: Character] = ["oemcomma": ",", "oemperiod": ".", "oemplus": "+", "oemminus": "-",
-                                             "oemquestion": "/", "oemsemicolon": ";", "oemopenbrackets": "[",
-                                             "oemclosebrackets": "]", "oemquotes": "'", "oemtilde": "`"]
-        let named: [String: KeyEquivalent] = ["enter": .return, "return": .return, "space": .space, "tab": .tab,
-            "delete": .deleteForward, "back": .delete, "escape": .escape, "left": .leftArrow,
-            "right": .rightArrow, "up": .upArrow, "down": .downArrow, "home": .home, "end": .end,
-            "pageup": .pageUp, "pagedown": .pageDown]
-        let key: KeyEquivalent
-        if let namedKey = named[base] { key = namedKey }
-        else if let symbol = symbols[base] { key = KeyEquivalent(symbol) }
-        else if base.count == 1, let character = base.first, character.isASCII && character.isLetter { key = KeyEquivalent(character) }
-        else if base.count == 2, base.first == "d", let character = base.last, character.isASCII && character.isNumber { key = KeyEquivalent(character) }
-        else if base.first == "f", let index = Int(base.dropFirst()), (1...12).contains(index),
-                let scalar = UnicodeScalar(0xF703 + index) { key = KeyEquivalent(Character(scalar)) }
-        else { return nil }
-
-        var modifiers: EventModifiers = []
-        for part in parts.dropLast() {
-            let modifier: EventModifiers
-            switch part {
-            case "cmdorctrl", "meta": modifier = .command
-            case "control": modifier = .control
-            case "alt": modifier = .option
-            case "shift": modifier = .shift
-            default: return nil
-            }
-            guard !modifiers.contains(modifier) else { return nil }
-            modifiers.insert(modifier)
-        }
-        return (key, modifiers)
+        guard let binding = MobileShortcutGesture(gesture) else { return nil }
+        return (binding.key, binding.modifiers)
     }
 }
 
@@ -128,29 +97,32 @@ extension MobileSettings {
 
     func setShortcut(_ gesture: String, for command: MobileShortcut) throws {
         let value = gesture.trimmingCharacters(in: .whitespaces)
+        var normalized = ""
         if !value.isEmpty {
-            guard value.count <= 128, !value.contains(where: { $0.isNewline }),
-                  let target = MobileShortcut.parse(value) else {
-                throw EngineError(message: "快捷键格式无效，请使用如 CmdOrCtrl+Shift+A、Space 或 F8 的格式。")
+            guard let target = MobileShortcutGesture(value) else {
+                throw EngineError(message: String(localized: "快捷键格式无效，请输入如 cmd+shift+A、Space 或 F8。", locale: locale))
             }
+            normalized = target.serialized
             for row in shortcutRows where row["Command"]?.integer != command.rawValue {
                 if let text = row["Gesture"]?.text, let existing = MobileShortcut.parse(text),
                    existing.key.character == target.key.character && existing.modifiers == target.modifiers {
-                    throw EngineError(message: "该快捷键已分配给其他命令。")
+                    throw EngineError(message: String(localized: "该快捷键已分配给其他命令。", locale: locale))
                 }
             }
         }
-        let replacement = SettingsJSON.object(["Command": .number(Double(command.rawValue)), "Gesture": .string(value)])
-        let current = shortcutRows
-        guard current.contains(where: { $0["Command"]?.integer == command.rawValue }) else {
-            throw EngineError(message: "设置包缺少对应的快捷键命令。")
+        var rows = shortcutRows
+        if let index = rows.firstIndex(where: { $0["Command"]?.integer == command.rawValue }) {
+            rows[index] = rows[index].replacing(["Gesture"], with: .string(normalized))
+        } else {
+            rows.append(.object(["Command": .number(Double(command.rawValue)), "Gesture": .string(normalized)]))
         }
-        set("ShortcutBindings", .array(current.map { $0["Command"]?.integer == command.rawValue ? replacement : $0 }))
+        set("ShortcutBindings", .array(rows))
     }
 
     var hasBackspaceShortcut: Bool {
         shortcutRows.contains {
-            $0["Gesture"]?.text?.trimmingCharacters(in: .whitespaces).lowercased() == "back"
+            let key = $0["Gesture"]?.text?.trimmingCharacters(in: .whitespaces).lowercased()
+            return key == "back" || key == "backspace"
         }
     }
 

@@ -32,11 +32,22 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     private let timelineInputView = UIView(frame: .zero)
     override var inputView: UIView? { timelineInputView }
     var hasText: Bool { deleteClips != nil }
-    func insertText(_ text: String) { window?.handleTimelineTextInput(text) }
+    func insertText(_ text: String) {
+        guard text.count == 1 else { return }
+        let input = text == "\n" ? "\r" : text.lowercased()
+        handleTextShortcut(MobileShortcutKey(input: input, modifiers: text.lowercased() == text ? [] : .shift))
+    }
+
     func deleteBackward() {
-        if shortcuts.alternateBackspace != nil || shortcuts.delete == MobileShortcutKey("Back") {
-            deleteClips?()
-        }
+        handleTextShortcut(MobileShortcutKey(input: UIKeyCommand.inputDelete, modifiers: []))
+    }
+
+    private func handleTextShortcut(_ key: MobileShortcutKey) {
+        guard !hasActiveEditGesture else { return }
+        if key == shortcuts.copy { copyClips?() }
+        else if key == shortcuts.paste { pasteClips?() }
+        else if key == shortcuts.delete || key == shortcuts.alternateBackspace { deleteClips?() }
+        else { window?.handleTimelineShortcut(key) }
     }
 
     var onKeyboardFocus: ((Bool) -> Void)?

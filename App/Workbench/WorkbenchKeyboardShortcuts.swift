@@ -15,6 +15,7 @@ struct WorkbenchKeyboardShortcuts: UIViewRepresentable {
 
 final class WorkbenchKeyboardAnchor: UIView {
     let keyboard = WorkbenchKeyboardInteraction()
+    override var canBecomeFirstResponder: Bool { true }
 
     override func willMove(toWindow newWindow: UIWindow?) {
         if newWindow !== window { window?.removeInteraction(keyboard) }
@@ -23,13 +24,17 @@ final class WorkbenchKeyboardAnchor: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if let window, keyboard.view !== window { window.addInteraction(keyboard) }
+        if let window, keyboard.view !== window {
+            keyboard.anchor = self
+            window.addInteraction(keyboard)
+        }
     }
 }
 
 @MainActor
 final class WorkbenchKeyboardInteraction: NSObject, UIInteraction {
     private(set) weak var view: UIView?
+    weak var anchor: WorkbenchKeyboardAnchor?
     var perform: ((MobileShortcut) -> Void)?
     private var bindings: [MobileShortcut: MobileShortcutKey] = [:]
     private var locale = Locale.autoupdatingCurrent
@@ -52,12 +57,24 @@ final class WorkbenchKeyboardInteraction: NSObject, UIInteraction {
     func didMove(to view: UIView?) {
         self.view = view
         guard let window = view as? UIWindow else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(activateWindow),
+                                               name: UIWindow.didBecomeKeyNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(activateWindow),
+                                               name: UIScene.didActivateNotification, object: window.windowScene)
         editingField = window.workbenchFirstResponder.flatMap { $0 is UITextInput ? $0 : nil }
         for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification,
                      UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(editingChanged(_:)), name: name, object: nil)
         }
+        activateWindow()
+    }
+
+    @objc private func activateWindow() {
         rebuild()
+        guard let window = view as? UIWindow, window.isKeyWindow,
+              window.rootViewController?.presentedViewController == nil,
+              !bindings.isEmpty, window.workbenchFirstResponder == nil else { return }
+        anchor?.becomeFirstResponder()
     }
 
     @objc private func editingChanged(_ notification: Notification) {
@@ -124,9 +141,7 @@ extension UIWindow {
         workbenchKeyboard?.dispatch(input: input, modifiers: sender.modifierFlags)
     }
 
-    func handleTimelineTextInput(_ text: String) {
-        guard text.count == 1 else { return }
-        let input = text.lowercased()
-        workbenchKeyboard?.dispatch(input: input, modifiers: input == text ? [] : .shift)
+    func handleTimelineShortcut(_ key: MobileShortcutKey) {
+        workbenchKeyboard?.dispatch(input: key.input, modifiers: key.modifiers)
     }
 }
