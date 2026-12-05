@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>BGTaskSchedulerPermittedIdentifiers</key>
+    <array><string>$(PRODUCT_BUNDLE_IDENTIFIER).export.*</string></array>
+    <key>UIBackgroundModes</key>
+    <array><string>processing</string></array>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -35,6 +39,13 @@
     </array>
     <key>UTImportedTypeDeclarations</key>
     <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.yosymph.aeginext.settings</string>
+            <key>UTTypeDescription</key><string>AegiNext Settings Package</string>
+            <key>UTTypeConformsTo</key><array><string>com.pkware.zip-archive</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>aegisettings</string></array></dict>
+        </dict>
         <dict>
             <key>UTTypeIdentifier</key>
             <string>com.yosymph.aeginext.ass</string>

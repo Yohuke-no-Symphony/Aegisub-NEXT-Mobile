@@ -45,11 +45,21 @@ final class EngineSession: @unchecked Sendable {
         return try JSONDecoder().decode(ProjectFrame.self, from: output)
     }
 
-    func apply(_ command: EngineCommand) throws -> ProjectSnapshot {
+    func query<Request: Encodable, Result: Decodable>(_ input: Request, as type: Result.Type) throws -> Result {
+        try JSONDecoder().decode(type, from: queryData(input))
+    }
+
+    func queryData(_ input: some Encodable) throws -> Data {
+        try send(JSONEncoder().encode(input)) { address, length, result in
+            aegnext_session_query(handle, address, length, result)
+        }
+    }
+
+    func apply(_ command: some Encodable) throws -> ProjectSnapshot {
         try JSONDecoder().decode(ProjectSnapshot.self, from: request(command))
     }
 
-    func request(_ command: EngineCommand) throws -> Data {
+    func request(_ command: some Encodable) throws -> Data {
         try send(JSONEncoder().encode(command)) { address, length, result in
             aegnext_session_command(handle, address, length, result)
         }
@@ -63,10 +73,11 @@ final class EngineSession: @unchecked Sendable {
 
     var hasSharedRenderer: Bool { aegnext_renderer_available() == 1 }
 
-    func render(seconds: Double, width: Int, height: Int, projectDirectory: String?, trackID: String?) throws -> CGImage? {
+    func render(seconds: Double, width: Int, height: Int, projectDirectory: String?, trackID: String? = nil, trackIDs: Set<String>? = nil) throws -> CGImage? {
         guard hasSharedRenderer, (1...8192).contains(width), (1...8192).contains(height) else { return nil }
-        let request = EngineCommand(kind: "render", trackId: trackID, time: MediaTimestamp(seconds: seconds),
+        var request = EngineCommand(kind: "render", trackId: trackID, time: MediaTimestamp(seconds: seconds),
                                     projectDirectory: projectDirectory)
+        request.ids = trackIDs?.sorted()
         let pixels = try send(JSONEncoder().encode(request)) { address, length, result in
             aegnext_session_render(handle, address, length, result)
         }

@@ -11,7 +11,7 @@ using AegiNext.SubtitleFormats;
 
 namespace AegiNext.Mobile.Engine;
 
-internal sealed class EngineSession : IDisposable
+internal sealed partial class EngineSession : IDisposable
 {
     private static readonly JsonDocumentOptions requestOptions = new()
     {
@@ -26,7 +26,7 @@ internal sealed class EngineSession : IDisposable
     private SharedOverlayWorker? sharedRenderer;
     private ProjectDocument? rendererSource;
     private ProjectDocument? rendererDocument;
-    private Guid? rendererTrackId;
+    private ImmutableArray<Guid> rendererTrackIds;
     private Guid rendererFontRevision;
     private EffectLibrarySnapshot rendererLibrary = new();
     internal const bool HasSharedRenderer = true;
@@ -61,7 +61,7 @@ internal sealed class EngineSession : IDisposable
         using var json = JsonDocument.Parse(bytes.ToArray(), requestOptions);
         var request = json.RootElement;
         var time = request.RequiredTime("time");
-        var trackId = request.OptionalId("trackId");
+        var trackIds = ExportTrackIds(request);
         var directory = request.OptionalString("projectDirectory");
         if (directory is not null && !Path.IsPathFullyQualified(directory))
         {
@@ -69,11 +69,12 @@ internal sealed class EngineSession : IDisposable
         }
 
         var source = editor.Snapshot;
-        if (!ReferenceEquals(source, rendererSource) || rendererTrackId != trackId)
+        if (!ReferenceEquals(source, rendererSource) || rendererTrackIds.IsDefault != trackIds.IsDefault ||
+            !trackIds.IsDefault && !rendererTrackIds.SequenceEqual(trackIds))
         {
             rendererDocument = ExportDocument(request);
             rendererSource = source;
-            rendererTrackId = trackId;
+            rendererTrackIds = trackIds;
         }
 
         var worker = sharedRenderer ??= new();
@@ -87,10 +88,23 @@ internal sealed class EngineSession : IDisposable
     {
         using var json = JsonDocument.Parse(bytes.ToArray(), requestOptions);
         var request = json.RootElement;
-        return request.RequiredString("kind") switch
+        var kind = request.RequiredString("kind");
+        byte[]? result = null;
+        HandleSceneQuery(request, kind, ref result);
+        if (result is not null)
+        {
+            return result;
+        }
+
+        return kind switch
         {
             "state" => State(request),
             "frame" => Frame(request),
+            "freezeExport" => FreezeExport(request),
+            "prepareSubtitleImport" => PrepareSubtitleImport(request),
+            "inspectSettings" => MobileSettingsPackage.Inspect(request.RequiredString("path")),
+            "writeSettings" => MobileSettingsPackage.Write(request.RequiredString("path"), request.RequiredString("target"),
+                request.Field("preferences"), request.Field("exportPresets")),
             _ => throw new InvalidDataException("Unknown engine query.")
         };
     }
@@ -103,6 +117,9 @@ internal sealed class EngineSession : IDisposable
         SetLibraryDirectory(request);
         switch (kind)
         {
+            case "saveProject":
+                SaveProjectAt(request);
+                break;
             case "undo":
                 editor.Undo();
                 break;
@@ -122,6 +139,10 @@ internal sealed class EngineSession : IDisposable
             case "renameTrack":
                 editor.RenameTrack(request.RequiredId("trackId"), request.RequiredString("name"));
                 break;
+            case "copyClips":
+                return CopyMobileClips(request);
+            case "pasteClips":
+                return PasteMobileClips(request);
             case "appendCue":
                 editor.AddSubtitle(request.RequiredTime("start"), request.RequiredTime("end"), request.RequiredString("text"),
                     request.OptionalId("trackId"));
@@ -188,35 +209,77 @@ internal sealed class EngineSession : IDisposable
                 editor.ImportSubtitleLines(SubtitleTextFormat.ParseSrt(request.RequiredString("text")),
                     request.OptionalString("name") ?? "SRT");
                 break;
+            case "readPreparedSubtitleImport":
+                return ReadPreparedSubtitleImport(request.RequiredId("id"));
+            case "commitSubtitleImport":
+                var importLibrary = ReadLibrary();
+                CommitSubtitleImport(request);
+                return EngineSnapshot.State(editor, importLibrary);
             case "exportAss":
                 return Encoding.UTF8.GetBytes(AssSubtitleFormat.Write(ExportDocument(request)).Text);
             case "exportSrt":
                 return Encoding.UTF8.GetBytes(SubtitleTextFormat.WriteSrt(ExportDocument(request).Subtitles));
             default:
-                throw new InvalidDataException("Unknown engine command.");
+                var handled = false;
+                HandleSubtitleCommand(request, kind, ref handled);
+                if (!handled)
+                {
+                    HandleTimelineCommand(request, kind, ref handled);
+                }
+                if (!handled)
+                {
+                    HandleSceneCommand(request, kind, ref handled);
+                }
+                if (!handled)
+                {
+                    throw new InvalidDataException("Unknown engine command.");
+                }
+                break;
         }
 
         return State(request);
     }
 
+    partial void HandleSubtitleCommand(JsonElement request, string kind, ref bool handled);
+
+    partial void HandleTimelineCommand(JsonElement request, string kind, ref bool handled);
+
+    partial void HandleSceneCommand(JsonElement request, string kind, ref bool handled);
+
+    partial void HandleSceneQuery(JsonElement request, string kind, ref byte[]? result);
+
     private ProjectDocument ExportDocument(JsonElement request)
     {
         var document = editor.Snapshot;
-        if (request.OptionalId("trackId") is not { } trackId)
+        var trackIds = ExportTrackIds(request);
+        if (trackIds.IsDefault)
         {
             return document;
         }
 
-        var track = document.Tracks.FirstOrDefault(value => value.Id == trackId)
-            ?? throw new InvalidDataException("The requested export track was not found.");
-        var layers = document.Layers.Where(layer => layer.TrackId == trackId).ToImmutableArray();
+        var ids = trackIds.ToHashSet();
+        var tracks = document.Tracks.Where(value => ids.Contains(value.Id)).ToImmutableArray();
+        if (tracks.Length != ids.Count)
+        {
+            throw new InvalidDataException("An export track was not found.");
+        }
+        var layers = document.Layers.Where(layer => ids.Contains(layer.TrackId)).ToImmutableArray();
         var subtitleIds = layers.Select(layer => layer.SubtitleId).OfType<Guid>().ToHashSet();
         return document with
         {
-            Tracks = [track],
+            Tracks = tracks,
             Layers = layers,
             Subtitles = document.Subtitles.Where(cue => subtitleIds.Contains(cue.Id)).ToImmutableArray()
         };
+    }
+
+    private static ImmutableArray<Guid> ExportTrackIds(JsonElement request)
+    {
+        if (request.Field("ids") is { ValueKind: JsonValueKind.Array } selected)
+        {
+            return selected.EnumerateArray().Select(value => value.GetGuid()).Distinct().Order().ToImmutableArray();
+        }
+        return request.OptionalId("trackId") is { } single ? [single] : default;
     }
 
     private byte[] State(JsonElement request)
@@ -276,8 +339,7 @@ internal sealed class EngineSession : IDisposable
             return;
         }
 
-        var existing = FindCue(id).Text;
-        editor.ReplaceSubtitleTextRange(id, 0, existing.Length, text);
+        editor.Apply("Edit subtitle text", document => ApplySubtitleDraft(document, id, text));
     }
 
     private void ApplyStyle(JsonElement request)

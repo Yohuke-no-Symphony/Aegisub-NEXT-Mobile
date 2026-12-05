@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreVideo
 import XCTest
 @testable import AegiNextMobile
 
@@ -29,6 +30,23 @@ final class VideoBurnInTests: XCTestCase {
         XCTAssertEqual(dimensions.height, 144)
         let duration = try await output.load(.duration).seconds
         XCTAssertEqual(duration, 2, accuracy: 0.1)
+        let sourceAsset = AVURLAsset(url: source)
+        let sourceVideoTracks = try await sourceAsset.loadTracks(withMediaType: .video)
+        let sourceAudioTracks = try await sourceAsset.loadTracks(withMediaType: .audio)
+        let sourceVideo = try XCTUnwrap(sourceVideoTracks.first)
+        let sourceAudio = try XCTUnwrap(sourceAudioTracks.first)
+        let inputTimes = try sampleTimes(sourceAsset, track: sourceVideo)
+        let outputTimes = try sampleTimes(output, track: video)
+        XCTAssertEqual(inputTimes.count, 28, "The VFR fixture contains 28 displayed frames.")
+        XCTAssertEqual(outputTimes.count, inputTimes.count)
+        for (inputTime, outputTime) in zip(inputTimes, outputTimes) {
+            XCTAssertEqual(outputTime, inputTime, accuracy: 0.002)
+        }
+        let sourceVideoStart = try await sourceVideo.load(.timeRange).start.seconds
+        let sourceAudioStart = try await sourceAudio.load(.timeRange).start.seconds
+        let outputVideoStart = try await video.load(.timeRange).start.seconds
+        let outputAudioStart = try await audio.load(.timeRange).start.seconds
+        XCTAssertEqual(outputAudioStart - outputVideoStart, sourceAudioStart - sourceVideoStart, accuracy: 0.025)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["export.mp4"])
     }
 
@@ -41,5 +59,26 @@ final class VideoBurnInTests: XCTestCase {
         let frame = try XCTUnwrap(compositor.makeOverlay(time: 0.75, size: size))
         XCTAssertEqual(frame.width, 640)
         XCTAssertNil(compositor.makeOverlay(time: 1, size: size))
+    }
+
+    private func sampleTimes(_ asset: AVAsset, track: AVAssetTrack) throws -> [Double] {
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        ])
+        guard reader.canAdd(output) else { throw MediaError.unableToRead }
+        reader.add(output)
+        guard reader.startReading() else { throw reader.error ?? MediaError.unableToRead }
+        var times: [Double] = []
+        while let sample = output.copyNextSampleBuffer() {
+            guard sample.imageBuffer != nil else { continue }
+            let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[String: Any]]
+            if attachments?.first?[kCMSampleAttachmentKey_DoNotDisplay as String] as? Bool == true { continue }
+            let time = sample.presentationTimeStamp
+            times.append(try XCTUnwrap(time.isNumeric ? time.seconds : nil,
+                                      "A displayed video frame must have a numeric timestamp."))
+        }
+        guard reader.status == .completed else { throw reader.error ?? MediaError.unableToRead }
+        return times.sorted()
     }
 }

@@ -16,11 +16,25 @@ struct EngineCommand: Encodable {
     var style: SubtitleAppearance?
     var startIndex: Int?
     var length: Int?
+    var index: Int?
     var parameters: [String: EngineScalar]?
     var isEnabled: Bool?
     var directory: String?
     var path: String?
     var projectPath: String?
     var audioOnly: Bool?
+    var hasAudio: Bool?
+    var videoStreamIndex: Int?
+    var audioStreamIndex: Int?
     var projectDirectory: String?
+    var ids: [String]?
+    var secondId: String?
+    var karaokeClipId: String?
+    var linked: Bool?
+    var karaokeState: String?
+    var highlightKind: String?
+    var colorTagId: String?
+    var colorHex: String?
+    var draftText: String?
+    var drafts: [String: String]?
 }

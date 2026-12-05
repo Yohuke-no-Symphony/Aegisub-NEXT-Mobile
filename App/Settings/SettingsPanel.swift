@@ -1,0 +1,145 @@
+import SwiftUI
+
+struct SettingsPanel: View {
+    @Environment(\.dismiss) private var dismiss
+    @Bindable var settings = MobileSettings.shared
+    @State private var importing = false
+    @State private var exporting = false
+    @State private var exportDocument: WorkbenchDocument?
+    @State private var errorMessage: String?
+    @State private var importComplete = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                NavigationLink("快捷键", destination: ShortcutSettingsPanel())
+                NavigationLink("配色", destination: colors)
+                NavigationLink("外观和语言", destination: appearance)
+                NavigationLink("事件后续处理器", destination: TimingSettingsPanel())
+                NavigationLink("音频分析", destination: audioAnalysis)
+                NavigationLink("预览", destination: preview)
+                NavigationLink("压制预设", destination: VideoPresetSettingsPanel())
+                Section("导入和导出") {
+                    Button("导入 PC 设置", systemImage: "square.and.arrow.down") { importing = true }
+                    Button("导出 PC 设置", systemImage: "square.and.arrow.up") { export() }
+                    if let version = settings.importedVersion { LabeledContent("桌面设置包版本", value: "v\(version)") }
+                    if settings.transferInProgress { ProgressView() }
+                }
+                .disabled(settings.transferInProgress)
+            }
+            .navigationTitle("设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                        .accessibilityIdentifier("settings.close")
+                }
+            }
+        }
+        .accessibilityIdentifier("settings.sheet")
+        .fileImporter(isPresented: $importing, allowedContentTypes: [SettingsPackage.type, .zip]) { result in
+            Task {
+                do {
+                    try await settings.importFrom(result.get())
+                    importComplete = true
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
+        .fileExporter(isPresented: $exporting, document: exportDocument, contentType: SettingsPackage.type,
+                      defaultFilename: "AegiNext") { result in
+            if case .failure(let error) = result { errorMessage = error.localizedDescription }
+            exportDocument = nil
+        }
+        .alert("已导入 PC 设置", isPresented: $importComplete) {
+            Button("好") {}
+        } message: {
+            Text("移动端支持的设置已应用，桌面专属配置会随设置包导回 PC。")
+        }
+        .alert("设置传输失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            Button("好") { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private var appearance: some View {
+        Form {
+            Picker("外观", selection: $settings.appearance) {
+                ForEach(MobileSettings.Appearance.allCases) { Text($0.title).tag($0) }
+            }
+            Picker("语言", selection: $settings.language) {
+                Text("跟随系统").tag("system")
+                Text(verbatim: "简体中文").tag("zh-CN")
+                Text(verbatim: "English").tag("en-US")
+                if !["system", "zh-CN", "en-US"].contains(settings.language) {
+                    Text(settings.language).tag(settings.language)
+                }
+            }
+        }
+        .navigationTitle("外观和语言")
+    }
+
+    private var colors: some View {
+        Form {
+            Section("工作台") { color("强调色", key: \.accentColor, opacity: false) }
+            Section("音频分析") {
+                color("波形", key: \.waveformColor)
+                color("语谱低能量", key: \.spectrumLowColor, opacity: false)
+                color("语谱中能量", key: \.spectrumMidColor, opacity: false)
+                color("语谱高能量", key: \.spectrumHighColor, opacity: false)
+            }
+            Section("时间线") {
+                color("选中的片段", key: \.selectedClipColor)
+                color("未选中的片段", key: \.inactiveClipColor)
+                color("入点", key: \.clipStartColor)
+                color("出点", key: \.clipEndColor)
+            }
+        }
+        .navigationTitle("配色")
+    }
+
+    private func color(_ title: LocalizedStringKey, key: ReferenceWritableKeyPath<MobileSettings, String>,
+                       opacity: Bool = true) -> some View {
+        ColorPicker(title, selection: Binding(get: { StyleColor.color(settings[keyPath: key]) },
+                                              set: { settings[keyPath: key] = StyleColor.hex($0) }),
+                    supportsOpacity: opacity)
+    }
+
+    private var audioAnalysis: some View {
+        Form {
+            Section("显示参数") {
+                Slider(value: $settings.waveformGain, in: 0.25...8) { Text("波形增益") }
+                    .accessibilityIdentifier("settings.waveformGain")
+                Slider(value: $settings.spectrumBrightness, in: -1...1) { Text("语谱亮度") }
+                Slider(value: $settings.spectrumContrast, in: 0.25...4) { Text("语谱对比度") }
+            }
+            NavigationLink("分析参数") { AudioRecipeSettingsPanel() }
+        }
+        .navigationTitle("音频分析")
+    }
+
+    private var preview: some View {
+        Form {
+            Slider(value: $settings.volume, in: 0...1) { Text("播放音量") }
+            Picker("预览质量", selection: $settings.previewQuality) {
+                Text("流畅").tag(3)
+                Text("低").tag(0)
+                Text("标准").tag(1)
+                Text("高").tag(2)
+            }
+            Stepper(value: $settings.auditionMilliseconds, in: 100...5000, step: 100) {
+                LabeledContent("字幕前后试听", value: "\(settings.auditionMilliseconds) ms")
+            }
+        }
+        .navigationTitle("预览")
+    }
+
+    private func export() {
+        Task {
+            do {
+                exportDocument = WorkbenchDocument(bytes: try await settings.exportData())
+                exporting = true
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+}

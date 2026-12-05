@@ -1,8 +1,10 @@
+import AVFoundation
 import SwiftUI
 
 struct PreviewPanel: View {
     let session: WorkbenchSession
     var compact: Bool = false
+    private let settings = MobileSettings.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -13,14 +15,38 @@ struct PreviewPanel: View {
                         .font(.caption.monospacedDigit())
                 }
             }
-            SubtitlePreview(media: session.media, cues: session.overlayCues, frameProvider: try? session.frameProvider(),
-                            revision: session.previewRevision, imageProvider: try? session.imageProvider())
+            let visible = session.visiblePreviewTrackIDs
+            SubtitlePreview(media: session.media, cues: session.overlayCues(trackIDs: visible),
+                            frameProvider: try? session.frameProvider(trackIDs: visible),
+                            revision: session.previewRevision, imageProvider: try? session.imageProvider(trackIDs: visible),
+                            standaloneSize: session.media.isAudioOnly || hasSceneContent ? projectSize : nil,
+                            standaloneTime: session.projectTime + session.playbackOffset, visibleTrackIDs: visible)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.black)
+                .overlay {
+                    if let selected = session.selectedSceneClip, visible?.contains(selected.trackId) == false {
+                        EmptyView()
+                    } else {
+                        SceneCanvasOverlay(session: session, projectSize: projectSize, displaySize: displaySize)
+                    }
+                }
                 .accessibilityIdentifier("workbench.preview")
             controls
                 .background(WorkbenchTheme.inset)
         }
+    }
+
+    private var projectSize: CGSize {
+        CGSize(width: max(1, session.snapshot?.width ?? 1920), height: max(1, session.snapshot?.height ?? 1080))
+    }
+
+    private var hasSceneContent: Bool {
+        session.snapshot?.sceneTracks?.contains { !$0.clips.isEmpty } == true
+    }
+
+    private var displaySize: CGSize {
+        guard let size = session.media.player.currentItem?.presentationSize, size.width > 0, size.height > 0 else { return projectSize }
+        return size
     }
 
     private var controls: some View {
@@ -37,6 +63,7 @@ struct PreviewPanel: View {
                     .frame(minWidth: 35, minHeight: 37)
             }
             .accessibilityLabel("上一帧")
+            .mobileShortcut(.previousFrame)
             Button {
                 session.media.togglePlay()
             } label: {
@@ -47,6 +74,23 @@ struct PreviewPanel: View {
             }
             .accessibilityLabel(session.media.isPlaying ? "暂停" : "播放")
             .accessibilityIdentifier("transport.play")
+            .mobileShortcut(.play)
+            .contextMenu {
+                if let cue = session.cue {
+                    Button("试听当前字幕", systemImage: "waveform") {
+                        let offset = session.playbackOffset
+                        session.media.audition(from: cue.start.seconds + offset, to: cue.end.seconds + offset)
+                    }
+                    Button("试听入点前", systemImage: "backward") {
+                        let endpoint = cue.start.seconds + session.playbackOffset
+                        session.media.audition(from: max(0, endpoint - Double(settings.auditionMilliseconds) / 1000), to: endpoint)
+                    }
+                    Button("试听出点后", systemImage: "forward") {
+                        let endpoint = cue.end.seconds + session.playbackOffset
+                        session.media.audition(from: endpoint, to: endpoint + Double(settings.auditionMilliseconds) / 1000)
+                    }
+                }
+            }
             Button {
                 session.media.step(by: 1)
             } label: {
@@ -54,6 +98,7 @@ struct PreviewPanel: View {
                     .frame(minWidth: 35, minHeight: 37)
             }
             .accessibilityLabel("下一帧")
+            .mobileShortcut(.nextFrame)
             Spacer(minLength: 0)
             if session.media.frameRate > 0 {
                 Text("\(session.media.frameRate, specifier: "%g") fps")

@@ -1,6 +1,7 @@
+import AVFoundation
 import Foundation
 
-enum BurnInQuality: String, CaseIterable, Identifiable, Sendable {
+enum BurnInQuality: String, CaseIterable, Identifiable, Codable, Sendable {
     case small
     case balanced
     case high
@@ -16,13 +17,17 @@ enum BurnInQuality: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-struct BurnInOptions: Sendable {
+struct BurnInOptions: Codable, Sendable {
     var height: Int? = nil
     var quality: BurnInQuality = .balanced
+    var videoBitrate: Int?
+    var audioBitrate: Int?
+    var muteAudio = false
 }
 
 enum MediaError: LocalizedError {
     case emptyMedia
+    case missingStream(AVMediaType, Int)
     case noVideo
     case unsupportedHDR
     case unableToRead
@@ -33,6 +38,8 @@ enum MediaError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .emptyMedia: String(localized: "The media file has no playable tracks.")
+        case .missingStream(let type, let index):
+            type == .video ? String(localized: "找不到视频流 \(index)。") : String(localized: "找不到音频流 \(index)。")
         case .noVideo: String(localized: "Video export requires a video track.")
         case .unsupportedHDR: String(localized: "This version exports SDR sources. Convert the HDR source to SDR first.")
         case .unableToRead: String(localized: "The media reader could not decode this file.")

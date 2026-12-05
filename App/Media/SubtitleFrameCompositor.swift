@@ -28,7 +28,7 @@ final class SubtitleFrameCompositor: @unchecked Sendable {
         }
     }
 
-    func composition(for asset: AVAsset) async throws -> AVVideoComposition {
+    func composition(for asset: AVAsset, isolation: isolated (any Actor)? = #isolation) async throws -> AVVideoComposition {
         try await AVVideoComposition(applyingFiltersTo: asset) { [self] parameters in
             let source = parameters.sourceImage
             let extent = source.extent

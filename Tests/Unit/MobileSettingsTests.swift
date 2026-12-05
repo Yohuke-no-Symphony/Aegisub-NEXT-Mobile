@@ -1,0 +1,70 @@
+import XCTest
+@testable import AegiNextMobile
+
+@MainActor
+final class MobileSettingsTests: XCTestCase {
+    func testDesktopBundleRoundTripPreservesDesktopKeysAndAddsPortablePreset() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "DesktopSettingsV4", withExtension: "aegisettings"))
+        let key = "settings-tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
+        defer { defaults.removePersistentDomain(forName: key) }
+        let settings = MobileSettings(store: defaults, directory: directory)
+        try await settings.importFrom(fixture)
+        XCTAssertEqual(settings.importedVersion, 4)
+        let untouched = try await settings.exportData()
+        XCTAssertEqual(untouched, try Data(contentsOf: fixture))
+
+        settings.volume = 0.37
+        settings.clipEndColor = "#EF445A"
+        settings.timingPostProcessor.leadInMilliseconds = 160
+        var recipe = settings.audioAnalysisRecipe
+        recipe.fftSize = 2048
+        recipe.window = .blackman
+        settings.audioAnalysisRecipe = recipe
+        try settings.setShortcut("CmdOrCtrl+Shift+K", for: .saveProject)
+        XCTAssertThrowsError(try settings.setShortcut("CmdOrCtrl+Shift+K", for: .openProject))
+        settings.save(MobileVideoPreset(id: UUID(), name: "Mobile SDR", height: 720, quality: .small))
+
+        let destination = directory.appending(path: "RoundTrip.aegisettings")
+        try await settings.exportData().write(to: destination)
+        let original = try SettingsPackage.inspect(fixture)
+        let current = try SettingsPackage.inspect(destination)
+        XCTAssertEqual(current.version, 4)
+        XCTAssertEqual(current.preferences["Volume"]?.numeric, 0.37)
+        XCTAssertEqual(current.preferences["TimelineClips"]?["EndLine"]?.text, "#EF445A")
+        XCTAssertEqual(current.preferences["TimingPostProcessor"]?["Options"]?["LeadInMilliseconds"]?.integer, 160)
+        XCTAssertEqual(current.preferences["AudioAnalysis"]?["Recipe"]?["Window"]?.integer, 2)
+        XCTAssertEqual(current.preferences["Koumori"], original.preferences["Koumori"])
+        XCTAssertEqual(current.preferences["AudioCalibrations"], original.preferences["AudioCalibrations"])
+        XCTAssertEqual(current.colorTags, original.colorTags)
+        XCTAssertEqual(current.exportPresets["presets"]?.elements.first?["name"]?.text, "Mobile SDR")
+        let reopened = MobileSettings(store: defaults, directory: directory)
+        XCTAssertEqual(reopened.volume, settings.volume)
+        XCTAssertEqual(reopened.shortcut(.saveProject), settings.shortcut(.saveProject))
+    }
+
+    func testRejectsCorruptPackageAndKeepsPreviouslyImportedSettings() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "DesktopSettingsV4", withExtension: "aegisettings"))
+        let key = "settings-tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
+        defer { defaults.removePersistentDomain(forName: key) }
+        let settings = MobileSettings(store: defaults, directory: directory)
+        try await settings.importFrom(fixture)
+        settings.volume = 0.42
+        let invalid = directory.appending(path: "invalid.aegisettings")
+        try Data("Invalid ZIP".utf8).write(to: invalid)
+        do {
+            try await settings.importFrom(invalid)
+            XCTFail("An invalid settings bundle was accepted")
+        } catch {
+            XCTAssertEqual(settings.importedVersion, 4)
+            XCTAssertEqual(settings.volume, 0.42)
+        }
+    }
+}

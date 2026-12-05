@@ -4,7 +4,9 @@ import Foundation
 enum SDRVideoBurner {
     static func export(
         source: URL, to destination: URL, compositor: SubtitleFrameCompositor,
-        options: BurnInOptions, progress: @escaping @Sendable (Double) -> Void
+        options: BurnInOptions, videoTrackID: CMPersistentTrackID? = nil,
+        audioTrackID: CMPersistentTrackID? = nil, useTrackSelection: Bool = false,
+        progress: @escaping @Sendable (Double) -> Void
     ) async throws {
         let fileManager = FileManager.default
         guard !fileManager.fileExists(atPath: destination.path) else { throw MediaError.destinationExists }
@@ -15,12 +17,32 @@ enum SDRVideoBurner {
         defer { if sourceScope { source.stopAccessingSecurityScopedResource() } }
 
         let asset = AVURLAsset(url: source)
-        guard let video = try await asset.loadTracks(withMediaType: .video).first else { throw MediaError.noVideo }
+        let videos = try await asset.loadTracks(withMediaType: .video)
+        guard let video = useTrackSelection ? videos.first(where: { $0.trackID == videoTrackID }) : videos.first else {
+            throw MediaError.noVideo
+        }
         let hdrTracks = try await asset.loadTracks(withMediaCharacteristic: .containsHDRVideo)
-        guard hdrTracks.isEmpty else { throw MediaError.unsupportedHDR }
-        let audio = try await asset.loadTracks(withMediaType: .audio).first
+        guard !hdrTracks.contains(where: { $0.trackID == video.trackID }) else { throw MediaError.unsupportedHDR }
+        let audios = try await asset.loadTracks(withMediaType: .audio)
+        let audio = useTrackSelection ? audios.first(where: { $0.trackID == audioTrackID }) : audios.first
+        if useTrackSelection, !options.muteAudio, audioTrackID != nil, audio == nil {
+            throw MediaError.unableToRead
+        }
         let duration = try await asset.load(.duration)
-        let composition = try await compositor.composition(for: asset)
+        let renderAsset: AVAsset
+        if videos.count > 1 {
+            let isolated = AVMutableComposition()
+            guard let track = isolated.addMutableTrack(withMediaType: .video, preferredTrackID: video.trackID) else {
+                throw MediaError.noVideo
+            }
+            let range = try await video.load(.timeRange)
+            try track.insertTimeRange(range, of: video, at: range.start)
+            track.preferredTransform = try await video.load(.preferredTransform)
+            renderAsset = isolated
+        } else {
+            renderAsset = asset
+        }
+        let composition = try await compositor.composition(for: renderAsset)
         let resolution = dimensions(composition.renderSize, height: options.height)
 
         let reader = try AVAssetReader(asset: asset)
@@ -35,7 +57,8 @@ enum SDRVideoBurner {
         let writer = try AVAssetWriter(outputURL: temporary, fileType: .mp4)
         writer.shouldOptimizeForNetworkUse = true
         let basePixels = Double(1920 * 1080)
-        let bitrate = Int(max(350_000, options.quality.bitrate1080p * resolution.width * resolution.height / basePixels))
+        let defaultBitrate = Int(max(350_000, options.quality.bitrate1080p * resolution.width * resolution.height / basePixels))
+        let bitrate = options.videoBitrate ?? defaultBitrate
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: Int(resolution.width),
@@ -54,7 +77,7 @@ enum SDRVideoBurner {
         guard writer.canAdd(videoInput) else { throw MediaError.unableToWrite }
         writer.add(videoInput)
         var channels = [MediaChannel(output: videoOutput, input: videoInput, video: true)]
-        if let audio {
+        if let audio, !options.muteAudio {
             let format = try await audio.load(.formatDescriptions).first
             let originalChannels = format?.audioStreamBasicDescription?.mChannelsPerFrame ?? 2
             let channelCount = max(1, min(2, Int(originalChannels)))
@@ -69,7 +92,7 @@ enum SDRVideoBurner {
                 AVFormatIDKey: kAudioFormatMPEG4AAC,
                 AVSampleRateKey: 48_000,
                 AVNumberOfChannelsKey: channelCount,
-                AVEncoderBitRateKey: channelCount == 1 ? 96_000 : 160_000
+                AVEncoderBitRateKey: min(channelCount == 1 ? 160_000 : 320_000, options.audioBitrate ?? (channelCount == 1 ? 96_000 : 160_000))
             ])
             guard reader.canAdd(audioOutput), writer.canAdd(audioInput) else { throw MediaError.unableToWrite }
             reader.add(audioOutput)

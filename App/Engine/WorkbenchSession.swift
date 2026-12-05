@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -10,11 +11,27 @@ final class WorkbenchSession {
     private(set) var previewRevision: UInt64 = 0
     var trackID: String?
     var cueID: String?
+    var sceneLayerID: String?
+    var sceneTool: SceneCanvasTool = .inactive
+    var sceneRangeID: String?
     var errorMessage: String?
     let media = MediaSession()
+    var clipTrackState = ClipTrackWorkspace()
+    private(set) var isSavingProject = false
+    private(set) var mediaIssue: String?
+    private(set) var projectAccessNeedsRenewal = false
+
+    @ObservationIgnored let defaults: UserDefaults
+    private let storageRoot: URL
+    @ObservationIgnored private var projectDirectoryGrant: URL?
+    @ObservationIgnored private var projectFolderScope: ScopedFileAccess?
+    @ObservationIgnored private var projectGeneration = UUID()
+    @ObservationIgnored private var mediaGeneration = UUID()
+    @ObservationIgnored private var openingProjectURL: URL?
+    @ObservationIgnored private var automaticRestoreHandled = false
 
     private var core: EngineSession?
-    private var windowID = ""
+    private(set) var windowID = ""
     private var autosave: Task<Void, Never>?
     private var hasRecovery = false
     private var subtitleDrafts: [String: String] = [:]
@@ -23,6 +40,12 @@ final class WorkbenchSession {
     private var styleDrafts: [String: SubtitleAppearance] = [:]
     private var richSelections: [String: NSRange] = [:]
 
+    init(directory: URL = URL.applicationSupportDirectory.appending(path: "AegiNext"),
+         defaults: UserDefaults = .standard) {
+        storageRoot = directory
+        self.defaults = defaults
+    }
+
     var track: SubtitleTrack? {
         snapshot?.tracks.first { $0.id == trackID } ?? snapshot?.tracks.first
     }
@@ -30,6 +53,8 @@ final class WorkbenchSession {
     var cue: SubtitleCue? {
         track?.cues.first { $0.id == cueID }
     }
+
+    var hasSubtitleDrafts: Bool { !subtitleDrafts.isEmpty }
 
     var containsUnsavedWork: Bool {
         hasRecovery || !subtitleDrafts.isEmpty
@@ -43,7 +68,9 @@ final class WorkbenchSession {
         guard let snapshot else { return [] }
         let library = snapshot.effectPresets ?? []
         var names = Set(library.map(\.name))
-        let project = snapshot.tracks.flatMap(\.cues).flatMap { $0.effects ?? [] }.compactMap { item -> SubtitleEffectPreset? in
+        let subtitleEffects = snapshot.tracks.flatMap(\.cues).flatMap { $0.effects ?? [] }
+        let sceneEffects = snapshot.sceneTracks?.flatMap(\.clips).flatMap { $0.effects ?? [] } ?? []
+        let project = (subtitleEffects + sceneEffects).compactMap { item -> SubtitleEffectPreset? in
             guard names.insert(item.name).inserted else { return nil }
             return SubtitleEffectPreset(id: "project:" + item.id, name: item.name, source: item.source)
         }
@@ -55,11 +82,13 @@ final class WorkbenchSession {
             return projectURL.deletingPathExtension().lastPathComponent
         }
         let name = snapshot?.name ?? ""
-        return name.isEmpty || name == "Untitled" ? "无标题工程" : name
+        return name.isEmpty || name == "Untitled" ? String(localized: "无标题工程", locale: MobileSettings.shared.locale) : name
     }
 
+    private var unboundProjectTime = 0.0
+
     var projectTime: Double {
-        media.timeSeconds - playbackOffset
+        media.sourceURL == nil ? unboundProjectTime : media.timeSeconds - playbackOffset
     }
 
     var playbackOffset: Double {
@@ -68,12 +97,15 @@ final class WorkbenchSession {
 
     var timelineDuration: Double {
         let cueEnd = snapshot?.tracks.flatMap(\.cues).map(\.end.seconds).max() ?? 0
-        return max(10, media.duration - playbackOffset, cueEnd)
+        let sceneEnd = snapshot?.sceneTracks?.flatMap(\.clips).map(\.end.seconds).max() ?? 0
+        return max(10, media.duration - playbackOffset, cueEnd, sceneEnd)
     }
 
-    var directory: URL {
-        URL.applicationSupportDirectory.appending(path: "AegiNext")
-    }
+    var directory: URL { storageRoot }
+
+    var projectDirectoryURL: URL? { projectURL?.deletingLastPathComponent() }
+
+    var projectDirectoryAccessURL: URL? { projectDirectoryGrant ?? projectURL }
 
     var libraryDirectory: URL {
         directory.appending(path: "EffectLibrary", directoryHint: .isDirectory)
@@ -128,10 +160,9 @@ final class WorkbenchSession {
 
     func imageProvider(trackIDs: Set<String>? = nil, frozen: Bool = false) throws -> SubtitleImageProvider? {
         guard let snapshot, let core, core.hasSharedRenderer else { return nil }
-        let allTracks = Set(snapshot.tracks.map(\.id))
+        let allTracks = Set(snapshot.tracks.map(\.id) + (snapshot.sceneTracks?.map(\.id) ?? []))
         let subset = trackIDs.map { $0.intersection(allTracks) }
-        if let subset, subset != allTracks, subset.count != 1 { return nil }
-        let singleTrack = subset == allTracks ? nil : subset?.first
+        let selectedTracks = subset == allTracks ? nil : subset
         let renderingCore: EngineSession
         if frozen {
             renderingCore = try EngineSession()
@@ -143,72 +174,234 @@ final class WorkbenchSession {
         let width = snapshot.width
         let height = snapshot.height
         let offset = playbackOffset
-        let project = projectURL
+        let directory = projectDirectoryURL
+        let access = projectDirectoryAccessURL
         return { time in
-            let scope = project?.startAccessingSecurityScopedResource() == true
-            defer { if scope { project?.stopAccessingSecurityScopedResource() } }
+            let scope = access.map(ScopedFileAccess.init)
+            defer { withExtendedLifetime(scope) {} }
             return try renderingCore.render(seconds: time - offset, width: width, height: height,
-                                            projectDirectory: project?.deletingLastPathComponent().path,
-                                            trackID: singleTrack)
+                                            projectDirectory: directory?.path,
+                                            trackIDs: selectedTracks)
+        }
+    }
+
+    private var projectPathKey: String { "projectPath.\(windowID)" }
+    private var projectBookmarkKey: String { "projectBookmark.\(windowID)" }
+    private var projectDirectoryBookmarkKey: String { "projectDirectoryBookmark.\(windowID)" }
+    private var positionKey: String { "projectPosition.\(windowID)" }
+    private var savedMirrorURL: URL { directory.appending(path: "Recovery/\(windowID).saved.aeginext") }
+    private var rememberedProjectURL: URL? { defaults.string(forKey: projectPathKey).map { URL(fileURLWithPath: $0) } }
+    private var recoveryEnvelopeURL: URL { recoveryURL.deletingPathExtension().appendingPathExtension("recovery.json") }
+
+    var hasPendingRecovery: Bool {
+        FileManager.default.fileExists(atPath: recoveryEnvelopeURL.path) ||
+            FileManager.default.fileExists(atPath: recoveryURL.path)
+    }
+
+    func initialize(windowID: String) {
+        guard core == nil else { return }
+        self.windowID = windowID
+        do {
+            try FileManager.default.createDirectory(at: libraryDirectory, withIntermediateDirectories: true)
+            let initial = try EngineSession()
+            let snapshot = try initial.state(library: libraryDirectory)
+            core = initial
+            refresh(snapshot)
+        } catch {
+            show(error)
+        }
+    }
+
+    func prioritizeExplicitOpen() {
+        automaticRestoreHandled = true
+        openingProjectURL = nil
+        projectGeneration = UUID()
+        mediaGeneration = UUID()
+    }
+
+    func resumeExplicitOpenFallback(windowID: String) async {
+        guard projectURL == nil, !containsUnsavedWork, hasPendingRecovery else { return }
+        automaticRestoreHandled = false
+        await begin(windowID: windowID)
+    }
+
+    func matchesOpenProject(_ url: URL) -> Bool {
+        [projectAccessNeedsRenewal ? nil : projectURL, openingProjectURL].compactMap { $0 }.contains {
+            WorkbenchProjectStorage.sameLocation($0, url)
         }
     }
 
     func begin(windowID: String) async {
-        guard core == nil else { return }
-        self.windowID = windowID
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try FileManager.default.createDirectory(at: libraryDirectory, withIntermediateDirectories: true)
-            core = try EngineSession()
-            if FileManager.default.fileExists(atPath: recoveryURL.path) {
-                let bytes = try Data(contentsOf: recoveryURL)
-                _ = try engine().open(bytes)
+        initialize(windowID: windowID)
+        guard core != nil, !automaticRestoreHandled else { return }
+        automaticRestoreHandled = true
+        let generation = projectGeneration
+        let location = WorkbenchProjectStorage.resolve(defaults.data(forKey: projectBookmarkKey))
+        let previousURL = location?.url ?? rememberedProjectURL
+        let directory = matchingProjectDirectoryGrant(for: previousURL)
+        let position = defaults.data(forKey: positionKey).flatMap { try? JSONDecoder().decode(WorkbenchPosition.self, from: $0) }
+
+        var recoveryError: Error?
+        if hasPendingRecovery {
+            do {
+                let envelope = try readRecovery()
+                let recovered = try EngineSession()
+                _ = try recovered.open(envelope.bytes)
+                let state = try recovered.state(library: libraryDirectory)
+                guard generation == projectGeneration else { return }
+                activate(recovered, state: state, url: previousURL, directory: directory)
+                projectAccessNeedsRenewal = previousURL != nil && (location == nil ||
+                    !(previousURL.map { file in
+                        let access = ScopedFileAccess(file)
+                        return withExtendedLifetime(access) { FileManager.default.isReadableFile(atPath: file.path) }
+                    } ?? false))
+                subtitleDrafts = envelope.drafts
                 hasRecovery = true
-                if let data = try? Data(contentsOf: recoveryDraftURL) {
-                    subtitleDrafts = (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
-                }
-                recoveryDate = try? recoveryURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                projectURL = loadProjectBookmark()
-                let restored = try engine().state(library: libraryDirectory)
-                captureProjectStyles(restored)
-                refresh(restored)
-                await openReferencedMedia()
-            } else {
-                refresh(try engine().state(library: libraryDirectory))
+                let source = FileManager.default.fileExists(atPath: recoveryEnvelopeURL.path) ? recoveryEnvelopeURL : recoveryURL
+                recoveryDate = try? source.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                let time = restorePosition(envelope.position ?? position)
+                await openReferencedMedia(generation: generation, restoreTime: time)
+                return
+            } catch {
+                recoveryError = error
             }
-        } catch {
-            show(error)
+        }
+
+        if let location {
+            await loadProject(location.url, directoryAccess: directory, restore: position, generation: generation, isRestoring: true)
+        } else if previousURL != nil || defaults.data(forKey: projectBookmarkKey) != nil {
+            await restoreSavedMirror(at: previousURL, directory: directory, position: position, generation: generation)
+            if generation == projectGeneration {
+                errorMessage = String(localized: "工程授权已失效，请通过「工程 → 重新授权工程」选择原文件。")
+            }
+        }
+        if generation == projectGeneration, let recoveryError {
+            show(recoveryError)
         }
     }
 
     func openProject(_ url: URL) async {
+        guard !isSavingProject, !matchesOpenProject(url) else { return }
+        prioritizeExplicitOpen()
+        let generation = projectGeneration
+        await loadProject(url, directoryAccess: matchingProjectDirectoryGrant(for: url), restore: nil,
+                          generation: generation, isRestoring: false)
+    }
+
+    func resetProject() async {
+        guard !isSavingProject else { return }
+        prioritizeExplicitOpen()
         do {
-            let bytes = try coordinatedRead(url)
-            let opened = try engine().open(bytes)
-            projectURL = url
-            storeProjectBookmark(url)
+            let replacement = try EngineSession()
+            let snapshot = try replacement.state(library: libraryDirectory)
+            activate(replacement, state: snapshot, url: nil, directory: nil)
             clearRecovery()
-            captureProjectStyles(opened)
-            refresh(opened, resetSelection: true)
-            refresh(try engine().state(library: libraryDirectory))
-            await openReferencedMedia()
+            defaults.removeObject(forKey: projectPathKey)
+            defaults.removeObject(forKey: projectBookmarkKey)
+            defaults.removeObject(forKey: projectDirectoryBookmarkKey)
+            try? FileManager.default.removeItem(at: savedMirrorURL)
+            defaults.removeObject(forKey: positionKey)
         } catch {
             show(error)
         }
     }
 
-    func resetProject() async {
+    private func loadProject(_ url: URL, directoryAccess: URL?, restore: WorkbenchPosition?,
+                             generation: UUID, isRestoring: Bool) async {
+        openingProjectURL = url
+        defer { if generation == projectGeneration { openingProjectURL = nil } }
         do {
-            core = try EngineSession()
-            projectURL = nil
-            storeProjectBookmark(nil)
-            clearRecovery()
-            projectStyles = []
-            refresh(try engine().state(library: libraryDirectory), resetSelection: true)
-            await openReferencedMedia()
+            let bytes = try await Task.detached(priority: .userInitiated) {
+                try WorkbenchProjectStorage.read(url, directoryAccess: directoryAccess)
+            }.value
+            guard generation == projectGeneration, !Task.isCancelled else { return }
+            let replacement = try EngineSession()
+            _ = try replacement.open(bytes)
+            let state = try replacement.state(library: libraryDirectory)
+            activate(replacement, state: state, url: url, directory: directoryAccess)
+            if !isRestoring { clearRecovery() }
+            storeProjectBookmark(url)
+            cacheSavedProject(bytes)
+            let time = restorePosition(restore)
+            await openReferencedMedia(generation: generation, restoreTime: time)
+            if generation == projectGeneration { persistWorkspacePosition() }
         } catch {
-            show(error)
+            if generation == projectGeneration, !Task.isCancelled {
+                if isRestoring {
+                    await restoreSavedMirror(at: url, directory: directoryAccess, position: restore, generation: generation)
+                    if generation == projectGeneration {
+                        errorMessage = String(localized: "无法重新打开上次的工程，请重新选择文件。") + "\n" + error.localizedDescription
+                    }
+                } else {
+                    show(error)
+                }
+            }
         }
+    }
+
+    private func restoreSavedMirror(at url: URL?, directory: URL?, position: WorkbenchPosition?,
+                                    generation: UUID) async {
+        guard generation == projectGeneration else { return }
+        if let bytes = try? Data(contentsOf: savedMirrorURL), let core = try? EngineSession(),
+           (try? core.open(bytes)) != nil, let state = try? core.state(library: libraryDirectory) {
+            activate(core, state: state, url: url, directory: directory)
+            let time = restorePosition(position)
+            projectAccessNeedsRenewal = true
+            await openReferencedMedia(generation: generation, restoreTime: time)
+        } else {
+            projectAccessNeedsRenewal = url != nil
+        }
+    }
+
+    private func cacheSavedProject(_ bytes: Data) {
+        do {
+            try FileManager.default.createDirectory(at: savedMirrorURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try bytes.write(to: savedMirrorURL, options: .atomic)
+        } catch {
+            NSLog("AegiNext saved project recovery: %@", error.localizedDescription)
+        }
+    }
+
+    func reauthorizeProject(_ url: URL) async {
+        guard !isSavingProject else { return }
+        if projectURL == nil && !containsUnsavedWork {
+            await openProject(url)
+            return
+        }
+        let generation = projectGeneration
+        do {
+            let bytes = try await Task.detached(priority: .userInitiated) {
+                try WorkbenchProjectStorage.read(url)
+            }.value
+            guard generation == projectGeneration, !Task.isCancelled else { return }
+            let verifier = try EngineSession()
+            let verified = try verifier.open(bytes)
+            guard verified.id == snapshot?.id else {
+                throw EngineError(message: String(localized: "请选择原工程文件。"))
+            }
+            let position = projectTime
+            projectURL = url
+            setProjectDirectoryGrant(matchingProjectDirectoryGrant(for: url))
+            storeProjectBookmark(url)
+            cacheSavedProject(bytes)
+            projectAccessNeedsRenewal = false
+            previewRevision &+= 1
+            await openReferencedMedia(generation: generation, restoreTime: position)
+        } catch {
+            if generation == projectGeneration, !Task.isCancelled { show(error) }
+        }
+    }
+
+    private func activate(_ core: EngineSession, state: ProjectSnapshot, url: URL?, directory: URL?) {
+        media.close()
+        mediaIssue = nil
+        errorMessage = nil
+        projectAccessNeedsRenewal = false
+        self.core = core
+        projectURL = url
+        setProjectDirectoryGrant(directory)
+        captureProjectStyles(state)
+        refresh(state, resetSelection: true)
     }
 
     func importStyles(_ url: URL) {
@@ -229,21 +422,77 @@ final class WorkbenchSession {
         }
     }
 
-    func openMedia(_ url: URL) async {
+    func prepareMediaRelink(_ url: URL) async -> MediaRelinkRequest? {
+        guard !isSavingProject else { return nil }
+        let token = UUID()
+        mediaGeneration = token
         do {
-            try await media.open(url: url)
-            var command = EngineCommand(kind: "bindMedia")
-            command.path = url.path
-            command.projectPath = projectURL?.path
-            command.audioOnly = media.isAudioOnly
-            perform(command)
-            storeMediaBookmark(url)
+            let streams = try await media.inspectStreams(at: url)
+            guard token == mediaGeneration, !Task.isCancelled else { return nil }
+            let reference = snapshot?.media
+            let video = reference?.videoStreamIndex ?? (reference == nil ? streams.first { $0.isVideo }?.id : nil)
+            let audio = reference?.audioStreamIndex ?? (reference == nil ? streams.first { !$0.isVideo }?.id : nil)
+            return MediaRelinkRequest(id: token, url: url, streams: streams,
+                                      initialVideo: streams.contains { $0.isVideo && $0.id == video } ? video : nil,
+                                      initialAudio: streams.contains { !$0.isVideo && $0.id == audio } ? audio : nil)
         } catch {
-            show(error)
+            if token == mediaGeneration, !Task.isCancelled { show(error) }
+            return nil
         }
     }
 
+    func openMedia(_ url: URL) async {
+        guard let request = await prepareMediaRelink(url) else { return }
+        let video = request.initialVideo ?? request.streams.first { $0.isVideo }?.id
+        let audio = request.initialAudio ?? request.streams.first { !$0.isVideo }?.id
+        _ = await relinkMedia(request, videoIndex: video, audioIndex: audio)
+    }
+
+    @discardableResult
+    func relinkMedia(_ request: MediaRelinkRequest, videoIndex: Int?, audioIndex: Int?) async -> Bool {
+        guard request.id == mediaGeneration, !isSavingProject else { return false }
+        let generation = projectGeneration
+        let previousTime = projectTime
+        do {
+            let prepared = try await media.prepareOpen(url: request.url, videoIndex: videoIndex, audioIndex: audioIndex,
+                                                       useProjectSelection: true)
+            guard request.id == mediaGeneration, generation == projectGeneration, !Task.isCancelled, !isSavingProject else { return false }
+            var command = EngineCommand(kind: "bindMedia")
+            command.path = request.url.path
+            command.projectPath = projectURL?.path
+            command.audioOnly = prepared.selection.video == nil
+            command.hasAudio = prepared.selection.audio != nil
+            command.videoStreamIndex = prepared.selection.videoIndex
+            command.audioStreamIndex = prepared.selection.audioIndex
+            guard perform(command) else { return false }
+            media.adopt(prepared)
+            mediaIssue = nil
+            storeMediaBookmark(request.url)
+            seek(previousTime)
+            persistWorkspacePosition()
+            return true
+        } catch {
+            if request.id == mediaGeneration, generation == projectGeneration, !Task.isCancelled { show(error) }
+            return false
+        }
+    }
+
+    func authorizeProjectDirectory(_ directory: URL) async {
+        guard let projectDirectoryURL,
+              WorkbenchProjectStorage.sameLocation(projectDirectoryURL, directory) else {
+            errorMessage = String(localized: "请选择当前工程文件所在的文件夹。")
+            return
+        }
+        setProjectDirectoryGrant(directory)
+        guard let projectURL else { return }
+        storeProjectBookmark(projectURL)
+        let position = projectTime
+        await openReferencedMedia(generation: projectGeneration, restoreTime: position)
+    }
+
     func select(track: SubtitleTrack) {
+        sceneLayerID = nil
+        sceneRangeID = nil
         trackID = track.id
         if !track.cues.contains(where: { $0.id == cueID }) {
             cueID = track.cues.first?.id
@@ -251,13 +500,19 @@ final class WorkbenchSession {
     }
 
     func select(cue: SubtitleCue, track: SubtitleTrack) {
+        sceneLayerID = nil
+        sceneRangeID = nil
         trackID = track.id
         cueID = cue.id
         seek(cue.start.seconds)
     }
 
     func seek(_ time: Double) {
-        media.seek(to: max(0, time + playbackOffset))
+        if media.sourceURL == nil {
+            if time.isFinite { unboundProjectTime = min(timelineDuration, max(0, time)) }
+        } else {
+            media.seek(to: max(0, time + playbackOffset))
+        }
     }
 
     func addCue(start: Double? = nil, end: Double? = nil, text: String = "") {
@@ -269,12 +524,14 @@ final class WorkbenchSession {
         command.end = MediaTimestamp(seconds: end ?? begin + 2)
         let previous = Set(track?.cues.map(\.id) ?? [])
         if perform(command), let created = track?.cues.first(where: { !previous.contains($0.id) }) {
+            sceneLayerID = nil
+            sceneRangeID = nil
             cueID = created.id
         }
     }
 
     func replaceText(_ text: String, cue: SubtitleCue) -> Bool {
-        guard text != cue.text else { return true }
+        guard !text.utf16.elementsEqual(cue.text.utf16) else { return true }
         var command = EngineCommand(kind: "replaceText")
         command.id = cue.id
         command.layerId = cue.layerId
@@ -291,7 +548,7 @@ final class WorkbenchSession {
     }
 
     func setDraftText(_ value: String, for cue: SubtitleCue) {
-        subtitleDrafts[cue.id] = value == cue.text ? nil : value
+        subtitleDrafts[cue.id] = value.utf16.elementsEqual(cue.text.utf16) ? nil : value
         scheduleRecovery()
     }
 
@@ -311,7 +568,7 @@ final class WorkbenchSession {
     }
 
     func updateTiming(cue: SubtitleCue, start: MediaTimestamp, end: MediaTimestamp) {
-        guard start.seconds >= 0, end.seconds > start.seconds else {
+        guard end.seconds > start.seconds else {
             errorMessage = "字幕终点必须晚于起点。"
             return
         }
@@ -323,11 +580,25 @@ final class WorkbenchSession {
         if perform(command) { timingDrafts.removeValue(forKey: cue.id) }
     }
 
-    func setStyle(_ style: SubtitleAppearance, cue: SubtitleCue) {
+    @discardableResult
+    func setStyle(_ style: SubtitleAppearance, cue: SubtitleCue) -> Bool {
         var command = EngineCommand(kind: "applyStyle")
         command.id = cue.id
         command.style = style
-        if perform(command) { styleDrafts.removeValue(forKey: cue.id) }
+        return applyStyle(command, cue: cue)
+    }
+
+    func applyStylePreset(_ preset: SubtitleStylePreset, cue: SubtitleCue) -> Bool {
+        if preset.id.hasPrefix("project:") { return setStyle(preset.style, cue: cue) }
+        var command = EngineCommand(kind: "applyStyle", id: cue.id)
+        command.presetId = preset.id
+        return applyStyle(command, cue: cue)
+    }
+
+    private func applyStyle(_ command: EngineCommand, cue: SubtitleCue) -> Bool {
+        guard perform(command) else { return false }
+        styleDrafts.removeValue(forKey: cue.id)
+        return true
     }
 
     func timingDraft(for cue: SubtitleCue) -> CueTimingDraft {
@@ -368,11 +639,12 @@ final class WorkbenchSession {
         perform(command)
     }
 
-    func saveStyle(_ name: String, cue: SubtitleCue) {
+    @discardableResult
+    func saveStyle(_ name: String, cue: SubtitleCue) -> Bool {
         var command = EngineCommand(kind: "saveStyle")
         command.name = name
         command.id = cue.id
-        perform(command, persist: false)
+        return perform(command, persist: false)
     }
 
     func removeStyle(_ preset: SubtitleStylePreset) {
@@ -381,9 +653,9 @@ final class WorkbenchSession {
         perform(command, persist: false)
     }
 
-    func applyEffect(_ preset: SubtitleEffectPreset, cue: SubtitleCue) {
+    func applyEffect(_ preset: SubtitleEffectPreset, layerID: String) {
         var command = EngineCommand(kind: "applyEffect")
-        command.layerId = cue.layerId
+        command.layerId = layerID
         command.presetId = preset.id.hasPrefix("project:") ? nil : preset.id
         command.name = preset.name
         command.source = preset.source
@@ -403,14 +675,14 @@ final class WorkbenchSession {
         perform(command, persist: false)
     }
 
-    func updateEffect(cue: SubtitleCue, effect: SubtitleEffect, start: MediaTimestamp, end: MediaTimestamp,
+    func updateEffect(layerID: String, effect: SubtitleEffect, start: MediaTimestamp, end: MediaTimestamp,
                       enabled: Bool, parameters: [String: EngineScalar]) {
         guard start.seconds >= 0, end.seconds > start.seconds else {
             errorMessage = "特效终点必须晚于起点。"
             return
         }
         var command = EngineCommand(kind: "updateEffect")
-        command.layerId = cue.layerId
+        command.layerId = layerID
         command.effectId = effect.id
         command.start = start
         command.end = end
@@ -419,19 +691,28 @@ final class WorkbenchSession {
         perform(command)
     }
 
-    func removeEffect(_ effect: SubtitleEffect, cue: SubtitleCue) {
+    func removeEffect(_ effect: SubtitleEffect, layerID: String) {
         var command = EngineCommand(kind: "removeEffect")
-        command.layerId = cue.layerId
+        command.layerId = layerID
         command.effectId = effect.id
         perform(command)
     }
 
-    func undo() {
-        perform(EngineCommand(kind: "undo"))
-    }
+    func undo() { replayEdit("undo") }
 
-    func redo() {
-        perform(EngineCommand(kind: "redo"))
+    func redo() { replayEdit("redo") }
+
+    private func replayEdit(_ kind: String) {
+        let reference = snapshot?.media
+        let time = projectTime
+        guard perform(EngineCommand(kind: kind)), snapshot?.media != reference else { return }
+        let generation = projectGeneration
+        let request = UUID()
+        mediaGeneration = request
+        Task {
+            guard generation == projectGeneration, request == mediaGeneration else { return }
+            await openReferencedMedia(generation: generation, restoreTime: time)
+        }
     }
 
     func bytes() throws -> Data {
@@ -446,42 +727,86 @@ final class WorkbenchSession {
     }
 
     func bytesForASS(track: SubtitleTrack? = nil) throws -> Data {
-        var command = EngineCommand(kind: "exportAss")
+        try exportSubtitles(track: track, isSRT: false)
+    }
+
+    func exportSubtitles(track: SubtitleTrack?, isSRT: Bool) throws -> Data {
+        _ = try bytes()
+        var command = EngineCommand(kind: isSRT ? "exportSrt" : "exportAss")
         command.trackId = track?.id
         return try engine().request(command)
     }
 
-    func saveToOriginal() throws {
-        guard let projectURL else { return }
-        let bytes = try bytes()
-        try withAccess(projectURL) {
-            var coordinationError: NSError?
-            var writeResult: Result<Void, Error>?
-            NSFileCoordinator().coordinate(writingItemAt: projectURL, options: .forReplacing, error: &coordinationError) { url in
-                writeResult = Result { try bytes.write(to: url, options: .atomic) }
-            }
-            if let coordinationError { throw coordinationError }
-            guard let writeResult else { throw CocoaError(.fileWriteUnknown) }
-            try writeResult.get()
-        }
-        clearRecovery()
+    func saveToOriginal() async throws {
+        guard let projectURL else { throw CocoaError(.fileNoSuchFile) }
+        guard !projectAccessNeedsRenewal else { throw CocoaError(.fileWriteNoPermission) }
+        try await saveProject(to: projectURL, directoryAccess: projectDirectoryAccessURL ?? projectURL, overwrite: true)
     }
 
-    func setSavedURL(_ url: URL) {
-        projectURL = url
-        storeProjectBookmark(url)
+    func projectSaveURL(in directory: URL, named name: String) throws -> URL {
+        let base = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stem = base.lowercased().hasSuffix(".aeginext") ? String(base.dropLast(9)) : base
+        guard !stem.isEmpty, stem != ".", stem != "..", !stem.contains("/"), !stem.contains("\\"),
+              !stem.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+            throw EngineError(message: String(localized: "请输入有效的工程文件名。"))
+        }
+        return directory.appending(path: stem + ".aeginext", directoryHint: .notDirectory)
+    }
+
+    func saveCopy(in directory: URL, named name: String, overwrite: Bool) async throws {
+        let destination = try projectSaveURL(in: directory, named: name)
+        try await saveProject(to: destination, directoryAccess: directory, overwrite: overwrite)
+    }
+
+    private func saveProject(to destination: URL, directoryAccess: URL, overwrite: Bool) async throws {
+        guard !isSavingProject else { return }
+        _ = try bytes()
+        flushRecovery()
+        let current = try engine()
+        let sourceDirectory = projectDirectoryURL
+        let sourceAccess = projectDirectoryAccessURL
+        isSavingProject = true
+        defer { isSavingProject = false }
+        let saved: ProjectSnapshot
+        do {
+            saved = try await Task.detached(priority: .userInitiated) {
+                try WorkbenchProjectStorage.save(current, to: destination, sourceDirectory: sourceDirectory,
+                                                 sourceAccess: sourceAccess, targetAccess: directoryAccess, overwrite: overwrite)
+            }.value
+        } catch {
+            isSavingProject = false
+            if containsUnsavedWork { scheduleRecovery() }
+            throw error
+        }
+        projectURL = destination
+        if WorkbenchProjectStorage.sameLocation(directoryAccess, destination.deletingLastPathComponent()) {
+            setProjectDirectoryGrant(directoryAccess)
+        }
+        projectAccessNeedsRenewal = false
+        storeProjectBookmark(destination)
+        if let bytes = try? current.save() { cacheSavedProject(bytes) }
+        refresh(saved)
         if let source = media.sourceURL { storeMediaBookmark(source) }
         clearRecovery()
+        persistWorkspacePosition()
+    }
+
+    func persistWorkspacePosition() {
+        if let position = workspacePosition() {
+            defaults.set(try? JSONEncoder().encode(position), forKey: positionKey)
+        }
     }
 
     func flushRecovery() {
         autosave?.cancel()
         autosave = nil
-        guard containsUnsavedWork else { return }
+        persistWorkspacePosition()
+        guard !isSavingProject, containsUnsavedWork else { return }
         do {
-            try FileManager.default.createDirectory(at: recoveryURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try engine().save().write(to: recoveryURL, options: .atomic)
-            try JSONEncoder().encode(subtitleDrafts).write(to: recoveryDraftURL, options: .atomic)
+            try FileManager.default.createDirectory(at: recoveryEnvelopeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let envelope = WorkbenchRecovery(version: 1, bytes: try engine().save(), drafts: subtitleDrafts,
+                                             position: workspacePosition())
+            try JSONEncoder().encode(envelope).write(to: recoveryEnvelopeURL, options: .atomic)
         } catch {
             show(error)
         }
@@ -492,11 +817,17 @@ final class WorkbenchSession {
     }
 
     @discardableResult
-    private func perform(_ command: EngineCommand, persist: Bool = true) -> Bool {
+    func perform(_ command: EngineCommand, persist: Bool = true) -> Bool {
+        var resolved = command
+        resolved.directory = libraryDirectory.path
+        return performSceneRequest(resolved, persist: persist)
+    }
+
+    @discardableResult
+    func performSceneRequest(_ command: some Encodable, persist: Bool = true) -> Bool {
+        guard !isSavingProject else { return false }
         do {
-            var resolved = command
-            resolved.directory = libraryDirectory.path
-            refresh(try engine().apply(resolved))
+            refresh(try engine().apply(command))
             if persist {
                 hasRecovery = true
                 scheduleRecovery()
@@ -508,11 +839,16 @@ final class WorkbenchSession {
         }
     }
 
-    private func refresh(_ snapshot: ProjectSnapshot, resetSelection: Bool = false) {
+    func refresh(_ snapshot: ProjectSnapshot, resetSelection: Bool = false) {
         self.snapshot = snapshot
         previewRevision &+= 1
         ProjectFontRegistry.register(project: projectURL, fonts: snapshot.fontPaths ?? [], library: libraryDirectory)
         if resetSelection {
+            clipTrackState.clearClipSelection()
+            unboundProjectTime = 0
+            sceneLayerID = nil
+            sceneRangeID = nil
+            sceneTool = .inactive
             subtitleDrafts.removeAll()
             timingDrafts.removeAll()
             styleDrafts.removeAll()
@@ -521,7 +857,13 @@ final class WorkbenchSession {
         if resetSelection || !snapshot.tracks.contains(where: { $0.id == trackID }) {
             trackID = snapshot.tracks.first?.id
         }
-        if resetSelection || track?.cues.contains(where: { $0.id == cueID }) != true {
+        if let sceneLayerID, snapshot.sceneTracks?.contains(where: { $0.clips.contains(where: { $0.id == sceneLayerID }) }) != true {
+            self.sceneLayerID = nil
+            sceneRangeID = nil
+        }
+        if sceneLayerID != nil {
+            cueID = nil
+        } else if resetSelection || track?.cues.contains(where: { $0.id == cueID }) != true {
             cueID = track?.cues.first?.id
         }
     }
@@ -534,7 +876,7 @@ final class WorkbenchSession {
         }
     }
 
-    private func engine() throws -> EngineSession {
+    func engine() throws -> EngineSession {
         guard let core else { throw EngineError(message: "核心尚未就绪。") }
         return core
     }
@@ -552,40 +894,86 @@ final class WorkbenchSession {
         }
     }
 
-    private func openReferencedMedia() async {
+    private func openReferencedMedia(generation: UUID, restoreTime: Double?) async {
         guard let reference = snapshot?.media else {
             media.close()
+            mediaIssue = nil
+            if let restoreTime { seek(restoreTime) }
             return
         }
+        let request = UUID()
+        mediaGeneration = request
+        let bookmark = mediaBookmarkKey.flatMap { WorkbenchProjectStorage.resolve(defaults.data(forKey: $0)) }
         var candidates: [URL] = []
-        if let url = loadMediaBookmark() {
-            candidates.append(url)
+        if let url = bookmark?.url { candidates.append(url) }
+        if let relativePath = reference.relativePath, !relativePath.isEmpty, let projectDirectoryURL {
+            candidates.append(projectDirectoryURL.appending(path: relativePath))
         }
-        if let relativePath = reference.relativePath, !relativePath.isEmpty, let projectURL {
-            candidates.append(projectURL.deletingLastPathComponent().appending(path: relativePath))
-        }
-        if let path = reference.externalPath, path.hasPrefix("/") {
-            candidates.append(URL(fileURLWithPath: path))
-        }
-        for candidate in candidates {
+        if let path = reference.externalPath, path.hasPrefix("/") { candidates.append(URL(fileURLWithPath: path)) }
+
+        var tested: Set<String> = []
+        var unavailableStream: Error?
+        for candidate in candidates where tested.insert(candidate.standardizedFileURL.path).inserted {
             do {
-                try await media.open(url: candidate)
-                if let cue { seek(cue.start.seconds) }
+                let prepared = try await media.prepareOpen(url: candidate, videoIndex: reference.videoStreamIndex,
+                                                           audioIndex: reference.audioStreamIndex, useProjectSelection: true)
+                guard request == mediaGeneration, generation == projectGeneration, !Task.isCancelled else { return }
+                media.adopt(prepared)
+                storeMediaBookmark(candidate)
+                mediaIssue = nil
+                seek(restoreTime ?? cue?.start.seconds ?? 0)
                 return
+            } catch let error as MediaError {
+                if case .missingStream = error { unavailableStream = error }
             } catch {
-                continue
+                if error is CancellationError { return }
             }
+            guard request == mediaGeneration, generation == projectGeneration, !Task.isCancelled else { return }
         }
+        guard request == mediaGeneration, generation == projectGeneration, !Task.isCancelled else { return }
         media.close()
-        errorMessage = "找不到工程关联媒体，可通过「工程 → 重新连接媒体」选择文件。"
+        if let restoreTime { seek(restoreTime) }
+        mediaIssue = unavailableStream?.localizedDescription ?? String(localized: "找不到工程关联媒体，请重新连接媒体。")
+    }
+
+    private func workspacePosition() -> WorkbenchPosition? {
+        guard let projectID = snapshot?.id else { return nil }
+        return WorkbenchPosition(projectID: projectID, trackID: trackID, cueID: cueID, layerID: sceneLayerID,
+                                 time: projectTime)
+    }
+
+    private func restorePosition(_ saved: WorkbenchPosition?) -> Double? {
+        guard let saved, saved.projectID == snapshot?.id else { return nil }
+        if let tracks = snapshot?.sceneTracks, let id = saved.layerID,
+           let track = tracks.first(where: { $0.clips.contains { $0.id == id } }) {
+            trackID = track.id
+            cueID = nil
+            sceneLayerID = id
+        } else if let track = snapshot?.tracks.first(where: { $0.id == saved.trackID }) {
+            trackID = track.id
+            cueID = track.cues.first(where: { $0.id == saved.cueID })?.id ?? track.cues.first?.id
+        }
+        return saved.time.isFinite ? saved.time : nil
+    }
+
+    private func readRecovery() throws -> WorkbenchRecovery {
+        if FileManager.default.fileExists(atPath: recoveryEnvelopeURL.path) {
+            let envelope = try JSONDecoder().decode(WorkbenchRecovery.self, from: Data(contentsOf: recoveryEnvelopeURL))
+            guard envelope.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
+            return envelope
+        }
+        let bytes = try Data(contentsOf: recoveryURL)
+        let drafts = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: recoveryDraftURL))) ?? [:]
+        return WorkbenchRecovery(version: 1, bytes: bytes, drafts: drafts, position: nil)
     }
 
     private func clearRecovery() {
         hasRecovery = false
         autosave?.cancel()
         recoveryDate = nil
-        try? FileManager.default.removeItem(at: recoveryURL)
-        try? FileManager.default.removeItem(at: recoveryDraftURL)
+        for url in [recoveryEnvelopeURL, recoveryURL, recoveryDraftURL] {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     private var recoveryDraftURL: URL {
@@ -601,42 +989,43 @@ final class WorkbenchSession {
         }
     }
 
-    private func storeProjectBookmark(_ url: URL?) {
-        let key = "projectBookmark.\(windowID)"
-        guard let url else {
-            UserDefaults.standard.removeObject(forKey: key)
-            return
-        }
-        let data = withAccess(url) { try? url.bookmarkData() }
-        UserDefaults.standard.set(data, forKey: key)
+    private func setProjectDirectoryGrant(_ url: URL?) {
+        projectDirectoryGrant = url
+        projectFolderScope = url.map(ScopedFileAccess.init)
     }
 
-    private func loadProjectBookmark() -> URL? {
-        loadBookmark(key: "projectBookmark.\(windowID)")
+    private func matchingProjectDirectoryGrant(for file: URL?) -> URL? {
+        guard let file, let grant = WorkbenchProjectStorage.resolve(defaults.data(forKey: projectDirectoryBookmarkKey)),
+              WorkbenchProjectStorage.sameLocation(file.deletingLastPathComponent(), grant.url) else { return nil }
+        return grant.url
+    }
+
+    private func storeProjectBookmark(_ url: URL) {
+        defaults.set(url.path, forKey: projectPathKey)
+        if let data = WorkbenchProjectStorage.bookmark(url) {
+            defaults.set(data, forKey: projectBookmarkKey)
+        } else {
+            defaults.removeObject(forKey: projectBookmarkKey)
+        }
+        defaults.set(projectDirectoryGrant.flatMap(WorkbenchProjectStorage.bookmark), forKey: projectDirectoryBookmarkKey)
     }
 
     private func storeMediaBookmark(_ url: URL) {
-        let data = withAccess(url) { try? url.bookmarkData() }
-        UserDefaults.standard.set(data, forKey: mediaBookmarkKey)
+        guard let mediaBookmarkKey, let data = WorkbenchProjectStorage.bookmark(url) else { return }
+        defaults.set(data, forKey: mediaBookmarkKey)
     }
 
-    private func loadMediaBookmark() -> URL? {
-        loadBookmark(key: mediaBookmarkKey)
-    }
-
-    private var mediaBookmarkKey: String {
-        "projectMedia.\(projectURL?.absoluteString ?? windowID)"
-    }
-
-    private func loadBookmark(key: String) -> URL? {
-        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
-        var stale = false
-        return try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale)
+    private var mediaBookmarkKey: String? {
+        guard let snapshot, let media = snapshot.media, let mediaID = media.assetId else { return nil }
+        let identity = [snapshot.id, mediaID, media.relativePath ?? "", media.externalPath ?? "",
+                        media.videoStreamIndex.map { String($0) } ?? "-", media.audioStreamIndex.map { String($0) } ?? "-"]
+        guard let data = try? JSONEncoder().encode(identity) else { return nil }
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return "projectMedia.v2.\(digest)"
     }
 
     private func withAccess<T>(_ url: URL, _ work: () throws -> T) rethrows -> T {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        return try work()
+        let access = ScopedFileAccess(url)
+        return try withExtendedLifetime(access, work)
     }
 }

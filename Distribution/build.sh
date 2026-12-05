@@ -160,6 +160,7 @@ create_test_simulator() {
     IFS=$'\t' read -r device_type runtime <<< "$selection"
     owned_simulator=$(xcrun simctl create "AegiNext Tests $(uuidgen)" "$device_type" "$runtime")
     [[ -n $owned_simulator ]] || fail '无法创建临时测试模拟器。'
+    xcrun simctl bootstatus "$owned_simulator" -b
     destination="platform=iOS Simulator,id=$owned_simulator"
 }
 

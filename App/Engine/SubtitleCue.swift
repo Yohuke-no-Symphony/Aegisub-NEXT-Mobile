@@ -12,4 +12,10 @@ struct SubtitleCue: Decodable, Identifiable, Hashable {
     let effects: [SubtitleEffect]?
     let opacity: Double?
     let transform: CueTransform?
+    let colorTagId: String?
+    let karaoke: [SubtitleKaraokeClip]?
+    let inactiveKaraoke: [SubtitleKaraokeClip]?
+    let karaokeStyleSpans: [SubtitleKaraokeStyleSpan]?
+    let karaokeHighlightStyle: SubtitleAppearance?
+    let animationOffset: MediaTimestamp?
 }

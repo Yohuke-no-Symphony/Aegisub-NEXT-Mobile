@@ -2,10 +2,13 @@ import SwiftUI
 
 @main
 struct AegiNextMobileApp: App {
+    private let settings = MobileSettings.shared
+
     var body: some Scene {
         WindowGroup {
             WorkbenchView()
-                .preferredColorScheme(.dark)
+                .environment(\.locale, settings.locale)
+                .preferredColorScheme(settings.appearance.scheme)
         }
     }
 }

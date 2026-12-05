@@ -1,5 +1,5 @@
 enum WorkbenchSheet: String, Identifiable {
-    case export, layouts
+    case export, videoExport, layouts, tasks, settings
 
     var id: Self { self }
 }

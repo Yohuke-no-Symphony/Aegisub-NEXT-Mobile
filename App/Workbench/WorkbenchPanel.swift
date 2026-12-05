@@ -23,7 +23,7 @@ enum WorkbenchPanel: String, Codable, CaseIterable, Identifiable {
         case .preview: "rectangle.inset.filled"
         case .timeline: "timeline.selection"
         case .subtitles: "captions.bubble"
-        case .styles: "textformat"
+        case .styles: "paintbrush"
         case .effects: "sparkles"
         case .more: "ellipsis"
         }

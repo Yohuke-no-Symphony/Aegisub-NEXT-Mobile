@@ -26,6 +26,13 @@ internal static class EngineStyle
         Bold = patch.OptionalBool("bold"),
         Italic = patch.OptionalBool("italic"),
         Underline = patch.OptionalBool("underline"),
+        Strikethrough = patch.OptionalBool("strikethrough"),
+        LetterSpacing = patch.OptionalDouble("letterSpacing"),
+        FillBlur = patch.OptionalDouble("fillBlur"),
+        StrokeBlur = patch.OptionalDouble("outlineBlur"),
+        ShadowOffset = patch.OptionalDouble("shadowX") is { } x && patch.OptionalDouble("shadowY") is { } y ? new(x, y) : null,
+        ShadowBlur = patch.OptionalDouble("shadowBlur"),
+        ShadowColor = ParseColor(patch.OptionalString("shadowColorHex")),
         StrokeWidth = patch.OptionalDouble("outlineWidth"),
         Fill = ParseColor(patch.OptionalString("colorHex")),
         Stroke = ParseColor(patch.OptionalString("outlineColorHex"))
@@ -43,6 +50,7 @@ internal static class EngineStyle
         writer.WriteString("colorHex", ToHex(style.Fill));
         writer.WriteString("outlineColorHex", ToHex(style.Stroke));
         writer.WriteString("position", style.Alignment.ToString());
+        WriteAdditional(writer, SubtitleInlineStyleOverride.FromStyle(style));
         writer.WriteEndObject();
     }
 
@@ -82,7 +90,41 @@ internal static class EngineStyle
             writer.WriteString("outlineColorHex", ToHex(stroke));
         }
 
+        WriteAdditional(writer, style);
         writer.WriteEndObject();
+    }
+
+    private static void WriteAdditional(Utf8JsonWriter writer, SubtitleInlineStyleOverride style)
+    {
+        if (style.Strikethrough is { } strike)
+        {
+            writer.WriteBoolean("strikethrough", strike);
+        }
+        if (style.LetterSpacing is { } spacing)
+        {
+            writer.WriteNumber("letterSpacing", spacing);
+        }
+        if (style.FillBlur is { } fillBlur)
+        {
+            writer.WriteNumber("fillBlur", fillBlur);
+        }
+        if (style.StrokeBlur is { } outlineBlur)
+        {
+            writer.WriteNumber("outlineBlur", outlineBlur);
+        }
+        if (style.ShadowOffset is { } offset)
+        {
+            writer.WriteNumber("shadowX", offset.X);
+            writer.WriteNumber("shadowY", offset.Y);
+        }
+        if (style.ShadowBlur is { } blur)
+        {
+            writer.WriteNumber("shadowBlur", blur);
+        }
+        if (style.ShadowColor is { } shadow)
+        {
+            writer.WriteString("shadowColorHex", ToHex(shadow));
+        }
     }
 
     internal static SceneColor? ParseColor(string? value)

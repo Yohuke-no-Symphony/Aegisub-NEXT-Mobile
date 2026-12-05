@@ -4,8 +4,9 @@ import UniformTypeIdentifiers
 struct WorkbenchDocument: FileDocument {
     static let projectType = UTType(exportedAs: "com.yosymph.aeginext.project", conformingTo: .json)
     static let assType = UTType(importedAs: "com.yosymph.aeginext.ass", conformingTo: .plainText)
+    static let srtType = UTType(filenameExtension: "srt", conformingTo: .plainText) ?? .plainText
     static let styleType = UTType(importedAs: "com.yosymph.aeginext.styles", conformingTo: .zip)
-    static let readableContentTypes = [projectType, assType]
+    static let readableContentTypes = [projectType, assType, srtType, SettingsPackage.type]
 
     var bytes: Data
 

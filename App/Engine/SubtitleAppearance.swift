@@ -10,6 +10,14 @@ struct SubtitleAppearance: Codable, Hashable {
     var colorHex: String?
     var outlineColorHex: String?
     var position: String?
+    var strikethrough: Bool?
+    var letterSpacing: Double?
+    var fillBlur: Double?
+    var outlineBlur: Double?
+    var shadowX: Double?
+    var shadowY: Double?
+    var shadowBlur: Double?
+    var shadowColorHex: String?
 
     var verticalPosition: Double {
         switch position {

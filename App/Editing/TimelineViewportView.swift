@@ -1,0 +1,854 @@
+import SwiftUI
+import UIKit
+
+@MainActor
+final class TimelineViewportView: ClipShortcutResponderView, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
+    var onScale: ((CGFloat) -> Void)?
+    var onSeek: ((Double) -> Void)?
+    var onStep: ((Int) -> Void)?
+    var onSelect: ((TimelineViewportContent.Clip) -> Void)?
+    var onSelectTrack: ((String) -> Void)?
+    var onCollapse: ((String) -> Void)?
+    var onEdit: ((TimelineViewportContent.Drag) -> Void)?
+    var onMoveMarker: ((SceneTimelineMarker, String, Double) -> Void)?
+    var onTrackMenu: ((String) -> [TimelineMenuAction])?
+    var onClipMenu: ((TimelineViewportContent.Clip) -> [TimelineMenuAction])?
+
+    private var content: TimelineViewportContent?
+    private var viewport = TimelineViewportState()
+    private var previousZoom: TimelineViewport.ZoomRequest?
+    private var clipDrag: TimelineViewportContent.Drag?
+    private var markerDrag: MarkerDrag?
+    private var lastPan = CGPoint.zero
+    private var pinchTime: Double?
+    private var pinchScale: CGFloat = 1
+    private var snapPoints: [Double] = []
+    private var dragSnapPoints: [Double] = []
+    private var dragSnapExclusion: String?
+    private var spectrumKey: SpectrumImageKey?
+    private var spectrumImage: CGImage?
+    private var userNavigatedUntil = Date.distantPast
+    private var accessibilityGeometryDirty = true
+    private var detail: TimelineAudioDetail?
+    private var detailTask: Task<Void, Never>?
+    private var detailKey: AudioDetailKey?
+
+    private let rulerHeight: CGFloat = 27
+    private let clipHeight: CGFloat = 34
+    private let markerHeight: CGFloat = 21
+    private let waveHeight: CGFloat = 44
+    private let spectrumHeight: CGFloat = 68
+
+    private var labelWidth: CGFloat { min(112, max(60, bounds.width * 0.16)) }
+    private var timeWidth: CGFloat { max(1, bounds.width - labelWidth) }
+    private var duration: Double { content?.duration ?? 10 }
+
+    private var audioHeight: CGFloat {
+        guard let content else { return 0 }
+        return (content.wave ? waveHeight : 0) + (content.spectrum ? spectrumHeight : 0)
+    }
+
+    private var contentRowsHeight: CGFloat {
+        audioHeight + (content?.tracks.reduce(0) { $0 + rowHeight($1) } ?? 0)
+    }
+
+    private var playheadColor: UIColor { UIColor(WorkbenchTheme.warning) }
+
+    init() {
+        super.init(frame: .zero)
+        backgroundColor = UIColor(WorkbenchTheme.canvas)
+        contentMode = .redraw
+        isMultipleTouchEnabled = true
+        accessibilityIdentifier = "workbench.timeline.viewport"
+
+        let drag = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
+        drag.delegate = self
+        addGestureRecognizer(drag)
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(magnify(_:)))
+        pinch.delegate = self
+        addGestureRecognizer(pinch)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        tap.require(toFail: drag)
+        addGestureRecognizer(tap)
+        let scroll = UIPanGestureRecognizer(target: self, action: #selector(scrollPointer(_:)))
+        scroll.allowedScrollTypesMask = .all
+        scroll.allowedTouchTypes = []
+        scroll.delegate = self
+        addGestureRecognizer(scroll)
+        addInteraction(UIContextMenuInteraction(delegate: self))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateViewport()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            detailTask?.cancel()
+            detailKey = nil
+        } else {
+            refreshAudioDetail()
+        }
+    }
+
+    func update(_ next: TimelineViewportContent, zoom: TimelineViewport.ZoomRequest) {
+        let prior = content
+        if prior?.revision != next.revision || prior?.tracks.count != next.tracks.count {
+            snapPoints = regularSnapPoints(next, excluding: nil)
+            if let dragSnapExclusion {
+                dragSnapPoints = regularSnapPoints(next, excluding: dragSnapExclusion)
+            }
+            accessibilityGeometryDirty = true
+        }
+        if prior?.collapsed != next.collapsed || prior?.wave != next.wave || prior?.spectrum != next.spectrum ||
+            prior?.selectedLayer != next.selectedLayer || prior?.selectedTrack != next.selectedTrack ||
+            prior?.selectedLayers != next.selectedLayers || prior?.disabledTracks != next.disabledTracks {
+            accessibilityGeometryDirty = true
+        }
+        if prior?.audio?.id != next.audio?.id {
+            detailTask?.cancel()
+            detail = nil
+            detailKey = nil
+        }
+        content = next
+        if let previousZoom, previousZoom != zoom {
+            let headX = viewport.x(for: next.playhead)
+            let focus = (0...timeWidth).contains(headX) ? headX : timeWidth / 2
+            viewport.zoom(to: viewport.scale * zoom.multiplier, anchoredAt: viewport.time(at: focus), x: focus)
+            reportScale()
+            accessibilityGeometryDirty = true
+        }
+        previousZoom = zoom
+        if next.follow, next.isPlaying, Date() >= userNavigatedUntil {
+            let x = viewport.x(for: next.playhead)
+            if x < 0 || x > timeWidth * 0.9 {
+                viewport.horizontal = next.playhead * viewport.scale - timeWidth * 0.15
+                accessibilityGeometryDirty = true
+            }
+        }
+        clampViewport()
+        refreshAudioDetail()
+        setNeedsDisplay()
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        gestureRecognizer is UIPinchGestureRecognizer || otherGestureRecognizer is UIPinchGestureRecognizer
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        let actions: [TimelineMenuAction]
+        if location.x >= labelWidth, let selected = clip(at: location) {
+            actions = onClipMenu?(selected) ?? []
+        } else if let track = row(at: location.y) {
+            actions = onTrackMenu?(track.id) ?? []
+        } else {
+            actions = []
+        }
+        guard !actions.isEmpty else { return nil }
+        let menu = UIMenu(children: actions.map { $0.menuItem() })
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+    }
+
+    @objc private func magnify(_ gesture: UIPinchGestureRecognizer) {
+        let x = min(timeWidth, max(0, gesture.location(in: self).x - labelWidth))
+        switch gesture.state {
+        case .began:
+            userNavigatedUntil = .now.addingTimeInterval(2)
+            clipDrag = nil
+            markerDrag = nil
+            pinchTime = viewport.time(at: x)
+            pinchScale = viewport.scale
+        case .changed:
+            guard let pinchTime else { return }
+            userNavigatedUntil = .now.addingTimeInterval(2)
+            viewport.zoom(to: pinchScale * gesture.scale, anchoredAt: pinchTime, x: x)
+            reportScale()
+        case .ended, .cancelled, .failed:
+            pinchTime = nil
+            lastPan = .zero
+        default:
+            break
+        }
+        updateViewport()
+    }
+
+    @objc private func pan(_ gesture: UIPanGestureRecognizer) {
+        let translation = gesture.translation(in: self)
+        let location = gesture.location(in: self)
+        switch gesture.state {
+        case .began:
+            lastPan = .zero
+            userNavigatedUntil = .now.addingTimeInterval(2)
+            let startPoint = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+            if gesture.numberOfTouches == 1, pinchTime == nil, let hit = marker(at: startPoint) {
+                onSelect?(hit.clip)
+                prepareSnap(excluding: hit.clip.id)
+                markerDrag = MarkerDrag(clip: hit.clip, marker: hit.marker, time: hit.marker.time.seconds)
+            } else if gesture.numberOfTouches == 1, pinchTime == nil, let clip = clip(at: startPoint) {
+                let time = timelineTime(at: startPoint.x)
+                let edge: TimelineViewportContent.Drag.Edge
+                if content?.selectedLayer == clip.id, (clip.end - clip.start) * viewport.scale > 24 {
+                    let edgeTolerance = 10 / Double(viewport.scale)
+                    edge = abs(time - clip.start) <= edgeTolerance ? .start :
+                        (abs(time - clip.end) <= edgeTolerance ? .end : .move)
+                } else {
+                    edge = .move
+                }
+                if content?.selectedLayer != clip.id {
+                    onSelect?(clip)
+                }
+                prepareSnap(excluding: clip.id)
+                clipDrag = .init(clip: clip, edge: edge, time: time, trackID: clip.trackID,
+                                 start: clip.start, end: clip.end)
+            }
+        case .changed:
+            userNavigatedUntil = .now.addingTimeInterval(2)
+            guard pinchTime == nil else {
+                lastPan = translation
+                return
+            }
+            if gesture.numberOfTouches > 1 {
+                clipDrag = nil
+                markerDrag = nil
+            }
+            if var draft = markerDrag {
+                let target = snapped(timelineTime(at: location.x), excluding: draft.clip.id)
+                draft.time = min(draft.clip.end, max(draft.clip.start, target))
+                markerDrag = draft
+            } else if var draft = clipDrag {
+                updateDrag(&draft, point: location)
+                clipDrag = draft
+            } else {
+                viewport.horizontal -= translation.x - lastPan.x
+                viewport.vertical -= translation.y - lastPan.y
+            }
+        case .ended:
+            if pinchTime == nil, let draft = markerDrag, abs(draft.time - draft.marker.time.seconds) > 0.000_000_5 {
+                onMoveMarker?(draft.marker, draft.clip.id, draft.time)
+            }
+            markerDrag = nil
+            if pinchTime == nil, let draft = clipDrag,
+               abs(draft.start - draft.clip.start) > 0.000_000_5 ||
+               abs(draft.end - draft.clip.end) > 0.000_000_5 || draft.trackID != draft.clip.trackID {
+                onEdit?(draft)
+            }
+            clipDrag = nil
+        case .cancelled, .failed:
+            clipDrag = nil
+            markerDrag = nil
+        default:
+            break
+        }
+        lastPan = translation
+        updateViewport()
+    }
+
+    @objc private func scrollPointer(_ gesture: UIPanGestureRecognizer) {
+        let delta = gesture.translation(in: self)
+        gesture.setTranslation(.zero, in: self)
+        userNavigatedUntil = .now.addingTimeInterval(2)
+        if abs(delta.x) > 0 || contentRowsHeight > bounds.height - rulerHeight {
+            viewport.horizontal -= delta.x
+            viewport.vertical -= delta.y
+        } else {
+            viewport.horizontal -= delta.y
+        }
+        updateViewport()
+    }
+
+    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        becomeFirstResponder()
+        let point = gesture.location(in: self)
+        if point.x < labelWidth, let lane = row(at: point.y) {
+            if point.x <= 21, hasMarkers(lane) {
+                onCollapse?(lane.id)
+            } else {
+                onSelectTrack?(lane.id)
+            }
+            return
+        }
+        guard point.x >= labelWidth else { return }
+        if let marker = marker(at: point) {
+            onSelect?(marker.clip)
+            onSeek?(marker.marker.time.seconds)
+        } else if content?.classic != true, let clip = clip(at: point) {
+            onSelect?(clip)
+        } else {
+            finishSeek(timelineTime(at: point.x))
+        }
+    }
+
+    private func finishSeek(_ time: Double) {
+        onSeek?(snapped(time))
+    }
+
+    private func updateDrag(_ draft: inout TimelineViewportContent.Drag, point: CGPoint) {
+        let minimumDuration = min(0.001, draft.clip.end - draft.clip.start)
+        let time = timelineTime(at: point.x)
+        let original = draft.clip
+        switch draft.edge {
+        case .start:
+            draft.start = min(draft.end - minimumDuration, max(0, snapped(time, excluding: original.id)))
+        case .end:
+            draft.end = max(draft.start + minimumDuration, snapped(time, excluding: original.id))
+        case .move:
+            let length = original.end - original.start
+            let unadjusted = max(0, original.start + time - draft.time)
+            let fromStart = snapCandidate(unadjusted, excluding: original.id)
+            let fromEnd = snapCandidate(unadjusted + length, excluding: original.id).map { $0 - length }
+            let nearest = [fromStart, fromEnd].compactMap { $0 }
+                .min { abs($0 - unadjusted) < abs($1 - unadjusted) }
+            draft.start = max(0, nearest ?? stepped(unadjusted))
+            draft.end = draft.start + length
+            draft.trackID = row(at: point.y)?.id ?? draft.trackID
+        }
+    }
+
+    private func prepareSnap(excluding id: String) {
+        guard let content else { return }
+        dragSnapExclusion = id
+        dragSnapPoints = regularSnapPoints(content, excluding: id)
+    }
+
+    private func regularSnapPoints(_ content: TimelineViewportContent, excluding id: String?) -> [Double] {
+        content.tracks.flatMap(\.clips).filter { $0.id != id }
+            .flatMap { [$0.start, $0.end] }.sorted()
+    }
+
+    private func snapped(_ time: Double, excluding id: String? = nil) -> Double {
+        let safe = min(duration, max(0, time))
+        return snapCandidate(safe, excluding: id) ?? stepped(safe)
+    }
+
+    private func stepped(_ time: Double) -> Double {
+        guard content?.step == true else { return time }
+        let interval = viewport.rulerInterval / 5
+        return min(duration, (time / interval).rounded() * interval)
+    }
+
+    private func snapCandidate(_ safe: Double, excluding id: String?) -> Double? {
+        guard let content else { return nil }
+        let tolerance = min(0.25, 10 / Double(viewport.scale))
+        let points = id == nil ? snapPoints : dragSnapPoints
+        if content.snap, let edge = TimelineViewportState.snapped(safe, to: points, tolerance: tolerance) {
+            return edge
+        }
+        if content.audioSnap, let audio = content.audio,
+           let boundary = audio.energyBoundary(around: safe + content.audioOffset, tolerance: tolerance) {
+            return max(0, boundary - content.audioOffset)
+        }
+        return nil
+    }
+
+    private func reportScale() {
+        let value = viewport.scale
+        DispatchQueue.main.async { [weak self] in self?.onScale?(value) }
+    }
+
+    private func clampViewport() {
+        viewport.clamp(duration: duration, width: timeWidth,
+                       contentHeight: contentRowsHeight, height: bounds.height - rulerHeight)
+    }
+
+    private func updateViewport() {
+        clampViewport()
+        accessibilityGeometryDirty = true
+        refreshAudioDetail()
+        setNeedsDisplay()
+    }
+
+    private func refreshAudioDetail() {
+        guard window != nil, let content, let audio = content.audio, let url = audio.sourceURL,
+              Double(timeWidth / viewport.scale) <= 30 else {
+            if detailKey != nil {
+                detailTask?.cancel()
+                detailKey = nil
+                detail = nil
+            }
+            return
+        }
+        let needsWave = content.wave && Double(viewport.scale) * audio.peakSeconds > 1
+        let needsSpectrum = content.spectrum && audio.columnSeconds > audio.finestColumnSeconds &&
+            Double(viewport.scale) * audio.columnSeconds > 1
+        guard needsWave || needsSpectrum else {
+            detailTask?.cancel()
+            detailKey = nil
+            detail = nil
+            return
+        }
+        let rate = Double(TimelineAudioAnalysis.sampleRate)
+        let first = max(0, Int(floor((viewport.time(at: 0) + content.audioOffset) * rate)))
+        let end = min(Int(ceil(audio.duration * rate)),
+                      Int(ceil((viewport.time(at: timeWidth) + content.audioOffset) * rate)))
+        guard end > first else { return }
+        if let detail, detail.covers.lowerBound <= first, detail.covers.upperBound >= end,
+           !needsSpectrum || detail.spectrum != nil { return }
+        let buffer = TimelineAudioAnalysis.sampleRate * 2
+        let startBucket = max(0, first / buffer - 1)
+        let endBucket = end / buffer + 2
+        let request = AudioDetailKey(id: audio.id, range: (startBucket * buffer)..<(endBucket * buffer),
+                                     includesSpectrum: needsSpectrum)
+        guard detailKey != request else { return }
+        detailTask?.cancel()
+        detailKey = request
+        detailTask = Task(priority: .utility) { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(80))
+                let samples = try await WaveformReader.detail(from: url, trackID: audio.trackID, samples: request.range,
+                                                              spectrumRecipe: needsSpectrum ? audio.recipe : nil)
+                guard !Task.isCancelled, self?.detailKey == request else { return }
+                self?.detail = samples
+                self?.setNeedsDisplay()
+            } catch is CancellationError {
+            } catch {
+                // The full-resolution peak pyramid covers media without a readable local PCM window.
+            }
+        }
+    }
+
+    private func timelineTime(at x: CGFloat) -> Double {
+        viewport.time(at: x - labelWidth)
+    }
+
+    private func screenX(_ time: Double) -> CGFloat {
+        labelWidth + viewport.x(for: time)
+    }
+
+    private func hasMarkers(_ row: TimelineViewportContent.Track) -> Bool {
+        row.clips.contains { !$0.markers.isEmpty }
+    }
+
+    private func rowHeight(_ row: TimelineViewportContent.Track) -> CGFloat {
+        guard hasMarkers(row), content?.collapsed.contains(row.id) != true else { return clipHeight }
+        return clipHeight + markerHeight
+    }
+
+    private func row(at y: CGFloat) -> TimelineViewportContent.Track? {
+        guard y >= rulerHeight else { return nil }
+        var rowY = rulerHeight + audioHeight - viewport.vertical
+        for row in content?.tracks ?? [] {
+            let height = rowHeight(row)
+            if y >= rowY, y < rowY + height { return row }
+            rowY += height
+        }
+        return nil
+    }
+
+    private func clip(at point: CGPoint) -> TimelineViewportContent.Clip? {
+        guard point.x >= labelWidth, point.y >= rulerHeight else { return nil }
+        var y = rulerHeight + audioHeight - viewport.vertical
+        for row in content?.tracks ?? [] {
+            if point.y >= y + 2, point.y < y + clipHeight - 2 {
+                let time = timelineTime(at: point.x)
+                return row.clips.first { clip in
+                    time >= clip.start - 2 / Double(viewport.scale) &&
+                        time <= max(clip.end, clip.start + 5 / Double(viewport.scale))
+                }
+            }
+            y += rowHeight(row)
+        }
+        return nil
+    }
+
+    private func marker(at point: CGPoint) -> (clip: TimelineViewportContent.Clip, marker: SceneTimelineMarker)? {
+        guard point.y >= rulerHeight else { return nil }
+        var y = rulerHeight + audioHeight - viewport.vertical
+        for row in content?.tracks ?? [] {
+            let height = rowHeight(row)
+            if point.y >= y + clipHeight, point.y < y + height {
+                let target = timelineTime(at: point.x)
+                let markers = row.clips.flatMap { clip in clip.markers.map { (clip, $0) } }
+                return markers.filter { abs($0.1.time.seconds - target) < 8 / Double(viewport.scale) }
+                    .min { abs($0.1.time.seconds - target) < abs($1.1.time.seconds - target) }
+            }
+            y += height
+        }
+        return nil
+    }
+
+    override func draw(_ rectangle: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext(), let content else { return }
+        let timeArea = CGRect(x: labelWidth, y: 0, width: timeWidth, height: bounds.height)
+        let lanes = CGRect(x: 0, y: rulerHeight, width: bounds.width, height: max(0, bounds.height - rulerHeight))
+        context.saveGState()
+        context.clip(to: lanes)
+        drawLanes(content, context: context)
+        context.restoreGState()
+        context.saveGState()
+        context.clip(to: timeArea)
+        drawRuler(context: context)
+        drawSelection(content, context: context)
+        line(context, x: screenX(content.playhead), from: 0, to: bounds.height, color: playheadColor)
+        if let start = content.classicStart {
+            line(context, x: screenX(start), from: rulerHeight, to: bounds.height,
+                 color: .systemCyan, dashed: true)
+        }
+        context.restoreGState()
+        fill(CGRect(x: 0, y: 0, width: labelWidth, height: rulerHeight), UIColor(WorkbenchTheme.inset))
+        drawText("轨道", at: CGPoint(x: 10, y: 6), size: 12, color: .secondaryLabel)
+        line(context, x: labelWidth, from: 0, to: bounds.height, color: UIColor(WorkbenchTheme.separator))
+        if accessibilityGeometryDirty {
+            rebuildAccessibility(content)
+            accessibilityGeometryDirty = false
+        }
+    }
+
+    private func drawLanes(_ content: TimelineViewportContent, context: CGContext) {
+        var y = rulerHeight - viewport.vertical
+        if content.spectrum {
+            drawAudioBand(y: y, height: spectrumHeight, title: "语谱", context: context)
+            if let audio = content.audio, let image = spectrum(for: audio, content: content) {
+                UIImage(cgImage: image).draw(in: CGRect(x: labelWidth, y: y, width: timeWidth, height: spectrumHeight))
+            }
+            y += spectrumHeight
+        }
+        if content.wave {
+            drawAudioBand(y: y, height: waveHeight, title: "波形", context: context)
+            if let audio = content.audio {
+                drawWaveform(audio, y: y, gain: content.waveformGain, offset: content.audioOffset,
+                             color: UIColor(StyleColor.color(content.palette.wave)), context: context)
+            }
+            y += waveHeight
+        }
+        for (index, row) in content.tracks.enumerated() {
+            let height = rowHeight(row)
+            defer { y += height }
+            guard y < bounds.height, y + height >= rulerHeight else { continue }
+            let visible = !content.disabledTracks.contains(row.id)
+            let tint = UIColor(index.isMultiple(of: 2) ? WorkbenchTheme.accent : WorkbenchTheme.secondaryTrack)
+                .withAlphaComponent(visible ? 1 : 0.45)
+            let bg = UIColor(row.id == content.selectedTrack ? WorkbenchTheme.panel : WorkbenchTheme.inset)
+            fill(CGRect(x: 0, y: y, width: labelWidth, height: height), bg)
+            fill(CGRect(x: labelWidth, y: y, width: timeWidth, height: height),
+                 index.isMultiple(of: 2) ? UIColor(WorkbenchTheme.canvas) : UIColor(WorkbenchTheme.inset))
+            let prefix = !visible ? "○  " : hasMarkers(row) ? (content.collapsed.contains(row.id) ? "›  " : "⌄  ") : ""
+            context.saveGState()
+            context.clip(to: CGRect(x: 0, y: y, width: labelWidth - 4, height: height))
+            drawText(prefix + row.name, at: CGPoint(x: 8, y: y + 9), size: 12, color: tint)
+            context.restoreGState()
+            let activeFill = UIColor(StyleColor.color(content.palette.selected))
+            let inactiveFill = UIColor(StyleColor.color(content.palette.inactive))
+            horizontalLine(context, y: y + height)
+            context.saveGState()
+            context.clip(to: CGRect(x: labelWidth, y: y, width: timeWidth, height: height))
+            for clip in row.clips where clip.id != clipDrag?.clip.id {
+                let selected = content.selectedLayers.contains(clip.id) || clip.id == content.selectedLayer
+                drawClip(clip, start: clip.start, end: clip.end, y: y, tint: tint, fill: selected ? activeFill : inactiveFill,
+                         isSelected: selected, context: context)
+            }
+            if let draft = clipDrag, draft.trackID == row.id {
+                drawClip(draft.clip, start: draft.start, end: draft.end, y: y, tint: tint, fill: activeFill,
+                         isSelected: true, context: context)
+            }
+            if height > clipHeight {
+                for clip in row.clips {
+                    for marker in clip.markers {
+                        let time = markerDrag?.marker == marker && markerDrag?.clip.id == clip.id
+                            ? (markerDrag?.time ?? marker.time.seconds) : marker.time.seconds
+                        drawMarker(x: screenX(time), y: y + clipHeight + markerHeight / 2, tint: tint)
+                    }
+                }
+            }
+            context.restoreGState()
+        }
+    }
+
+    private func drawClip(_ clip: TimelineViewportContent.Clip, start: Double, end: Double, y: CGFloat,
+                          tint: UIColor, fill: UIColor, isSelected: Bool, context: CGContext) {
+        let x = screenX(start)
+        let width = max(5, screenX(end) - x)
+        guard x + width >= labelWidth, x <= bounds.width else { return }
+        let rectangle = CGRect(x: x, y: y + 3, width: width, height: clipHeight - 6)
+        let shape = UIBezierPath(roundedRect: rectangle, cornerRadius: 4)
+        fill.setFill()
+        shape.fill()
+        tint.withAlphaComponent(isSelected ? 1 : 0.43).setStroke()
+        shape.lineWidth = isSelected ? 1.5 : 1
+        shape.stroke()
+        guard width > 12 else { return }
+        context.saveGState()
+        context.clip(to: rectangle.insetBy(dx: 2, dy: 1))
+        drawText(clip.title, at: CGPoint(x: max(labelWidth + 5, x + 5), y: y + 9),
+                 size: 11, color: .label)
+        context.restoreGState()
+    }
+
+    private func drawMarker(x: CGFloat, y: CGFloat, tint: UIColor) {
+        guard x >= labelWidth, x <= bounds.width else { return }
+        let shape = UIBezierPath()
+        shape.move(to: CGPoint(x: x, y: y - 4))
+        shape.addLine(to: CGPoint(x: x + 4, y: y))
+        shape.addLine(to: CGPoint(x: x, y: y + 4))
+        shape.addLine(to: CGPoint(x: x - 4, y: y))
+        shape.close()
+        tint.setFill()
+        shape.fill()
+    }
+
+    private func drawAudioBand(y: CGFloat, height: CGFloat, title: String, context: CGContext) {
+        fill(CGRect(x: 0, y: y, width: bounds.width, height: height), UIColor(WorkbenchTheme.inset))
+        drawText(title, at: CGPoint(x: 8, y: y + 6), size: 11, color: .secondaryLabel)
+        horizontalLine(context, y: y + height)
+    }
+
+    private func drawWaveform(_ audio: TimelineAudioAnalysis, y: CGFloat, gain: Double, offset: Double, color: UIColor, context: CGContext) {
+        guard y < bounds.height, y + waveHeight > rulerHeight else { return }
+        let midpoint = y + waveHeight / 2
+        let half = waveHeight * 0.47
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(1)
+        for column in 0..<Int(timeWidth) {
+            let start = viewport.time(at: CGFloat(column)) + offset
+            let end = viewport.time(at: CGFloat(column + 1)) + offset
+            guard let peak = detail?.peak(from: start, to: end) ?? audio.peak(from: start, to: end) else { continue }
+            let maximum = min(1, max(-1, Double(peak.maximum) * gain))
+            let minimum = min(1, max(-1, Double(peak.minimum) * gain))
+            let x = labelWidth + CGFloat(column) + 0.5
+            context.move(to: CGPoint(x: x, y: midpoint - maximum * half - 0.2))
+            context.addLine(to: CGPoint(x: x, y: midpoint - minimum * half + 0.2))
+        }
+        context.strokePath()
+    }
+
+    private func spectrum(for audio: TimelineAudioAnalysis, content: TimelineViewportContent) -> CGImage? {
+        let width = max(1, Int(timeWidth))
+        let start = viewport.time(at: 0) + content.audioOffset
+        let gain = content.spectrumBrightness
+        let contrast = content.spectrumContrast
+        let detailOffset = detail.map { Double($0.startSample) / Double(TimelineAudioAnalysis.sampleRate) } ?? 0
+        let end = start + Double(timeWidth / viewport.scale)
+        let local = detail?.spectrum.flatMap {
+            start >= detailOffset && min(end, audio.duration) <= detailOffset + $0.duration ? $0 : nil
+        }
+        let sourceAudio = local ?? audio
+        let sourceStart = local == nil ? start : start - detailOffset
+        let key = SpectrumImageKey(id: sourceAudio.id, width: width, start: sourceStart, scale: viewport.scale,
+                                   gain: gain, contrast: contrast, palette: content.palette)
+        if key == spectrumKey { return spectrumImage }
+        spectrumKey = key
+        let rows = sourceAudio.frequencyRows
+        let source = sourceAudio.spectrumColumns(for: 1 / Double(viewport.scale))
+        let columns = source.data.count / rows
+        let low = spectrumColor(content.palette.low)
+        let middle = spectrumColor(content.palette.middle)
+        let high = spectrumColor(content.palette.high)
+        let palette = (0..<256).map { value -> (UInt8, UInt8, UInt8) in
+            let normalized = min(1.0, max(0.0, (Double(value) / 255 - 0.5) * contrast + 0.5 + gain))
+            let amount = normalized * 2
+            let blend = amount < 1 ? interpolate(low, middle, amount) : interpolate(middle, high, amount - 1)
+            return (UInt8(blend.0 * 255), UInt8(blend.1 * 255), UInt8(blend.2 * 255))
+        }
+        var image = Data(count: width * rows * 4)
+        source.data.withUnsafeBytes { input in
+            image.withUnsafeMutableBytes { output in
+                let levels = input.bindMemory(to: UInt8.self)
+                let pixels = output.bindMemory(to: UInt8.self)
+                for x in 0..<width {
+                    let time = sourceStart + Double(x) / Double(viewport.scale)
+                    let column = Int(floor(time / source.seconds))
+                    for y in 0..<rows {
+                        let value = (0..<columns).contains(column) ? levels[column * rows + rows - y - 1] : 0
+                        let color = palette[Int(value)]
+                        let pixel = (y * width + x) * 4
+                        pixels[pixel] = color.0
+                        pixels[pixel + 1] = color.1
+                        pixels[pixel + 2] = color.2
+                        pixels[pixel + 3] = 255
+                    }
+                }
+            }
+        }
+        let provider = CGDataProvider(data: image as CFData)
+        spectrumImage = provider.flatMap {
+            CGImage(width: width, height: rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                    provider: $0, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        }
+        return spectrumImage
+    }
+
+    private func drawRuler(context: CGContext) {
+        fill(CGRect(x: labelWidth, y: 0, width: timeWidth, height: rulerHeight), UIColor(WorkbenchTheme.inset))
+        let interval = viewport.rulerInterval
+        let minor = interval / 5
+        let start = max(0, Int(ceil(viewport.time(at: 0) / minor)))
+        let end = max(start, Int(floor(viewport.time(at: timeWidth) / minor)))
+        for tick in start...end {
+            let time = Double(tick) * minor
+            let x = screenX(time)
+            if tick.isMultiple(of: 5) {
+                line(context, x: x, from: rulerHeight - 7, to: bounds.height,
+                     color: UIColor(WorkbenchTheme.separator).withAlphaComponent(0.65))
+                let timestamp = MediaTimestamp(seconds: time).display
+                let label = interval < 1 ? timestamp : SessionDuration.format(time)
+                drawText(label, at: CGPoint(x: x + 4, y: 4), size: 10, color: .secondaryLabel, monospaced: true)
+            } else {
+                line(context, x: x, from: rulerHeight - 4, to: rulerHeight,
+                     color: UIColor(WorkbenchTheme.separator))
+            }
+        }
+        horizontalLine(context, y: rulerHeight)
+    }
+
+    private func drawSelection(_ content: TimelineViewportContent, context: CGContext) {
+        guard let clip = clipDrag?.clip ?? content.tracks.lazy.flatMap(\.clips)
+            .first(where: { $0.id == content.selectedLayer }) else { return }
+        line(context, x: screenX(clipDrag?.start ?? clip.start), from: 0, to: bounds.height,
+             color: UIColor(StyleColor.color(content.palette.start)), width: 2)
+        line(context, x: screenX(clipDrag?.end ?? clip.end), from: 0, to: bounds.height,
+             color: UIColor(StyleColor.color(content.palette.end)), width: 2)
+    }
+
+    private func rebuildAccessibility(_ content: TimelineViewportContent) {
+        var items: [UIAccessibilityElement] = []
+        let ruler = TimelineAccessibilityItem(accessibilityContainer: self)
+        ruler.accessibilityLabel = "时间标尺"
+        ruler.accessibilityValue = MediaTimestamp(seconds: content.playhead).display
+        ruler.accessibilityTraits = .adjustable
+        ruler.accessibilityFrameInContainerSpace = CGRect(x: labelWidth, y: 0, width: timeWidth, height: rulerHeight)
+        ruler.adjust = { [weak self] delta in self?.onStep?(delta) }
+        items.append(ruler)
+        if content.wave || content.spectrum {
+            let audio = UIAccessibilityElement(accessibilityContainer: self)
+            audio.accessibilityLabel = [content.wave ? "波形" : "", content.spectrum ? "语谱" : ""]
+                .filter { !$0.isEmpty }.joined(separator: "，")
+            audio.accessibilityFrameInContainerSpace = CGRect(x: 0, y: rulerHeight - viewport.vertical,
+                                                               width: bounds.width, height: audioHeight)
+                .intersection(bounds)
+            if !audio.accessibilityFrameInContainerSpace.isNull { items.append(audio) }
+        }
+        var y = rulerHeight + audioHeight - viewport.vertical
+        let laneBounds = CGRect(x: 0, y: rulerHeight, width: bounds.width, height: max(0, bounds.height - rulerHeight))
+        let clipBounds = CGRect(x: labelWidth, y: rulerHeight, width: timeWidth, height: max(0, bounds.height - rulerHeight))
+        for row in content.tracks {
+            let height = rowHeight(row)
+            defer { y += height }
+            let frame = CGRect(x: 0, y: y, width: labelWidth, height: clipHeight).intersection(laneBounds)
+            guard !frame.isNull else { continue }
+            let label = TimelineAccessibilityItem(accessibilityContainer: self)
+            label.accessibilityLabel = row.name
+            if content.disabledTracks.contains(row.id) {
+                label.accessibilityValue = String(localized: "轨道已禁用")
+            }
+            label.accessibilityTraits = row.id == content.selectedTrack ? [.button, .selected] : .button
+            label.accessibilityFrameInContainerSpace = frame
+            label.activate = { [weak self] in
+                self?.becomeFirstResponder()
+                self?.onSelectTrack?(row.id)
+            }
+            label.accessibilityCustomActions = onTrackMenu?(row.id).compactMap { $0.accessibilityItem() }
+            items.append(label)
+            for clip in row.clips {
+                let x = screenX(clip.start)
+                let rect = CGRect(x: x, y: y, width: max(5, screenX(clip.end) - x), height: clipHeight)
+                    .intersection(clipBounds)
+                guard !rect.isNull else { continue }
+                let item = TimelineAccessibilityItem(accessibilityContainer: self)
+                item.accessibilityLabel = clip.title
+                item.accessibilityValue = MediaTimestamp(seconds: clip.start).display + " 至 " +
+                    MediaTimestamp(seconds: clip.end).display
+                let selected = content.selectedLayers.contains(clip.id) || clip.id == content.selectedLayer
+                item.accessibilityTraits = selected ? [.button, .selected] : .button
+                item.accessibilityFrameInContainerSpace = rect
+                item.activate = { [weak self] in
+                    self?.becomeFirstResponder()
+                    self?.onSelect?(clip)
+                }
+                item.accessibilityCustomActions = onClipMenu?(clip).compactMap { $0.accessibilityItem() }
+                items.append(item)
+            }
+        }
+        accessibilityElements = items
+    }
+
+    private func spectrumColor(_ hex: String) -> (Double, Double, Double) {
+        let color = UIColor(StyleColor.color(hex))
+        var red = CGFloat.zero
+        var green = CGFloat.zero
+        var blue = CGFloat.zero
+        color.getRed(&red, green: &green, blue: &blue, alpha: nil)
+        return (Double(red), Double(green), Double(blue))
+    }
+
+    private func interpolate(_ start: (Double, Double, Double), _ end: (Double, Double, Double),
+                             _ amount: Double) -> (Double, Double, Double) {
+        (min(1, max(0, start.0 + (end.0 - start.0) * amount)),
+         min(1, max(0, start.1 + (end.1 - start.1) * amount)),
+         min(1, max(0, start.2 + (end.2 - start.2) * amount)))
+    }
+
+    private func fill(_ rectangle: CGRect, _ color: UIColor) {
+        color.setFill()
+        UIRectFill(rectangle)
+    }
+
+    private func horizontalLine(_ context: CGContext, y: CGFloat) {
+        context.setStrokeColor(UIColor(WorkbenchTheme.separator).cgColor)
+        context.setLineWidth(0.5)
+        context.move(to: CGPoint(x: 0, y: y))
+        context.addLine(to: CGPoint(x: bounds.width, y: y))
+        context.strokePath()
+    }
+
+    private func line(_ context: CGContext, x: CGFloat, from start: CGFloat, to end: CGFloat,
+                      color: UIColor, width: CGFloat = 1, dashed: Bool = false) {
+        guard x >= labelWidth, x <= bounds.width else { return }
+        context.saveGState()
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(width)
+        if dashed { context.setLineDash(phase: 0, lengths: [4, 3]) }
+        context.move(to: CGPoint(x: x, y: start))
+        context.addLine(to: CGPoint(x: x, y: end))
+        context.strokePath()
+        context.restoreGState()
+    }
+
+    private func drawText(_ text: String, at point: CGPoint, size: CGFloat, color: UIColor, monospaced: Bool = false) {
+        let font = monospaced ? UIFont.monospacedDigitSystemFont(ofSize: size, weight: .regular) : UIFont.systemFont(ofSize: size)
+        (text as NSString).draw(at: point, withAttributes: [.font: font, .foregroundColor: color])
+    }
+
+    private struct SpectrumImageKey: Equatable {
+        let id: UUID
+        let width: Int
+        let start: Double
+        let scale: CGFloat
+        let gain: Double
+        let contrast: Double
+        let palette: TimelineViewportContent.Palette
+    }
+
+    private struct MarkerDrag {
+        let clip: TimelineViewportContent.Clip
+        let marker: SceneTimelineMarker
+        var time: Double
+    }
+
+    private struct AudioDetailKey: Equatable {
+        let id: UUID
+        let range: Range<Int>
+        let includesSpectrum: Bool
+    }
+}
+
+@MainActor
+private final class TimelineAccessibilityItem: UIAccessibilityElement {
+    var activate: (() -> Void)?
+    var adjust: ((Int) -> Void)?
+
+    override func accessibilityActivate() -> Bool {
+        guard let activate else { return false }
+        activate()
+        return true
+    }
+
+    override func accessibilityIncrement() { adjust?(1) }
+    override func accessibilityDecrement() { adjust?(-1) }
+}

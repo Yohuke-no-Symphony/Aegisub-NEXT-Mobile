@@ -347,6 +347,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A6010000000000000000000B /* Config/Mobile.xcconfig */;
 			buildSettings = {
+				DEVELOPMENT_TEAM = QH57HVVUA9;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 			};
 			name = Debug;
@@ -355,6 +356,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A6010000000000000000000B /* Config/Mobile.xcconfig */;
 			buildSettings = {
+				DEVELOPMENT_TEAM = QH57HVVUA9;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 			};
 			name = Release;
@@ -366,6 +368,7 @@
 				"AEGINEXT_NATIVE_SLICE[sdk=iphoneos*]" = "ios-arm64";
 				"AEGINEXT_NATIVE_SLICE[sdk=iphonesimulator*]" = "ios-arm64-simulator";
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				DEVELOPMENT_TEAM = QH57HVVUA9;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(AEGINEXT_NATIVE_DIR)/AegiNextEngine.xcframework/$(AEGINEXT_NATIVE_SLICE)",
@@ -389,6 +392,7 @@
 				"AEGINEXT_NATIVE_SLICE[sdk=iphoneos*]" = "ios-arm64";
 				"AEGINEXT_NATIVE_SLICE[sdk=iphonesimulator*]" = "ios-arm64-simulator";
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				DEVELOPMENT_TEAM = QH57HVVUA9;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(AEGINEXT_NATIVE_DIR)/AegiNextEngine.xcframework/$(AEGINEXT_NATIVE_SLICE)",
@@ -408,6 +412,7 @@
 		A60100000000000000000039 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				DEVELOPMENT_TEAM = QH57HVVUA9;
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.yosymph.aeginext.mobile.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -418,6 +423,7 @@
 		A6010000000000000000003A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				DEVELOPMENT_TEAM = QH57HVVUA9;
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.yosymph.aeginext.mobile.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";

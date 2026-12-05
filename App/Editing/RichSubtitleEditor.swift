@@ -4,66 +4,221 @@ struct RichSubtitleEditor: View {
     let session: WorkbenchSession
     let cue: SubtitleCue
 
-    @State private var tint = Color.yellow
+    @State private var state = KaraokeEditingState.normal
+    @State private var showingFonts = false
+    @State private var showingProperties = false
+    @State private var editingText = false
 
+    private var text: String { session.draftText(for: cue) }
     private var selection: NSRange { session.richSelection(for: cue) }
+    private var selectedText: Substring? { Range(selection, in: text).map { text[$0] } }
+    private var formatting: SubtitleAppearance { selectedStyle() }
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            editor
-            ScrollView { editor }
-        }
-        .padding(9)
-    }
-
-    private var editor: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("富文本").font(.subheadline.weight(.semibold))
-                Spacer()
-                if session.draftText(for: cue) != cue.text {
-                    Button("保存正文") { _ = session.replaceText(session.draftText(for: cue), cue: cue) }
-                        .font(.caption)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if cue.hasKaraokeTiming {
+                    Picker("卡拉 OK 样式状态", selection: $state) {
+                        ForEach(KaraokeEditingState.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("subtitles.karaoke.visualState")
                 }
+                VStack(alignment: .leading, spacing: 0) {
+                    controls
+                        .disabled(selection.length == 0)
+                        .padding(.horizontal, 6)
+                    Divider()
+                    textEditor
+                }
+                .background(WorkbenchTheme.inset, in: .rect(cornerRadius: 8))
+                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(WorkbenchTheme.separator).allowsHitTesting(false) }
+                HStack {
+                    Group {
+                        if let selectedText, !selectedText.isEmpty {
+                            Text("已选 \(selectedText.count) 个字符")
+                        } else {
+                            Text("选择文字后可调整格式或新增计时。")
+                        }
+                    }.foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button("全选") {
+                        session.setRichSelection(NSRange(text.startIndex..<text.endIndex, in: text), for: cue)
+                    }
+                    .disabled(text.isEmpty || selection.length == text.utf16.count)
+                    .accessibilityIdentifier("subtitles.rich.selectAll")
+                    if !text.utf16.elementsEqual(cue.text.utf16) {
+                        Button("保存正文") { session.commitSubtitleDraft(cue) }
+                    }
+                }
+                .font(.footnote)
+                .buttonStyle(.borderless)
+                Divider()
+                KaraokeTimingEditor(session: session, cue: cue)
             }
-            TextKitSelectionEditor(
-                value: Binding(
-                    get: { session.draftText(for: cue) },
-                    set: { session.setDraftText($0, for: cue) }
-                ),
-                selection: Binding(get: { selection }, set: { session.setRichSelection($0, for: cue) }),
-                spans: cue.inlineStyles ?? []
-            )
-            .frame(minHeight: 72, idealHeight: 120, maxHeight: 140)
-            Text(selection.length == 0 ? "在正文中选择需要调整的文字。" : "已选择 \(selectedCount) 个字符")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HStack {
-                Button("粗体", systemImage: "bold") { apply(SubtitleAppearance(bold: true)) }
-                Button("斜体", systemImage: "italic") { apply(SubtitleAppearance(italic: true)) }
-                Button("下划线", systemImage: "underline") { apply(SubtitleAppearance(underline: true)) }
-                Button("清除格式", systemImage: "eraser") { apply(nil) }
-                Spacer(minLength: 3)
-                ColorPicker("颜色", selection: $tint, supportsOpacity: false)
-                    .labelsHidden()
-                Button("应用颜色") { apply(SubtitleAppearance(colorHex: StyleColor.hex(tint))) }
-                    .labelStyle(.titleOnly)
-                    .font(.caption)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .sheet(isPresented: $showingFonts) {
+            SubtitleFontPicker(family: formatting.fontFamily ?? cue.style?.fontFamily) {
+                apply(SubtitleAppearance(fontFamily: $0))
             }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .disabled(selection.length == 0)
+        }
+        .sheet(isPresented: $showingProperties) {
+            SubtitleFormattingSheet(style: formatting, includeTypesetting: state == .normal, apply: apply)
+        }
+        .onChange(of: cue.hasKaraokeTiming) { _, enabled in
+            if !enabled { state = .normal }
         }
     }
 
-    private var selectedCount: Int {
-        let text = session.draftText(for: cue)
-        return Range(selection, in: text).map { text[$0].count } ?? 0
+    private var textEditor: some View {
+        TextKitSelectionEditor(
+            value: Binding(get: { text }, set: { session.setDraftText($0, for: cue) }),
+            selection: Binding(get: { selection }, set: { session.setRichSelection($0, for: cue) }),
+            spans: cue.inlineStyles ?? [],
+            karaokeDefaults: cue.karaokeDefaults(for: state),
+            karaokeSpans: cue.karaokeSpans(for: state),
+            baseStyle: cue.style, fontScale: min(1, 20 / max(1, cue.style?.fontSize ?? 20)),
+            onBegin: { editingText = true }, onEnd: { editingText = false },
+            highlightSelection: !editingText
+        )
+        .frame(height: 120)
+        .padding(3)
+    }
+
+    private var controls: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                if state == .normal {
+                    emphasisTools
+                    Divider().frame(height: 18)
+                    fontButton
+                    sizeMenu
+                    Divider().frame(height: 18)
+                }
+                propertiesButton
+                clearButton.labelStyle(.iconOnly)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 4) {
+                if state == .normal { emphasisTools }
+                Spacer(minLength: 0)
+                Menu {
+                    if state == .normal {
+                        fontButton
+                        sizeMenu
+                    }
+                    propertiesButton
+                    clearButton
+                } label: {
+                    Label("更多格式", systemImage: "ellipsis.circle")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 34, height: 40)
+                }
+                .accessibilityIdentifier("subtitles.rich.more")
+            }
+        }
+        .font(.subheadline)
+        .buttonStyle(.borderless)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var emphasisTools: some View {
+        emphasisButton("粗体", icon: "bold", field: \.bold)
+        emphasisButton("斜体", icon: "italic", field: \.italic)
+        emphasisButton("下划线", icon: "underline", field: \.underline)
+        emphasisButton("删除线", icon: "strikethrough", field: \.strikethrough)
+    }
+
+    private func emphasisButton(_ title: LocalizedStringKey, icon: String,
+                                field: WritableKeyPath<SubtitleAppearance, Bool?>) -> some View {
+        let active = formatting[keyPath: field] == true
+        return Button {
+            var change = SubtitleAppearance()
+            change[keyPath: field] = !active
+            apply(change)
+        } label: {
+            Image(systemName: icon)
+                .frame(width: 34, height: 40)
+                .background(active && selection.length > 0 ? WorkbenchTheme.accent.opacity(0.16) : .clear,
+                            in: .rect(cornerRadius: 5))
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(title))
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("subtitles.rich.\(icon)")
+    }
+
+    private var fontButton: some View {
+        Button { showingFonts = true } label: {
+            Text(formatting.fontFamily ?? String(localized: "字体"))
+                .lineLimit(1)
+                .frame(maxWidth: 135)
+        }
+        .accessibilityLabel("字体")
+        .accessibilityValue(formatting.fontFamily ?? "")
+    }
+
+    private var sizeMenu: some View {
+        Menu {
+            ForEach([16, 24, 32, 40, 48, 52, 64, 80, 96, 120], id: \.self) { size in
+                Button("\(size)") { apply(SubtitleAppearance(fontSize: Double(size))) }
+            }
+            Divider()
+            Button("自定字号…") { showingProperties = true }
+        } label: {
+            if let size = formatting.fontSize {
+                Text("字号 \(size, specifier: "%g")")
+            } else {
+                Text("字号")
+            }
+        }
+        .accessibilityIdentifier("subtitles.rich.fontSize")
+    }
+
+    private var propertiesButton: some View {
+        Button { showingProperties = true } label: {
+            Label("文字格式", systemImage: "slider.horizontal.3")
+        }
+        .accessibilityIdentifier("subtitles.rich.properties")
+    }
+
+    private var clearButton: some View {
+        Button("清除格式", systemImage: "eraser") { apply(nil) }
     }
 
     private func apply(_ style: SubtitleAppearance?) {
-        let text = session.draftText(for: cue)
-        guard session.replaceText(text, cue: cue), let active = session.cue else { return }
-        session.applyInlineStyle(style, selection: selection, cue: active)
+        let range = selection
+        guard range.length > 0, Range(range, in: text) != nil else { return }
+        var command = EngineCommand(kind: "editSubtitleSpan", id: cue.id)
+        command.startIndex = range.location
+        command.length = range.length
+        command.style = style
+        if state != .normal { command.karaokeState = state.rawValue }
+        session.applySubtitleEdit(command, cue: cue)
+    }
+
+    private func selectedStyle() -> SubtitleAppearance {
+        var style = cue.style ?? SubtitleAppearance()
+        if let inline = cue.inlineStyles?.first(where: {
+            $0.startIndex <= selection.location && selection.location < $0.startIndex + $0.length
+        }) {
+            style = style.overlaying(inline.style)
+        }
+        if let visual = cue.karaokeDefaults(for: state).first(where: {
+            $0.startIndex <= selection.location && selection.location < $0.startIndex + $0.length
+        }) {
+            style = style.overlaying(visual.style)
+        }
+        if let visual = cue.karaokeSpans(for: state).first(where: {
+            $0.startIndex <= selection.location && selection.location < $0.startIndex + $0.length
+        }) {
+            style = style.overlaying(visual.style)
+        }
+        return style
     }
 }

@@ -9,23 +9,44 @@ using AegiNext.Core.Timing;
 
 namespace AegiNext.Mobile.Engine;
 
-internal static class EngineSnapshot
+internal static partial class EngineSnapshot
 {
-    internal static byte[] State(ProjectEditor editor, EffectLibrarySnapshot library)
+    static partial void WriteSubtitleDetails(Utf8JsonWriter writer, SubtitleLine cue, ProjectLayer layer);
+
+    static partial void WriteColorTags(Utf8JsonWriter writer, ProjectDocument document);
+
+    static partial void WriteSceneTracks(Utf8JsonWriter writer, ProjectDocument document);
+
+    internal static byte[] State(ProjectEditor editor, EffectLibrarySnapshot library, ClipPasteResult? pasted = null)
     {
         var document = editor.Snapshot;
         return Write(writer =>
         {
             writer.WriteStartObject();
+            writer.WriteString("id", document.Id);
             writer.WriteString("name", document.Name);
             writer.WriteNumber("width", document.Width);
             writer.WriteNumber("height", document.Height);
             WriteTime(writer, "frameRate", new(document.FrameRate.Numerator, document.FrameRate.Denominator));
             writer.WriteBoolean("canUndo", editor.CanUndo);
             writer.WriteBoolean("canRedo", editor.CanRedo);
+            if (pasted is not null)
+            {
+                writer.WriteStartObject("pastedClips");
+                writer.WriteString("primaryId", pasted.PrimaryId);
+                writer.WriteStartArray("layerIds");
+                foreach (var id in pasted.LayerIds)
+                {
+                    writer.WriteStringValue(id);
+                }
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
             WriteMedia(writer, document);
             WriteFonts(writer, document);
             WriteTracks(writer, document);
+            WriteSceneTracks(writer, document);
+            WriteColorTags(writer, document);
             WritePresets(writer, library);
             writer.WriteEndObject();
         });
@@ -69,7 +90,7 @@ internal static class EngineSnapshot
         writer.WriteEndObject();
     }
 
-    private static byte[] Write(Action<Utf8JsonWriter> action)
+    internal static byte[] Write(Action<Utf8JsonWriter> action)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer);
@@ -88,6 +109,7 @@ internal static class EngineSnapshot
 
         var asset = document.Assets.First(value => value.Id == media.AssetId);
         writer.WriteStartObject("media");
+        writer.WriteString("assetId", asset.Id);
         writer.WriteString("relativePath", asset.RelativePath);
         writer.WriteString("externalPath", asset.ExternalPath);
         if (media.VideoStreamIndex is { } video)
@@ -145,6 +167,10 @@ internal static class EngineSnapshot
         writer.WriteString("layerId", layer.Id);
         writer.WriteString("text", cue.Text);
         writer.WriteString("styleName", cue.StyleName);
+        if (evaluated is null)
+        {
+            WriteSubtitleDetails(writer, cue, layer);
+        }
         WriteTime(writer, "start", layer.Start);
         WriteTime(writer, "end", layer.End);
         writer.WritePropertyName("style");
@@ -160,23 +186,7 @@ internal static class EngineSnapshot
             writer.WriteEndObject();
         }
         writer.WriteEndArray();
-        writer.WriteStartArray("effects");
-        if (evaluated is null)
-        {
-            foreach (var effect in layer.Effects)
-            {
-                writer.WriteStartObject();
-                writer.WriteString("id", effect.Id);
-                writer.WriteString("name", effect.Name);
-                writer.WriteString("source", effect.Source);
-                WriteTime(writer, "start", effect.Start);
-                WriteTime(writer, "end", effect.End);
-                writer.WriteBoolean("isEnabled", effect.IsEnabled);
-                EngineParameters.Write(writer, effect.Parameters);
-                writer.WriteEndObject();
-            }
-        }
-        writer.WriteEndArray();
+        WriteEffects(writer, evaluated is null ? layer.Effects : []);
 
         if (evaluated is not null)
         {
@@ -191,6 +201,24 @@ internal static class EngineSnapshot
         }
 
         writer.WriteEndObject();
+    }
+
+    private static void WriteEffects(Utf8JsonWriter writer, IEnumerable<EffectInstance> effects)
+    {
+        writer.WriteStartArray("effects");
+        foreach (var effect in effects)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id", effect.Id);
+            writer.WriteString("name", effect.Name);
+            writer.WriteString("source", effect.Source);
+            WriteTime(writer, "start", effect.Start);
+            WriteTime(writer, "end", effect.End);
+            writer.WriteBoolean("isEnabled", effect.IsEnabled);
+            EngineParameters.Write(writer, effect.Parameters);
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
     }
 
     private static void WritePresets(Utf8JsonWriter writer, EffectLibrarySnapshot library)

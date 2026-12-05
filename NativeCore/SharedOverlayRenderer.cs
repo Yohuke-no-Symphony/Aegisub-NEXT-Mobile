@@ -5,6 +5,9 @@ using AegiNext.Core.Timing;
 using AegiNext.Rendering;
 using AegiNext.Rendering.Fonts;
 using AegiNext.Rendering.Projects;
+using AegiNext.Rendering.SubtitleFormats;
+using AegiNext.SubtitleFormats;
+using SkiaSharp;
 
 namespace AegiNext.Mobile.Engine;
 
@@ -16,8 +19,46 @@ internal sealed class SharedOverlayRenderer : IDisposable
     private string? directory;
     private Guid fontRevision;
 
+    internal static AssImportResult ImportAss(string text, int width, int height, string? projectDirectory,
+        ImmutableArray<FontFamilyBundle> privateFonts)
+    {
+        var directory = projectDirectory ?? AppContext.BaseDirectory;
+        var catalog = privateFonts.IsDefaultOrEmpty ? systemFonts.Value : new SystemFontCatalog(privateFonts, systemFonts.Value);
+        using var measurer = new AssSubtitlePlacementMeasurer(directory, catalog);
+        return AssSubtitleFormat.Parse(text, width, height, new AssFontWeightResolver(catalog.Faces),
+            measurer, new AssMaskGeometryCombiner());
+    }
+
     internal byte[] Render(ProjectDocument document, MediaTime time, string? projectDirectory,
         ImmutableArray<FontFamilyBundle> privateFonts, Guid requestedFontRevision)
+    {
+        var prepared = Prepare(projectDirectory, privateFonts, requestedFontRevision);
+        var info = new RenderSurfaceInfo(document.Width, document.Height, (float)document.ReferenceWhiteNits);
+        if (target?.Info != info)
+        {
+            var replacement = new LinearRenderSurface(info);
+            target?.Dispose();
+            target = replacement;
+        }
+
+        prepared.RenderInto(document, time, target!);
+        return target!.CopySrgbBgra();
+    }
+
+    internal byte[] EditGeometry(ProjectDocument document, MediaTime time, string? projectDirectory,
+        ImmutableArray<FontFamilyBundle> privateFonts, Guid requestedFontRevision, Guid? layerId, Guid? rangeId, ScenePoint? hitPoint)
+    {
+        var prepared = Prepare(projectDirectory, privateFonts, requestedFontRevision);
+        var hit = hitPoint is { } point ? prepared.HitTestLayer(document, time, new SKPoint((float)point.X, (float)point.Y)) : null;
+        var id = hit ?? layerId;
+        var geometry = id is { } selected ? rangeId is { } range && hit is null
+            ? prepared.GetAnimationRangeGeometry(document, time, selected, range)
+            : prepared.GetLayerGeometry(document, time, selected) : null;
+        return EngineSnapshot.SceneGeometry(document, time, id, hit,
+            geometry?.WorldCorners.Select(point => new ScenePoint(point.X, point.Y)) ?? [], geometry?.ParentProjection);
+    }
+
+    private ProjectSceneRenderer Prepare(string? projectDirectory, ImmutableArray<FontFamilyBundle> privateFonts, Guid requestedFontRevision)
     {
         var requestedDirectory = Path.TrimEndingDirectorySeparator(projectDirectory ?? AppContext.BaseDirectory);
         if (renderer is null || directory != requestedDirectory || fontRevision != requestedFontRevision)
@@ -33,16 +74,7 @@ internal sealed class SharedOverlayRenderer : IDisposable
             fontRevision = requestedFontRevision;
         }
 
-        var info = new RenderSurfaceInfo(document.Width, document.Height, (float)document.ReferenceWhiteNits);
-        if (target?.Info != info)
-        {
-            var replacement = new LinearRenderSurface(info);
-            target?.Dispose();
-            target = replacement;
-        }
-
-        renderer.RenderInto(document, time, target!);
-        return target!.CopySrgbBgra();
+        return renderer;
     }
 
     public void Dispose()

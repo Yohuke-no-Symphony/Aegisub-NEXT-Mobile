@@ -1,0 +1,81 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct TaskCenterView: View {
+    @Environment(\.dismiss) private var dismiss
+    var center = MobileTaskCenter.shared
+    @State private var choosingMedia = false
+    @State private var selectedJob: UUID?
+    @State private var inspectingJob: UUID?
+    @State private var authorizationError: String?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if center.entries.isEmpty {
+                    ContentUnavailableView("暂无任务", systemImage: "tray")
+                } else {
+                    List(center.entries) { entry in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label(entry.kind.title, systemImage: entry.kind.icon).font(.headline)
+                            Text(entry.title).lineLimit(1)
+                            LabeledContent(entry.state.title) { Text(entry.started, style: .time) }
+                                .font(.footnote).foregroundStyle(.secondary)
+                            if entry.state == .preparing || inspectingJob == entry.id {
+                                ProgressView()
+                            } else if entry.state.isActive {
+                                ProgressView(value: entry.progress)
+                            }
+                            if let detail = entry.detail {
+                                Text(detail).font(.footnote).foregroundStyle(WorkbenchTheme.warning)
+                            }
+                            HStack {
+                                if entry.state.isActive {
+                                    Button("取消", role: .destructive) { center.cancel(entry.id) }
+                                        .disabled(entry.state == .cancelling)
+                                } else {
+                                    if let url = center.output(for: entry.id) {
+                                        ShareLink(item: url) { Label("存储或分享", systemImage: "square.and.arrow.up") }
+                                    }
+                                    if center.canRetry(entry.id) { Button("重试") { center.retry(entry.id) } }
+                                    if center.canAuthorize(entry.id) {
+                                        Button("重新选择原素材") {
+                                            selectedJob = entry.id
+                                            choosingMedia = true
+                                        }.disabled(inspectingJob != nil)
+                                    }
+                                    Button("移除", role: .destructive) { center.remove(entry.id) }
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.footnote)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .navigationTitle("任务中心")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+        }
+        .accessibilityIdentifier("tasks.sheet")
+        .fileImporter(isPresented: $choosingMedia, allowedContentTypes: [.movie, .video, .audiovisualContent]) { result in
+            guard let job = selectedJob else { return }
+            selectedJob = nil
+            inspectingJob = job
+            Task {
+                defer { inspectingJob = nil }
+                do {
+                    try await center.authorizeMedia(job, url: result.get())
+                } catch {
+                    authorizationError = error.localizedDescription
+                }
+            }
+        }
+        .alert("无法恢复压制", isPresented: Binding(get: { authorizationError != nil }, set: { if !$0 { authorizationError = nil } })) {
+            Button("好", role: .cancel) { authorizationError = nil }
+        } message: {
+            Text(authorizationError ?? "")
+        }
+    }
+}

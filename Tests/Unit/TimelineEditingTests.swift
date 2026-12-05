@@ -1,0 +1,80 @@
+import XCTest
+@testable import AegiNextMobile
+
+final class TimelineEditingTests: XCTestCase {
+    func testContinuousZoomRetainsTheTimeBetweenTouchesAsTheCenterMoves() {
+        var viewport = TimelineViewportState(scale: 62.5, horizontal: 3_200, vertical: 41)
+        let anchor = viewport.time(at: 275)
+        viewport.zoom(to: 108.36, anchoredAt: anchor, x: 302)
+        XCTAssertEqual(viewport.scale, 108.36, accuracy: 0.000_01)
+        XCTAssertEqual(viewport.time(at: 302), anchor, accuracy: 0.000_01)
+        viewport.clamp(duration: 100, width: 820, contentHeight: 300, height: 380)
+        XCTAssertEqual(viewport.vertical, 0)
+        XCTAssertEqual(viewport.time(at: 302), anchor, accuracy: 0.000_01)
+    }
+
+    func testTimelineMoveAndPostProcessingUndoIndependently() throws {
+        let session = try EngineSession()
+        let initial = try session.apply(EngineCommand(kind: "appendTrack", name: "时间线"))
+        let track = try XCTUnwrap(initial.tracks.last)
+        let created = try session.apply(EngineCommand(kind: "appendCue", trackId: track.id, text: "片段",
+                                                      start: MediaTimestamp(seconds: 2), end: MediaTimestamp(seconds: 3)))
+        let cue = try XCTUnwrap(created.tracks.last?.cues.first)
+        let moved = try session.apply(EngineCommand(kind: "updateLayerTiming", id: cue.layerId, trackId: track.id,
+                                                    start: MediaTimestamp(seconds: 4), end: MediaTimestamp(seconds: 5),
+                                                    isEnabled: true))
+        XCTAssertEqual(moved.tracks.last?.cues.first?.start.seconds, 4)
+        let finished = try session.apply(EngineCommand(kind: "applyTimingPostProcessor", id: cue.id,
+                                                       parameters: ["leadInMilliseconds": .number(100),
+                                                                    "leadOutMilliseconds": .number(350),
+                                                                    "adjacencyEnabled": .boolean(false)]))
+        let timed = try XCTUnwrap(finished.tracks.last?.cues.first)
+        XCTAssertEqual(timed.start.seconds, 3.9, accuracy: 0.000_001)
+        XCTAssertEqual(timed.end.seconds, 5.35, accuracy: 0.000_001)
+        XCTAssertEqual(try session.apply(EngineCommand(kind: "undo")).tracks.last?.cues.first?.start.seconds, 4)
+        XCTAssertEqual(try session.apply(EngineCommand(kind: "undo")).tracks.last?.cues.first?.start.seconds, 2)
+    }
+
+    func testWaveformKeepsSignedPeaksAndSpectrumPlacesToneInCorrectFrequencyRow() throws {
+        var accumulator = try TimelineAudioAccumulator()
+        let count = TimelineAudioAnalysis.sampleRate
+        let tone: [Float] = (0..<count).map { Float(0.75 * sin(2 * .pi * 440 * Double($0) / Double(count))) }
+        for start in stride(from: 0, to: count, by: 1_027) {
+            accumulator.append(tone[start..<min(count, start + 1_027)])
+        }
+        let analysis = accumulator.finish(duration: 1)
+        let peak = try XCTUnwrap(analysis.peak(from: 0.1, to: 0.2))
+        XCTAssertLessThan(peak.minimum, -0.74)
+        XCTAssertGreaterThan(peak.maximum, 0.74)
+
+        let spectrum = analysis.spectrumColumns(for: 0.01)
+        let rows = analysis.frequencyRows
+        let column = spectrum.data[20 * rows..<21 * rows]
+        let strongest = try XCTUnwrap(column.enumerated().max { $0.element < $1.element })
+        let expected = Int(log(440.0 / 40) / log(8_000.0 / 40) * Double(rows))
+        XCTAssertLessThanOrEqual(abs(strongest.offset - expected), 2)
+        XCTAssertGreaterThan(strongest.element, 190)
+    }
+
+    func testLongMediaCompactsSpectrumAndWaveformWithoutDiscardingPeaks() throws {
+        var recipe = MobileAudioAnalysisRecipe()
+        recipe.spectrumSampleRate = 48_000
+        recipe.fftSize = 512
+        recipe.hopDivisor = 8
+        recipe.frequencyBins = 512
+        recipe.waveformBaseSamples = 128
+        var accumulator = try TimelineAudioAccumulator(recipe: recipe, durationHint: 14_400)
+        let count = TimelineAudioAnalysis.sampleRate
+        let tone: [Float] = (0..<count).map { Float(0.9 * sin(2 * .pi * 440 * Double($0) / Double(count))) }
+        accumulator.append(tone[...])
+        let analysis = accumulator.finish(duration: 1)
+        let small = analysis.spectrumColumns(for: analysis.finestColumnSeconds)
+        XCTAssertGreaterThan(analysis.columnSeconds, analysis.finestColumnSeconds)
+        XCTAssertLessThan(small.data.count, 20 * 512)
+        XCTAssertTrue(small.data.contains(where: { $0 > 180 }))
+        XCTAssertGreaterThan(analysis.peakSeconds, Double(recipe.waveformBaseSamples) / Double(count))
+        let peak = try XCTUnwrap(analysis.peak(from: 0, to: 1))
+        XCTAssertLessThan(peak.minimum, -0.89)
+        XCTAssertGreaterThan(peak.maximum, 0.89)
+    }
+}

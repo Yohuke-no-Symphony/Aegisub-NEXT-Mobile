@@ -2,7 +2,7 @@
 
 AegiNext 的 iPadOS／iOS 离线字幕工作台。支持 iOS 和 iPadOS 26.0 及以上版本。iPad 提供可调整的工作区，iPhone 在上方保留预览，下方按功能标签切换。
 
-界面设计基准位于 `web-prototype/index.html`。原生 App 通过 SwiftUI、UIKit 和 AVFoundation 接入设备能力。C# 桌面共享源码由 `Vendor/AegiNext` 子模块锁定。桥接工程、头文件和移动构建兼容补丁位于 `NativeCore/`。
+界面设计基准位于 `web-prototype/index.html`。原生 App 通过 SwiftUI、UIKit 和 AVFoundation 接入设备能力。C# 共享源码由 `Vendor/AegiNext` 子模块锁定。桥接工程和头文件位于 `NativeCore/`。NativeCore 编译共享的 Core、Application、SubtitleFormats 和 Rendering。移动端构建与运行均无需桌面 App 或 Avalonia。
 
 ## 开发环境
 
@@ -17,7 +17,7 @@ git submodule update --init Vendor/AegiNext
 
 模拟器构建默认跳过签名。测试运行结果保存在 `build/TestResults/`。按 `xcrun simctl list devices available` 选择已安装的型号与系统。使用共享 Scheme `AegiNextMobile` 在 Xcode 中开发前，先执行 `./Distribution/build-core.sh --configuration Debug`，然后打开 `AegiNextMobile.xcodeproj`。
 
-核心构建把锁定提交导出到构建目录，应用移动端兼容补丁，并分别发布设备和模拟器产物。使用桌面工作目录联调时可显式指定 `--core-source`。正式归档从锁定源码重建。
+核心构建把锁定提交导出到构建目录，并分别发布设备和模拟器产物。使用桌面工作目录联调时可显式指定 `--core-source`。正式归档从锁定源码重建。
 
 ## 真机与归档
 
@@ -32,8 +32,18 @@ git submodule update --init Vendor/AegiNext
 
 ## 工作台与本机验收
 
-从「工程」打开 .aeginext 文件，使用 Files 选取或重连媒体。在时间线点击波形定位，选择字幕片段后可编辑起止时间、文字、样式与特效。样式库和特效库支持整卡选择。个人库、窗口布局和恢复快照保存在 App 沙盒中。
+从「工程」打开 .aeginext 文件，使用 Files 选取或重连媒体。时间线支持在空白区拖动、双指连续缩放、波形和语谱能量图。选中片段后可拖动片段及关键帧，或在字幕列表内修改文字和时码。富文本支持逐字样式和卡拉 OK 计时。特效面板提供关键帧、蒙版和图形编辑。样式库和特效库支持整卡选择。个人库、窗口布局和恢复快照保存在 App 沙盒中。
 
-顶部「导出」提供 ASS、SRT 及视频烧录。视频烧录支持 SDR H.264／AAC MP4。默认构建使用桌面共享的 Skia／HarfBuzz 渲染器，视频预览与烧录共用该渲染路径。开发时可用 `--system-renderer` 单独构建 Core Text 兼容路径。
+顶部「导出」提供 ASS、SRT 及视频烧录。视频烧录支持 SDR H.264／AAC MP4。「工程 → 任务中心」可查看音频分析和视频压制进度、取消任务并存储已完成的影片。iOS 可为用户发起的压制提供后台继续时间。默认构建使用桌面共享的 Skia／HarfBuzz 渲染器，视频预览与烧录共用该渲染路径。开发时可用 `--system-renderer` 单独构建 Core Text 兼容路径。
 
-在本机通过 Files 打开「被搭讪了」测试实际工作流。自动测试使用随测试目标打包的短 VFR 夹具。
+「工程 → 设置」提供快捷键、外观与语言、配色、后续处理、音频分析、预览和压制预设。可导入桌面版 v1–v4 的 `.aegisettings`，应用移动端支持的字段并保留桌面数据，重新导出后可回导 PC。
+
+### 工程续编
+
+每个窗口会优先恢复草稿，否则重新打开上次保存的工程。文件授权失效时可以继续查看本地保存的工程快照，通过「工程 → 重新授权工程」选择原文件。相对路径媒体和托管资源需要时可通过「授权工程文件夹」访问。另存为会先选文件夹和文件名，跨目录复制托管资源并重新定位相对引用。
+
+「工程 → 导入字幕」提供 ASS／SRT 导入预览和转换诊断。编辑时可从轨道标题菜单管理轨道，从片段菜单复制及按播放头粘贴。动画检查器可编辑有序变换及普通关键帧。关闭轨道会影响本窗口的画面预览与压制默认选轨。
+
+视频压制会冻结提交时的工程与参数。在 iOS 提供后台运行时间时，离开应用后压制可继续。系统结束任务后，可以在任务中心从头重试，必要时重新授权同一份源素材。
+
+在本机通过 Files 打开「被搭讪了」的副本测试实际工作流。自动测试使用随测试目标打包的短 VFR 夹具。

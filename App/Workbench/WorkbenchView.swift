@@ -10,16 +10,21 @@ struct WorkbenchView: View {
     @AppStorage("workbench.presets") private var storedPresets: Data?
 
     @State private var session = WorkbenchSession()
+    private let settings = MobileSettings.shared
+    private let tasks = MobileTaskCenter.shared
     @State private var layout = DockNode.standard
     @State private var phoneTab = WorkbenchPanel.timeline
     @State private var namedLayouts: [DockPreset] = []
     @State private var sheet: WorkbenchSheet?
     @State private var importer = ImportAction.project
     @State private var showingImporter = false
-    @State private var showingProjectExporter = false
-    @State private var projectExport: WorkbenchDocument?
+    @State private var saveDestination: ProjectSaveDestination?
+    @State private var mediaRelink: MediaRelinkRequest?
+    @State private var subtitleImportReview: SubtitleImportReview?
     @State private var initialized = false
     @State private var pendingSwitch: ProjectSwitch?
+    @State private var deferredOpenURL: URL?
+    @State private var windowControlsInsets = EdgeInsets()
 
     var body: some View {
         GeometryReader { geometry in
@@ -37,6 +42,7 @@ struct WorkbenchView: View {
             }
         }
         .background(WorkbenchTheme.canvas)
+        .disabled(session.isSavingProject)
         .tint(WorkbenchTheme.accent)
         .onChange(of: layout) { _, next in
             if initialized { storedLayout = try? JSONEncoder().encode(next) }
@@ -45,8 +51,16 @@ struct WorkbenchView: View {
             if initialized { storedPresets = try? JSONEncoder().encode(next) }
         }
         .onChange(of: phoneTab) { _, next in storedTab = next.rawValue }
+        .onChange(of: settings.volume) { _, _ in session.media.configurePreview() }
+        .onChange(of: settings.previewQuality) { _, _ in session.media.configurePreview() }
+        .onChange(of: settings.audioAnalysisRecipe) { _, _ in session.media.analyzeAudio() }
+        .onChange(of: session.media.lastError) { _, message in
+            if let message { session.errorMessage = message }
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { session.flushRecovery() }
+            if phase == .active { MobileTaskCenter.shared.resumeQueued() }
+            else { session.flushRecovery() }
+            if phase == .background { session.media.pause() }
         }
         .task {
             ensureWindowID()
@@ -62,11 +76,11 @@ struct WorkbenchView: View {
             }
             await session.begin(windowID: windowID)
         }
-        .onOpenURL { url in
-            Task {
-                ensureWindowID()
-                await session.begin(windowID: windowID)
-                switchProject(.open(url))
+        .onOpenURL(perform: handleExternalOpen)
+        .onChange(of: session.isSavingProject) { _, saving in
+            if !saving, let url = deferredOpenURL {
+                deferredOpenURL = nil
+                handleExternalOpen(url)
             }
         }
         .fileImporter(
@@ -79,35 +93,43 @@ struct WorkbenchView: View {
                 case .success(let url):
                     switch action {
                     case .project: switchProject(.open(url))
-                    case .media: await session.openMedia(url)
+                    case .projectAuthorization: await session.reauthorizeProject(url)
+                    case .media: mediaRelink = await session.prepareMediaRelink(url)
                     case .styles: session.importStyles(url)
+                    case .subtitles: subtitleImportReview = await session.prepareSubtitleImport(at: url)
+                    case .saveDirectory: saveDestination = ProjectSaveDestination(directory: url)
+                    case .projectDirectory: await session.authorizeProjectDirectory(url)
                     }
                 case .failure(let error):
                     session.show(error)
                 }
             }
         }
-        .fileExporter(
-            isPresented: $showingProjectExporter, document: projectExport,
-            contentType: WorkbenchDocument.projectType, defaultFilename: session.title
-        ) { result in
-            switch result {
-            case .success(let url): session.setSavedURL(url)
-            case .failure(let error): session.show(error)
-            }
-            projectExport = nil
+        .sheet(item: $saveDestination) { destination in
+            ProjectSavePanel(session: session, directory: destination.directory)
+        }
+        .sheet(item: $mediaRelink) { request in
+            MediaRelinkPanel(session: session, request: request)
+        }
+        .sheet(item: $subtitleImportReview) { review in
+            SubtitleImportReviewPanel(session: session, review: review)
         }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .layouts: LayoutPresetsView(root: $layout, presets: $namedLayouts)
             case .export: ExportPanel(session: session)
+            case .videoExport: ExportPanel(session: session, initialMode: .video)
+            case .settings: SettingsPanel()
+            case .tasks: TaskCenterView()
             }
         }
         .confirmationDialog("放弃当前工程的未保存修改？", isPresented: Binding(
             get: { pendingSwitch != nil }, set: { if !$0 { pendingSwitch = nil } }
         ), titleVisibility: .visible, presenting: pendingSwitch) { request in
             Button("放弃修改", role: .destructive) { performSwitch(request) }
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) {
+                Task { await session.resumeExplicitOpenFallback(windowID: windowID) }
+            }
         }
         .alert("AegiNext", isPresented: Binding(
             get: { session.errorMessage != nil },
@@ -125,17 +147,40 @@ struct WorkbenchView: View {
                 Button("新建工程", systemImage: "doc.badge.plus") {
                     switchProject(.fresh)
                 }
+                .mobileShortcut(.newProject)
                 Button("打开工程", systemImage: "folder") { showImport(.project) }
+                    .mobileShortcut(.openProject)
+                Button("导入字幕", systemImage: "captions.bubble") { showImport(.subtitles) }
+                    .accessibilityIdentifier("workbench.import.subtitles")
                 if session.media.sourceURL != nil || session.snapshot?.media != nil {
                     Button("重新连接媒体", systemImage: "link") { showImport(.media) }
+                        .mobileShortcut(.openMedia)
                 } else {
                     Button("打开媒体", systemImage: "video") { showImport(.media) }
+                        .mobileShortcut(.openMedia)
+                }
+                if let source = session.media.sourceURL, session.media.streamOptions.count > 1 {
+                    Button("选择媒体流", systemImage: "list.bullet.rectangle") {
+                        Task { mediaRelink = await session.prepareMediaRelink(source) }
+                    }
+                }
+                if session.projectAccessNeedsRenewal {
+                    Button("重新授权工程", systemImage: "doc.badge.ellipsis") { showImport(.projectAuthorization) }
+                }
+                if session.projectURL != nil {
+                    Button("授权工程文件夹", systemImage: "folder.badge.person.crop") { showImport(.projectDirectory) }
                 }
                 Divider()
                 Button("保存", systemImage: "square.and.arrow.down") { save() }
-                    .keyboardShortcut("s")
+                    .mobileShortcut(.saveProject)
                 Button("另存为", systemImage: "doc.on.doc") { save(asNew: true) }
-                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .mobileShortcut(.saveProjectAs)
+                Divider()
+                Button("设置", systemImage: "gearshape") { sheet = .settings }
+                    .mobileShortcut(.settings)
+                    .accessibilityIdentifier("workbench.settings")
+                Button("任务中心", systemImage: "tray") { sheet = .tasks }
+                    .accessibilityIdentifier("workbench.tasks")
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "film.stack")
@@ -161,15 +206,23 @@ struct WorkbenchView: View {
             Button("撤销", systemImage: "arrow.uturn.backward", action: session.undo)
                 .labelStyle(.iconOnly)
                 .disabled(session.snapshot?.canUndo != true)
-                .keyboardShortcut("z")
+                .mobileShortcut(.undo)
             if !compact {
                 Button("重做", systemImage: "arrow.uturn.forward", action: session.redo)
                     .labelStyle(.iconOnly)
                     .disabled(session.snapshot?.canRedo != true)
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .mobileShortcut(.redo)
                 Button("布局", systemImage: "rectangle.split.2x1") { sheet = .layouts }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("workbench.layouts")
+            }
+            if tasks.activeCount > 0 {
+                Button { sheet = .tasks } label: {
+                    Label("\(tasks.activeCount)", systemImage: "tray")
+                        .monospacedDigit()
+                }
+                .accessibilityLabel("任务中心")
+                .accessibilityIdentifier("workbench.tasks.active")
             }
             Button {
                 sheet = .export
@@ -184,10 +237,22 @@ struct WorkbenchView: View {
             .foregroundStyle(WorkbenchTheme.canvas)
             .accessibilityLabel("导出")
             .accessibilityIdentifier("workbench.export")
+            .mobileShortcut(.exportSubtitles)
+            .contextMenu {
+                Button("视频压制", systemImage: "film.stack") { sheet = .videoExport }
+                    .mobileShortcut(.exportVideo)
+            }
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, compact ? 10 : 14)
+        .padding(windowControlsInsets)
         .frame(minHeight: 61)
+        .background {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                WindowControlsInsetsReader(insets: $windowControlsInsets)
+                    .accessibilityHidden(true)
+            }
+        }
         .background(WorkbenchTheme.panel)
     }
 
@@ -246,10 +311,16 @@ struct WorkbenchView: View {
             AnyView(
                 List {
                     Button("打开工程", systemImage: "folder") { showImport(.project) }
+                    Button("导入字幕", systemImage: "captions.bubble") { showImport(.subtitles) }
+                        .accessibilityIdentifier("workbench.import.subtitles")
                     Button("打开或重新连接媒体", systemImage: "link") { showImport(.media) }
                     Button("保存工程", systemImage: "square.and.arrow.down") { save() }
                     Button("字幕和视频压制", systemImage: "square.and.arrow.up") { sheet = .export }
-                    if let source = session.media.sourceURL {
+                    Button("任务中心", systemImage: "tray") { sheet = .tasks }
+                    Button("设置", systemImage: "gearshape") { sheet = .settings }
+                    if let issue = session.mediaIssue {
+                        Text(issue).foregroundStyle(.secondary)
+                    } else if let source = session.media.sourceURL {
                         LabeledContent("媒体", value: source.lastPathComponent)
                     }
                 }
@@ -267,8 +338,27 @@ struct WorkbenchView: View {
         if windowID.isEmpty { windowID = UUID().uuidString }
     }
 
+    private func handleExternalOpen(_ url: URL) {
+        if session.isSavingProject {
+            deferredOpenURL = url
+            return
+        }
+        ensureWindowID()
+        session.initialize(windowID: windowID)
+        if session.projectAccessNeedsRenewal, let project = session.projectURL,
+           WorkbenchProjectStorage.sameLocation(project, url) {
+            Task { await session.reauthorizeProject(url) }
+            return
+        }
+        guard !session.matchesOpenProject(url) else { return }
+        session.prioritizeExplicitOpen()
+        switchProject(.open(url))
+    }
+
     private func switchProject(_ request: ProjectSwitch) {
-        if session.containsUnsavedWork {
+        guard !session.isSavingProject else { return }
+        if case .open(let url) = request, session.matchesOpenProject(url) { return }
+        if session.containsUnsavedWork || (session.projectURL == nil && session.hasPendingRecovery) {
             pendingSwitch = request
         } else {
             performSwitch(request)
@@ -286,15 +376,16 @@ struct WorkbenchView: View {
     }
 
     private func save(asNew: Bool = false) {
-        do {
-            if !asNew, session.projectURL != nil {
-                try session.saveToOriginal()
-            } else {
-                projectExport = WorkbenchDocument(bytes: try session.bytes())
-                showingProjectExporter = true
+        guard !session.isSavingProject else { return }
+        if !asNew && session.projectAccessNeedsRenewal {
+            showImport(.projectAuthorization)
+        } else if asNew || session.projectURL == nil {
+            showImport(.saveDirectory)
+        } else {
+            Task {
+                do { try await session.saveToOriginal() }
+                catch { session.show(error) }
             }
-        } catch {
-            session.show(error)
         }
     }
 }

@@ -23,13 +23,16 @@ internal sealed class SharedOverlayWorker : IDisposable
 
     internal byte[] Render(ProjectDocument document, MediaTime time, string? projectDirectory,
         ImmutableArray<FontFamilyBundle> fonts, Guid fontRevision)
+        => Use(renderer => renderer.Render(document, time, projectDirectory, fonts, fontRevision));
+
+    internal T Use<T>(Func<SharedOverlayRenderer, T> action)
     {
-        var completion = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         requests.Add(renderer =>
         {
             try
             {
-                completion.SetResult(renderer.Render(document, time, projectDirectory, fonts, fontRevision));
+                completion.SetResult(action(renderer));
             }
             catch (Exception error)
             {

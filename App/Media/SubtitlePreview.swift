@@ -7,6 +7,9 @@ struct SubtitlePreview: View {
     var frameProvider: SubtitleFrameProvider? = nil
     var revision: UInt64 = 0
     var imageProvider: SubtitleImageProvider? = nil
+    var standaloneSize: CGSize? = nil
+    var standaloneTime: Double? = nil
+    var visibleTrackIDs: Set<String>? = nil
 
     var body: some View {
         ZStack {
@@ -14,8 +17,8 @@ struct SubtitlePreview: View {
             if media.sourceURL != nil, !media.isAudioOnly {
                 PlayerSurface(player: media.player)
                     .accessibilityHidden(true)
-            } else if media.isAudioOnly {
-                audioCanvas
+            } else if let standaloneSize {
+                standaloneCanvas(size: standaloneSize, time: standaloneTime ?? media.timeSeconds)
             } else {
                 ContentUnavailableView("暂无媒体", systemImage: "film")
                     .foregroundStyle(.secondary)
@@ -26,22 +29,23 @@ struct SubtitlePreview: View {
         .onChange(of: cues) { _, _ in refreshPreview() }
         .onChange(of: revision) { _, _ in refreshPreview() }
         .onChange(of: media.sourceURL) { _, _ in refreshPreview() }
+        .onChange(of: visibleTrackIDs) { _, _ in refreshPreview() }
     }
 
-    private var audioCanvas: some View {
+    private func standaloneCanvas(size canvas: CGSize, time: Double) -> some View {
         Canvas { context, size in
-            let width = min(size.width, size.height * 16 / 9)
-            guard width > 0 else { return }
-            let canvas = CGSize(width: 640, height: 360)
+            let scale = min(size.width / canvas.width, size.height / canvas.height)
+            let width = canvas.width * scale
+            let height = canvas.height * scale
+            guard width > 0, height > 0 else { return }
             let renderer = SubtitleFrameCompositor(cues: cues, provider: frameProvider, imageProvider: imageProvider)
-            if let image = renderer.makeOverlay(time: media.timeSeconds, size: canvas) {
-                let height = width * 9 / 16
+            if let image = renderer.makeOverlay(time: time, size: CGSize(width: width.rounded(), height: height.rounded())) {
                 context.draw(Image(decorative: image, scale: 1),
                              in: CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2,
                                         width: width, height: height))
             }
         }
-        .accessibilityLabel("纯音频字幕预览")
+        .accessibilityLabel("工程画布预览")
     }
 
     private func refreshPreview() {

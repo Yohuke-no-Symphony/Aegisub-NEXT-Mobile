@@ -1,0 +1,223 @@
+import Foundation
+import Observation
+import SwiftUI
+
+@MainActor
+@Observable
+final class MobileSettings {
+    static let shared = MobileSettings()
+    private let source: URL
+    private let store: UserDefaults
+    private var imported: SettingsPackage.Contents?
+    private var overrides: [String: SettingsJSON] = [:]
+    private var localPresets: [MobileVideoPreset] = []
+    private(set) var transferInProgress = false
+
+    enum Appearance: Int, CaseIterable, Identifiable {
+        case system, light, dark
+        var id: Self { self }
+        var scheme: ColorScheme? {
+            switch self {
+            case .system: nil
+            case .light: .light
+            case .dark: .dark
+            }
+        }
+        var title: LocalizedStringKey {
+            switch self {
+            case .system: "跟随系统"
+            case .light: "浅色"
+            case .dark: "深色"
+            }
+        }
+    }
+
+    init(store: UserDefaults = .standard, directory: URL = .applicationSupportDirectory) {
+        self.store = store
+        source = directory.appending(path: "AegiNextSettings/desktop.aegisettings")
+        if let data = store.data(forKey: "settings.desktop-overrides") {
+            overrides = (try? JSONDecoder().decode([String: SettingsJSON].self, from: data)) ?? [:]
+        }
+        if let data = store.data(forKey: "settings.local-video-presets") {
+            localPresets = (try? JSONDecoder().decode([MobileVideoPreset].self, from: data)) ?? []
+        }
+        if FileManager.default.fileExists(atPath: source.path) { imported = try? SettingsPackage.inspect(source) }
+    }
+
+    var appearance: Appearance {
+        get { Appearance(rawValue: value("Theme")?.integer ?? 0) ?? .system }
+        set { set("Theme", .number(Double(newValue.rawValue))) }
+    }
+
+    var language: String {
+        get { value("Language")?.text ?? "system" }
+        set { set("Language", .string(newValue)) }
+    }
+
+    var locale: Locale { language == "system" ? .autoupdatingCurrent : Locale(identifier: language) }
+
+    var accentColor: String {
+        get { color("AccentColor", fallback: "#8CDBC2") }
+        set { set("AccentColor", .string(newValue)) }
+    }
+
+    var waveformColor: String {
+        get { color("AudioGraph.Waveform", fallback: "#79D5DBB0") }
+        set { set("AudioGraph.Waveform", .string(newValue)) }
+    }
+    var spectrumLowColor: String {
+        get { color("AudioGraph.Low", fallback: "#121C16") }
+        set { set("AudioGraph.Low", .string(newValue)) }
+    }
+    var spectrumMidColor: String {
+        get { color("AudioGraph.Mid", fallback: "#2F53AC") }
+        set { set("AudioGraph.Mid", .string(newValue)) }
+    }
+    var spectrumHighColor: String {
+        get { color("AudioGraph.High", fallback: "#FFF816") }
+        set { set("AudioGraph.High", .string(newValue)) }
+    }
+    var clipStartColor: String {
+        get { color("TimelineClips.StartLine", fallback: "#75D4A4") }
+        set { set("TimelineClips.StartLine", .string(newValue)) }
+    }
+    var clipEndColor: String {
+        get { color("TimelineClips.EndLine", fallback: "#EB8795") }
+        set { set("TimelineClips.EndLine", .string(newValue)) }
+    }
+    var selectedClipColor: String {
+        get { color("TimelineClips.SelectedClip", fallback: "#4568DCB8") }
+        set { set("TimelineClips.SelectedClip", .string(newValue)) }
+    }
+    var inactiveClipColor: String {
+        get { color("TimelineClips.InactiveClip", fallback: "#8490A033") }
+        set { set("TimelineClips.InactiveClip", .string(newValue)) }
+    }
+
+    var waveformGain: Double {
+        get { bounded("AudioAnalysis.Display.WaveformGain", fallback: 1, range: 0.25...8) }
+        set { set("AudioAnalysis.Display.WaveformGain", .number(newValue)) }
+    }
+    var spectrumBrightness: Double {
+        get { log2(bounded("AudioAnalysis.Display.SpectrumBrightness", fallback: 1, range: 0.5...2)) }
+        set { set("AudioAnalysis.Display.SpectrumBrightness", .number(pow(2, newValue))) }
+    }
+    var spectrumContrast: Double {
+        get { bounded("AudioAnalysis.Display.SpectrumContrast", fallback: 1, range: 0.25...4) }
+        set { set("AudioAnalysis.Display.SpectrumContrast", .number(newValue)) }
+    }
+    var auditionMilliseconds: Int {
+        get { value("SubtitleAuditionMilliseconds")?.integer ?? 500 }
+        set { set("SubtitleAuditionMilliseconds", .number(Double(newValue))) }
+    }
+    var volume: Double {
+        get { bounded("Volume", fallback: 1, range: 0...1) }
+        set { set("Volume", .number(newValue)) }
+    }
+    var previewQuality: Int {
+        get { value("PreviewQuality")?.integer ?? 0 }
+        set { set("PreviewQuality", .number(Double(newValue))) }
+    }
+    var previewBuffer: Double { previewQuality == 2 ? 3 : 1 }
+    var previewRenderHeight: Int { [0: 720, 1: 1080, 2: 2160, 3: 480][previewQuality] ?? 720 }
+
+    var timingPostProcessor: MobileTimingPostProcessor {
+        get {
+            guard let raw = value("TimingPostProcessor.Options"), let data = try? JSONEncoder().encode(raw) else { return .init() }
+            return (try? JSONDecoder().decode(MobileTimingPostProcessor.self, from: data)) ?? .init()
+        }
+        set {
+            guard let data = try? JSONEncoder().encode(newValue),
+                  let raw = try? JSONDecoder().decode(SettingsJSON.self, from: data) else { return }
+            set("TimingPostProcessor.Options", raw)
+        }
+    }
+
+    var colorTags: [MobileColorTag] {
+        imported?.colorTags?["tags"]?.elements.compactMap { row in
+            guard let id = row["id"]?.text, let name = row["name"]?.text, let color = row["colorHex"]?.text else { return nil }
+            return MobileColorTag(id: id.lowercased(), name: name, color: color)
+        } ?? []
+    }
+
+    var videoPresets: [MobileVideoPreset] {
+        let desktop = imported?.exportPresets["presets"]?.elements.compactMap(MobileVideoPreset.fromDesktop) ?? []
+        return localPresets + desktop.filter { imported in !localPresets.contains { $0.id == imported.id } }
+    }
+
+    var savedVideoPresets: [MobileVideoPreset] { localPresets }
+
+    func save(_ preset: MobileVideoPreset) {
+        if let index = localPresets.firstIndex(where: { $0.id == preset.id }) { localPresets[index] = preset }
+        else { localPresets.append(preset) }
+        store.set(try? JSONEncoder().encode(localPresets), forKey: "settings.local-video-presets")
+    }
+
+    func remove(_ preset: MobileVideoPreset) {
+        localPresets.removeAll { $0.id == preset.id }
+        store.set(try? JSONEncoder().encode(localPresets), forKey: "settings.local-video-presets")
+    }
+
+    var importedVersion: Int? { imported?.version }
+
+    func importFrom(_ url: URL) async throws {
+        guard !transferInProgress else { return }
+        transferInProgress = true
+        defer { transferInProgress = false }
+        let incoming = try await SettingsPackage.importFile(url, to: source)
+        imported = incoming
+        overrides = [:]
+        persistOverrides()
+    }
+
+    func exportData() async throws -> Data {
+        guard !transferInProgress else { throw CocoaError(.fileWriteUnknown) }
+        transferInProgress = true
+        defer { transferInProgress = false }
+        guard let archive = imported == nil ? SettingsPackage.baseline : source else { throw CocoaError(.fileNoSuchFile) }
+        let contents = try imported ?? SettingsPackage.inspect(archive)
+        let preferences = overrides.sorted(by: { $0.key < $1.key }).reduce(contents.preferences) { result, entry in
+            result.replacing(Self.keys(entry.key)[...], with: entry.value)
+        }
+        let rows = contents.exportPresets["presets"]?.elements ?? []
+        let version = contents.exportPresets["version"]?.integer ?? 3
+        let additions = localPresets.filter { local in
+            !rows.contains { $0["id"]?.text?.caseInsensitiveCompare(local.id.uuidString) == .orderedSame ||
+                $0["name"]?.text?.caseInsensitiveCompare(local.name) == .orderedSame }
+        }
+        let exports = contents.exportPresets.replacing(["presets"][...], with: .array(rows + additions.map { $0.desktopRow(version: version) }))
+        return try await SettingsPackage.exportFile(source: archive, preferences: overrides.isEmpty ? nil : preferences,
+                                                    exports: additions.isEmpty ? nil : exports)
+    }
+
+    func value(_ path: String) -> SettingsJSON? {
+        if let override = overrides[path] { return override }
+        return Self.keys(path).reduce(imported?.preferences) { $0?[$1] }
+    }
+
+    func set(_ path: String, _ value: SettingsJSON) {
+        overrides[path] = value
+        persistOverrides()
+    }
+
+    func reset(_ path: String) {
+        overrides[path] = nil
+        persistOverrides()
+    }
+
+    private func persistOverrides() {
+        store.set(try? JSONEncoder().encode(overrides), forKey: "settings.desktop-overrides")
+    }
+
+    private static func keys(_ path: String) -> [String] { path.split(separator: ".").map(String.init) }
+
+    private func bounded(_ path: String, fallback: Double, range: ClosedRange<Double>) -> Double {
+        min(range.upperBound, max(range.lowerBound, value(path)?.numeric ?? fallback))
+    }
+
+    private func color(_ path: String, fallback: String) -> String {
+        guard let hex = value(path)?.text, hex.first == "#", [7, 9].contains(hex.count),
+              UInt32(hex.dropFirst(), radix: 16) != nil else { return fallback }
+        return hex
+    }
+}
