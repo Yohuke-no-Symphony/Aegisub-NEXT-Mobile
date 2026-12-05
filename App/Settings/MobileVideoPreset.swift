@@ -8,10 +8,11 @@ struct MobileVideoPreset: Codable, Identifiable, Equatable, Sendable {
     var videoBitrate: Int?
     var audioBitrate: Int?
     var muteAudio = false
+    var encoder: BurnInEncoder?
 
     var options: BurnInOptions {
         BurnInOptions(height: height, quality: quality, videoBitrate: videoBitrate,
-                      audioBitrate: audioBitrate, muteAudio: muteAudio)
+                      audioBitrate: audioBitrate, muteAudio: muteAudio, encoder: encoder)
     }
 
     static func fromDesktop(_ row: SettingsJSON) -> Self? {
@@ -26,12 +27,13 @@ struct MobileVideoPreset: Codable, Identifiable, Equatable, Sendable {
         let usesBitrate = ["vbr", "cbr"].contains(settings["rateControlMode"]?.text?.lowercased() ?? "")
         return Self(id: identifier, name: name, height: nil, quality: quality, videoBitrate: usesBitrate ? video : nil,
                     audioBitrate: settings["audioBitrate"]?.integer,
-                    muteAudio: settings["audioMode"]?.text?.lowercased() == "none")
+                    muteAudio: settings["audioMode"]?.text?.lowercased() == "none",
+                    encoder: settings["encodingMode"]?.text?.lowercased() == "hardware" ? .hardware : .automatic)
     }
 
     func desktopRow(version: Int) -> SettingsJSON {
         var settings: [String: SettingsJSON] = [
-            "codec": .string("H264"), "encodingMode": .string("SOFTWARE"),
+            "codec": .string("H264"), "encodingMode": .string(encoder == .hardware ? "HARDWARE" : "SOFTWARE"),
             "rateControlMode": .string("VBR"), "preset": .string("medium"),
             "videoBitrate": .number(Double(videoBitrate ?? Int(quality.bitrate1080p))),
             "audioMode": .string(muteAudio ? "None" : "Aac"), "audioBitrate": .number(Double(audioBitrate ?? 160_000))

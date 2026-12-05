@@ -9,8 +9,7 @@ struct ExportPanel: View {
     @State private var mode = ExportMode.subtitles
     @State private var trackID: String?
     @State private var burnedTracks: Set<String> = []
-    @State private var height: Int?
-    @State private var quality = BurnInQuality.balanced
+    @State private var videoDraft = BurnInSettingsDraft()
     @State private var videoPreset: UUID?
     @State private var jobID: UUID?
     @State private var subtitleOutput: WorkbenchDocument?
@@ -117,26 +116,19 @@ struct ExportPanel: View {
             }
             Section("输出") {
                 if !settings.videoPresets.isEmpty {
-                    Picker("压制预设", selection: $videoPreset) {
+                    Picker("压制预设", selection: Binding(get: { videoPreset }, set: { selected in
+                        videoPreset = selected
+                        let preset = settings.videoPresets.first { $0.id == selected }
+                        videoDraft = BurnInSettingsDraft(preset?.options ?? BurnInOptions())
+                    })) {
                         Text("自定义").tag(UUID?.none)
                         ForEach(settings.videoPresets) { Text($0.name).tag(Optional($0.id)) }
                     }
-                    .onChange(of: videoPreset) { _, selected in
-                        if let preset = settings.videoPresets.first(where: { $0.id == selected }) {
-                            height = preset.height
-                            quality = preset.quality
-                        }
-                    }
                 }
-                Picker("分辨率", selection: $height) {
-                    Text("跟随素材").tag(Int?.none)
-                    ForEach([1080, 720, 480], id: \.self) { Text("\($0)p").tag(Optional($0)) }
-                }
-                Picker("质量", selection: $quality) {
-                    Text("小文件").tag(BurnInQuality.small)
-                    Text("均衡").tag(BurnInQuality.balanced)
-                    Text("高质量").tag(BurnInQuality.high)
-                }
+                BurnInSettingsFields(draft: Binding(get: { videoDraft }, set: {
+                    videoDraft = $0
+                    videoPreset = nil
+                }))
             }
             Section("烧录轨道") {
                 ForEach(tracks, id: \.id) { track in
@@ -166,7 +158,7 @@ struct ExportPanel: View {
                     }
                     Button("开始压制", systemImage: "film.stack", action: startExport)
                         .accessibilityIdentifier("export.video.start")
-                        .disabled(session.media.sourceURL == nil || session.media.isAudioOnly)
+                        .disabled(session.media.sourceURL == nil || session.media.isAudioOnly || videoDraft.options == nil)
                 }
             }
         }
@@ -202,10 +194,7 @@ struct ExportPanel: View {
     private func startExport() {
         errorMessage = nil
         do {
-            var options = settings.videoPresets.first { $0.id == videoPreset }?.options ?? BurnInOptions()
-            if quality != options.quality { options.videoBitrate = nil }
-            options.height = height
-            options.quality = quality
+            guard let options = videoDraft.options else { throw MediaError.invalidVideoBitrate }
             let submission = try session.makeVideoExport(trackIDs: burnedTracks.intersection(tracks.map(\.id)), options: options)
             jobID = center.submitVideo(submission)
         } catch { errorMessage = error.localizedDescription }

@@ -118,7 +118,7 @@
 "容器" = "Container";
 "宽度" = "Width";
 "富文本" = "Rich Text";
-"导入 PC 设置" = "Import desktop settings";
+"导入设置" = "Import settings";
 "导入和导出" = "Import & Export";
 "导入样式" = "Import styles";
 "导出" = "Export";
@@ -127,7 +127,7 @@
 "导出字幕文件" = "Export subtitle file";
 "正在转换字幕" = "Converting subtitles";
 "继续导出" = "Continue export";
-"导出 PC 设置" = "Export desktop settings";
+"导出设置" = "Export settings";
 "导出 SRT" = "Export SRT";
 "导出类型" = "Export type";
 "小文件" = "Small file";
@@ -143,7 +143,7 @@
 "已中断" = "Interrupted";
 "已取消" = "Cancelled";
 "已完成" = "Completed";
-"已导入 PC 设置" = "Desktop settings imported";
+"已导入设置" = "Settings imported";
 "已恢复未保存的修改" = "Unsaved changes restored";
 "已禁用" = "Disabled";
 "布局" = "Layout";
@@ -580,3 +580,10 @@
 "工程引用的图片" = "Linked Images in the Project";
 "后退五秒" = "Back five seconds";
 "前进五秒" = "Forward five seconds";
+"编码方式" = "Encoder";
+"自动编码" = "Automatic";
+"硬件编码" = "Hardware encoding";
+"目标视频码率（Mbps）" = "Target video bitrate (Mbps)";
+"自动" = "Auto";
+"视频码率须在 0.1 到 200 Mbps 之间。" = "Enter a video bitrate between 0.1 and 200 Mbps.";
+"当前无法使用 H.264 硬件编码（错误码 %d）。请重试或选择自动编码。" = "H.264 hardware encoding is unavailable (error %d). Try again or select Automatic.";

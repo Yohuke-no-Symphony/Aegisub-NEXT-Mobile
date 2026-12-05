@@ -56,27 +56,8 @@ enum SDRVideoBurner {
 
         let writer = try AVAssetWriter(outputURL: temporary, fileType: .mp4)
         writer.shouldOptimizeForNetworkUse = true
-        let basePixels = Double(1920 * 1080)
-        let defaultBitrate = Int(max(350_000, options.quality.bitrate1080p * resolution.width * resolution.height / basePixels))
-        let bitrate = options.videoBitrate ?? defaultBitrate
-        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: Int(resolution.width),
-            AVVideoHeightKey: Int(resolution.height),
-            AVVideoScalingModeKey: AVVideoScalingModeResizeAspect,
-            AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
-            ],
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: bitrate,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
-            ]
-        ])
-        guard writer.canAdd(videoInput) else { throw MediaError.unableToWrite }
-        writer.add(videoInput)
-        var channels = [MediaChannel(output: videoOutput, input: videoInput, video: true)]
+        let bitrate = try options.targetVideoBitrate(for: resolution)
+        var audioChannel: MediaChannel?
         if let audio, !options.muteAudio {
             let format = try await audio.load(.formatDescriptions).first
             let originalChannels = format?.audioStreamBasicDescription?.mChannelsPerFrame ?? 2
@@ -94,14 +75,21 @@ enum SDRVideoBurner {
                 AVNumberOfChannelsKey: channelCount,
                 AVEncoderBitRateKey: min(channelCount == 1 ? 160_000 : 320_000, options.audioBitrate ?? (channelCount == 1 ? 96_000 : 160_000))
             ])
-            guard reader.canAdd(audioOutput), writer.canAdd(audioInput) else { throw MediaError.unableToWrite }
+            guard reader.canAdd(audioOutput) else { throw MediaError.unableToRead }
             reader.add(audioOutput)
-            writer.add(audioInput)
-            channels.append(MediaChannel(output: audioOutput, input: audioInput, video: false))
+            audioChannel = MediaChannel(input: audioInput, video: false, nextSample: audioOutput.copyNextSampleBuffer)
         }
 
         do {
             guard reader.startReading() else { throw reader.error ?? MediaError.unableToRead }
+            let videoChannel = try makeVideoChannel(output: videoOutput, reader: reader, size: resolution,
+                                                    bitrate: bitrate, encoder: options.encoder ?? .automatic)
+            var channels = [videoChannel]
+            if let audioChannel { channels.append(audioChannel) }
+            for channel in channels {
+                guard writer.canAdd(channel.input) else { throw MediaError.unableToWrite }
+                writer.add(channel.input)
+            }
             guard writer.startWriting() else { throw writer.error ?? MediaError.unableToWrite }
             writer.startSession(atSourceTime: .zero)
             try await transfer(channels: channels, reader: reader, writer: writer,
@@ -118,6 +106,32 @@ enum SDRVideoBurner {
             if writer.status == .writing { writer.cancelWriting() }
             throw error
         }
+    }
+
+    private static func makeVideoChannel(output: AVAssetReaderOutput, reader: AVAssetReader, size: CGSize,
+                                         bitrate: Int, encoder: BurnInEncoder) throws -> MediaChannel {
+        if encoder == .hardware {
+            let samples = try HardwareVideoSamples(source: output, size: size, bitrate: bitrate)
+            guard let format = try samples.prepareFormatHint() else { throw reader.error ?? MediaError.unableToRead }
+            let input = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: format)
+            return MediaChannel(input: input, video: true, nextSample: samples.nextSample)
+        }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Int(size.width),
+            AVVideoHeightKey: Int(size.height),
+            AVVideoScalingModeKey: AVVideoScalingModeResizeAspect,
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
+            ],
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: bitrate,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
+            ]
+        ])
+        return MediaChannel(input: input, video: true, nextSample: output.copyNextSampleBuffer)
     }
 
     static func dimensions(_ source: CGSize, height: Int?) -> CGSize {
@@ -143,7 +157,7 @@ enum SDRVideoBurner {
                 let channel = pending[index]
                 guard channel.input.isReadyForMoreMediaData else { continue }
                 advanced = true
-                guard let sample = channel.output.copyNextSampleBuffer() else {
+                guard let sample = try channel.nextSample() else {
                     if reader.status == .failed { throw reader.error ?? MediaError.unableToRead }
                     channel.input.markAsFinished()
                     pending.remove(at: index)
@@ -164,7 +178,7 @@ enum SDRVideoBurner {
 }
 
 private struct MediaChannel {
-    let output: AVAssetReaderOutput
     let input: AVAssetWriterInput
     let video: Bool
+    let nextSample: () throws -> CMSampleBuffer?
 }

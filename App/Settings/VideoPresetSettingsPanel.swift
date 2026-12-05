@@ -33,21 +33,21 @@ struct VideoPresetSettingsPanel: View {
 
     private struct Editor: View {
         @Environment(\.dismiss) private var dismiss
-        @State var preset: MobileVideoPreset
+        let preset: MobileVideoPreset
+        @State private var name: String
+        @State private var draft: BurnInSettingsDraft
+
+        init(preset: MobileVideoPreset) {
+            self.preset = preset
+            _name = State(initialValue: preset.name)
+            _draft = State(initialValue: BurnInSettingsDraft(preset.options))
+        }
 
         var body: some View {
             Form {
-                TextField("名称", text: $preset.name)
-                Picker("分辨率", selection: $preset.height) {
-                    Text("跟随素材").tag(Int?.none)
-                    ForEach([480, 720, 1080], id: \.self) { Text("\($0)p").tag(Optional($0)) }
-                }
-                Picker("质量", selection: $preset.quality) {
-                    Text("小文件").tag(BurnInQuality.small)
-                    Text("均衡").tag(BurnInQuality.balanced)
-                    Text("高质量").tag(BurnInQuality.high)
-                }
-                Toggle("移除音频", isOn: $preset.muteAudio)
+                TextField("名称", text: $name)
+                BurnInSettingsFields(draft: $draft)
+                Toggle("移除音频", isOn: $draft.muteAudio)
             }
             .navigationTitle("压制预设")
             .navigationBarTitleDisplayMode(.inline)
@@ -55,17 +55,20 @@ struct VideoPresetSettingsPanel: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        preset.name = String(cleanName.prefix(80)).precomposedStringWithCanonicalMapping
-                        MobileSettings.shared.save(preset)
+                        guard let options = draft.options else { return }
+                        let name = String(cleanName.prefix(80)).precomposedStringWithCanonicalMapping
+                        MobileSettings.shared.save(MobileVideoPreset(id: preset.id, name: name, height: options.height,
+                            quality: options.quality, videoBitrate: options.videoBitrate, audioBitrate: options.audioBitrate,
+                            muteAudio: options.muteAudio, encoder: options.encoder))
                         dismiss()
                     }
-                    .disabled(cleanName.isEmpty || MobileSettings.shared.videoPresets.contains {
+                    .disabled(cleanName.isEmpty || draft.options == nil || MobileSettings.shared.videoPresets.contains {
                         $0.id != preset.id && $0.name.caseInsensitiveCompare(cleanName) == .orderedSame
                     })
                 }
             }
         }
 
-        private var cleanName: String { preset.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+        private var cleanName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 }

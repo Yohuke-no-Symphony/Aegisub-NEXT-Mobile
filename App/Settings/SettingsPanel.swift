@@ -20,8 +20,8 @@ struct SettingsPanel: View {
                 NavigationLink("预览", destination: preview)
                 NavigationLink("压制预设", destination: VideoPresetSettingsPanel())
                 Section("导入和导出") {
-                    Button("导入 PC 设置", systemImage: "square.and.arrow.down") { importing = true }
-                    Button("导出 PC 设置", systemImage: "square.and.arrow.up") { export() }
+                    Button("导入设置", systemImage: "square.and.arrow.down") { importing = true }
+                    Button("导出设置", systemImage: "square.and.arrow.up") { export() }
                     if let version = settings.importedVersion { LabeledContent("桌面设置包版本", value: "v\(version)") }
                     if settings.transferInProgress { ProgressView() }
                 }
@@ -50,7 +50,7 @@ struct SettingsPanel: View {
             if case .failure(let error) = result { errorMessage = error.localizedDescription }
             exportDocument = nil
         }
-        .alert("已导入 PC 设置", isPresented: $importComplete) {
+        .alert("已导入设置", isPresented: $importComplete) {
             Button("好") {}
         } message: {
             Text("移动端支持的设置已应用，桌面专属配置会随设置包导回 PC。")

@@ -9,10 +9,12 @@ private struct TimelineClipPointerState: Hashable {
 
 private final class TimelineTouchPan: UIPanGestureRecognizer {
     private(set) var initialLocation: CGPoint?
+    private(set) var usesPointer = false
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         if initialLocation == nil, let view, let touch = touches.first {
             initialLocation = touch.location(in: view)
+            usesPointer = touch.type == .indirectPointer
         }
         super.touchesBegan(touches, with: event)
     }
@@ -20,6 +22,7 @@ private final class TimelineTouchPan: UIPanGestureRecognizer {
     override func reset() {
         super.reset()
         initialLocation = nil
+        usesPointer = false
     }
 }
 
@@ -65,6 +68,8 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     private var viewport = TimelineViewportState()
     private var previousZoom: TimelineViewport.ZoomRequest?
     private lazy var clipPointer = UIPointerInteraction(delegate: self)
+    private let pointerMarks = TimelinePointerMarks()
+    private var pointerLocation: CGPoint?
     private var clipDrag: TimelineViewportContent.Drag? {
         didSet {
             if oldValue?.edge != clipDrag?.edge { clipPointer.invalidate() }
@@ -127,6 +132,10 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         scroll.allowedTouchTypes = []
         scroll.delegate = self
         addGestureRecognizer(scroll)
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(hoverPointer(_:)))
+        hover.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        addGestureRecognizer(hover)
+        addSubview(pointerMarks)
         addInteraction(UIContextMenuInteraction(delegate: self))
         addInteraction(clipPointer)
     }
@@ -142,6 +151,8 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
+            pointerLocation = nil
+            pointerMarks.isHidden = true
             detailTask?.cancel()
             detailKey = nil
             clipDrag = nil
@@ -240,14 +251,15 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         updateViewport()
     }
 
-    @objc private func pan(_ gesture: UIPanGestureRecognizer) {
+    @objc private func pan(_ gesture: TimelineTouchPan) {
         let translation = gesture.translation(in: self)
         let location = gesture.location(in: self)
+        pointerLocation = gesture.usesPointer && gesture.state != .cancelled && gesture.state != .failed ? location : nil
         switch gesture.state {
         case .began:
             lastPan = .zero
             userNavigatedUntil = .now.addingTimeInterval(2)
-            let startPoint = (gesture as? TimelineTouchPan)?.initialLocation
+            let startPoint = gesture.initialLocation
                 ?? CGPoint(x: location.x - translation.x, y: location.y - translation.y)
             if gesture.numberOfTouches == 1, pinchTime == nil, let hit = marker(at: startPoint) {
                 becomeFirstResponder()
@@ -591,12 +603,23 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
 
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
         guard let state = region.identifier as? TimelineClipPointerState else { return nil }
-        let style = state.dragging
+        return state.dragging
             ? UIPointerStyle(shape: .roundedRect(CGRect(x: 0, y: 0, width: 8, height: 8), radius: 4))
             : UIPointerStyle.system()
-        let directions: [UIPointerAccessory.Position] = state.edge == .move ? [.left, .right, .top, .bottom] : [.left, .right]
-        style.accessories = directions.map { .arrow($0) }
-        return style
+    }
+
+    @objc private func hoverPointer(_ gesture: UIHoverGestureRecognizer) {
+        pointerLocation = gesture.state == .began || gesture.state == .changed ? gesture.location(in: self) : nil
+        updatePointerMarks()
+    }
+
+    private func updatePointerMarks() {
+        guard let point = pointerLocation, bounds.contains(point), pinchTime == nil, markerDrag == nil,
+              let edge = clipDrag?.edge ?? clipHit(at: point)?.edge else {
+            pointerMarks.isHidden = true
+            return
+        }
+        pointerMarks.show(at: point, edge: edge)
     }
 
     private func marker(at point: CGPoint) -> (clip: TimelineViewportContent.Clip, marker: SceneTimelineMarker)? {
@@ -641,6 +664,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         line(context, x: labelWidth, from: 0, to: bounds.height, color: UIColor(WorkbenchTheme.separator))
         if accessibilityGeometryDirty {
             rebuildAccessibility(content)
+            updatePointerMarks()
             if clipDrag == nil { clipPointer.invalidate() }
             accessibilityGeometryDirty = false
         }
