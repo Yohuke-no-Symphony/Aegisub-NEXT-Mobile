@@ -38,9 +38,14 @@ internal sealed class SharedOverlayRenderer : IDisposable
     }
 
     internal byte[] Render(ProjectDocument document, MediaTime time, string? projectDirectory,
-        ImmutableArray<FontFamilyBundle> privateFonts, Guid requestedFontRevision)
+        ImmutableArray<FontFamilyBundle> privateFonts, Guid requestedFontRevision, (int Width, int Height)? previewSize)
     {
         var prepared = Prepare(projectDirectory, privateFonts, requestedFontRevision);
+        if (previewSize is { } size)
+        {
+            return prepared.RenderPreviewOverlay(document, time, size.Width, size.Height);
+        }
+
         var info = new RenderSurfaceInfo(document.Width, document.Height, (float)document.ReferenceWhiteNits);
         if (target?.Info != info)
         {
@@ -91,7 +96,7 @@ internal sealed class SharedOverlayRenderer : IDisposable
         {
             var resolver = new DirectoryProjectAssetResolver(requestedDirectory);
             var catalog = privateFonts.IsDefaultOrEmpty
-                ? systemFonts.Value
+                ? null
                 : new SystemFontCatalog(privateFonts, systemFonts.Value);
             var replacement = new ProjectSceneRenderer(resolver, catalog);
             renderer?.Dispose();

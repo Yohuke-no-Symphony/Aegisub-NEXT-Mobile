@@ -1,6 +1,6 @@
 import Foundation
 
-final class ScopedFileAccess {
+final class ScopedFileAccess: Sendable {
     let url: URL
     private let opened: Bool
 

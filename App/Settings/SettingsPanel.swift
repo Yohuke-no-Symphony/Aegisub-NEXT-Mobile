@@ -134,10 +134,9 @@ struct SettingsPanel: View {
                    display: settings.volume.formatted(.percent.precision(.fractionLength(0)).locale(locale)),
                    id: "settings.volume")
             Picker("预览质量", selection: $settings.previewQuality) {
-                Text("流畅").tag(3)
-                Text("低").tag(0)
-                Text("标准").tag(1)
-                Text("高").tag(2)
+                ForEach(MobilePreviewQuality.allCases, id: \.self) { quality in
+                    Text(quality.title).tag(quality)
+                }
             }
             Stepper(value: $settings.auditionMilliseconds, in: 100...5000, step: 100) {
                 LabeledContent("字幕前后试听", value: "\(settings.auditionMilliseconds) ms")

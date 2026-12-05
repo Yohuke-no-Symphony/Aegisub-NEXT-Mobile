@@ -79,8 +79,15 @@ internal sealed partial class EngineSession : IDisposable
             rendererTrackIds = trackIds;
         }
 
+        var previewWidth = request.OptionalInt("previewWidth");
+        var previewHeight = request.OptionalInt("previewHeight");
+        if (previewWidth.HasValue != previewHeight.HasValue)
+        {
+            throw new InvalidDataException("Preview rendering requires both pixel dimensions.");
+        }
+        (int Width, int Height)? previewSize = previewWidth is { } width && previewHeight is { } height ? (width, height) : null;
         var worker = sharedRenderer ??= new();
-        return worker.Render(rendererDocument!, time, directory, rendererLibrary.FontFamilies, rendererFontRevision);
+        return worker.Render(rendererDocument!, time, directory, rendererLibrary.FontFamilies, rendererFontRevision, previewSize);
 #else
         throw new PlatformNotSupportedException("The shared AegiNext renderer is not included in this build.");
 #endif

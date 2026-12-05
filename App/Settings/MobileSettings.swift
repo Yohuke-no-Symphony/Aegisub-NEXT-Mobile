@@ -116,12 +116,11 @@ final class MobileSettings {
         get { bounded("Volume", fallback: 1, range: 0...1) }
         set { set("Volume", .number(newValue)) }
     }
-    var previewQuality: Int {
-        get { value("PreviewQuality")?.integer ?? 0 }
-        set { set("PreviewQuality", .number(Double(newValue))) }
+    var previewQuality: MobilePreviewQuality {
+        get { value("PreviewQuality")?.integer.flatMap(MobilePreviewQuality.init(rawValue:)) ?? .low }
+        set { set("PreviewQuality", .number(Double(newValue.rawValue))) }
     }
-    var previewBuffer: Double { previewQuality == 2 ? 3 : 1 }
-    var previewRenderHeight: Int { [0: 720, 1: 1080, 2: 2160, 3: 480][previewQuality] ?? 720 }
+    var previewBuffer: Double { previewQuality == .high ? 3 : 1 }
 
     var timingPostProcessor: MobileTimingPostProcessor {
         get {

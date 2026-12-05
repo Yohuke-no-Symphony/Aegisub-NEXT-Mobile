@@ -6,6 +6,7 @@ import Observation
 @Observable
 final class MediaSession {
     private let resources = MediaSessionResources()
+    private let settings: MobileSettings
     var player: AVPlayer { resources.player }
     var koumori: KoumoriWorkspace { resources.koumori }
     private(set) var timeSeconds = 0.0
@@ -27,6 +28,7 @@ final class MediaSession {
     private var visit = UUID()
     var analysisID: UUID? { resources.analysisID }
     private var playbackGeneration = UUID()
+    private var pendingSeek: UUID?
     private var karaokeAudition: Range<Double>?
     private var karaokeLoops = false
     var isAuditioningKaraoke: Bool { karaokeAudition != nil }
@@ -34,11 +36,12 @@ final class MediaSession {
     private(set) var selectedVideoTrackID: CMPersistentTrackID?
     private var playbackObserver: NSKeyValueObservation?
     private var itemObserver: NSKeyValueObservation?
-    private let compositor = SubtitleFrameCompositor()
+    private var videoConfiguration: AVVideoComposition.Configuration?
 
-    init() {
-        resources.timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] time in
-            MainActor.assumeIsolated { self?.updateClock(time) }
+    init(settings: MobileSettings = .shared) {
+        self.settings = settings
+        resources.timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateClock() }
         }
         playbackObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
             let playing = player.timeControlStatus == .playing
@@ -80,10 +83,15 @@ final class MediaSession {
         let playbackAsset = try await selection.playbackAsset(asset)
         let probeItem = AVPlayerItem(asset: playbackAsset)
         var cadence = 30.0
+        var videoConfiguration: AVVideoComposition.Configuration?
         if let track = selection.video {
             let nominal = Double(try await track.load(.nominalFrameRate))
             if nominal > 0 { cadence = nominal }
-            probeItem.videoComposition = try await compositor.composition(for: playbackAsset)
+            #if !targetEnvironment(simulator)
+            // The Simulator's video compositor can stall local H.264 playback even at native size.
+            videoConfiguration = try await AVVideoComposition.Configuration(for: playbackAsset)
+            configureVideoPreview(for: probeItem, configuration: videoConfiguration)
+            #endif
         }
 
         let probe = AVPlayer(playerItem: probeItem)
@@ -97,7 +105,8 @@ final class MediaSession {
         guard probeItem.status == .readyToPlay else { throw probeItem.error ?? MediaError.unableToRead }
         let item = AVPlayerItem(asset: playbackAsset)
         item.videoComposition = probeItem.videoComposition
-        return PreparedMedia(url: url, item: item, selection: selection, duration: length, frameRate: cadence,
+        return PreparedMedia(url: url, item: item, videoConfiguration: videoConfiguration,
+                             selection: selection, duration: length, frameRate: cadence,
                              access: access, streams: await describe(tracks))
     }
 
@@ -107,6 +116,9 @@ final class MediaSession {
         visit = UUID()
         cancelAnalysis()
         pause()
+        videoConfiguration = media.videoConfiguration
+        configureVideoPreview(for: media.item, configuration: videoConfiguration)
+        pendingSeek = nil
         player.replaceCurrentItem(with: media.item)
         scope = media.access
         observe(media.item)
@@ -125,7 +137,7 @@ final class MediaSession {
         lastError = nil
         configurePreview()
         analyzeAudio()
-        if MobileSettings.shared.koumoriSnapEnabled { analyzeTiming() }
+        if settings.koumoriSnapEnabled { analyzeTiming() }
     }
 
     private func describe(_ tracks: [AVAssetTrack]) async -> [MediaStreamOption] {
@@ -138,29 +150,21 @@ final class MediaSession {
     }
 
     func configurePreview() {
-        let settings = MobileSettings.shared
         player.volume = Float(settings.volume)
         guard let item = player.currentItem else { return }
         item.preferredForwardBufferDuration = settings.previewBuffer
-        guard let composition = item.videoComposition, composition.renderSize.height > 0 else { return }
-        let scale = Float(min(1, Double(settings.previewRenderHeight) / composition.renderSize.height))
-        guard abs(composition.renderScale - scale) > 0.001 else { return }
-        let configuration = AVVideoComposition.Configuration(
-            animationTool: composition.animationTool,
-            colorPrimaries: composition.colorPrimaries,
-            colorTransferFunction: composition.colorTransferFunction,
-            colorYCbCrMatrix: composition.colorYCbCrMatrix,
-            customVideoCompositorClass: composition.customVideoCompositorClass as? any AVVideoCompositing.Type,
-            frameDuration: composition.frameDuration,
-            instructions: composition.instructions,
-            outputBufferDescription: composition.outputBufferDescription,
-            perFrameHDRDisplayMetadataPolicy: composition.perFrameHDRDisplayMetadataPolicy,
-            renderScale: scale,
-            renderSize: composition.renderSize,
-            sourceSampleDataTrackIDs: composition.sourceSampleDataTrackIDs,
-            sourceTrackIDForFrameTiming: composition.sourceTrackIDForFrameTiming,
-            spatialVideoConfigurations: composition.spatialVideoConfigurations
-        )
+        configureVideoPreview(for: item, configuration: videoConfiguration)
+    }
+
+    private func configureVideoPreview(for item: AVPlayerItem, configuration: AVVideoComposition.Configuration?) {
+        guard var configuration else { return }
+        let scale = Float(settings.previewQuality.scale(for: configuration.renderSize))
+        if scale == 1 {
+            if item.videoComposition != nil { item.videoComposition = nil }
+            return
+        }
+        guard scale > 0, item.videoComposition?.renderScale != scale else { return }
+        configuration.renderScale = scale
         item.videoComposition = AVVideoComposition(configuration: configuration)
     }
 
@@ -169,7 +173,7 @@ final class MediaSession {
         guard let sourceURL, let trackID = selectedAudioTrackID else { return }
         audioAnalysis = nil
         let activeVisit = visit
-        let recipe = MobileSettings.shared.audioAnalysisRecipe
+        let recipe = settings.audioAnalysisRecipe
         let resource = "\(identity)/\(activeVisit)/\(UUID())"
         resources.analysisID = MobileTaskCenter.shared.submit(kind: .audioAnalysis, resource: resource,
                                                    title: sourceURL.lastPathComponent) { [weak self] _, progress in
@@ -195,7 +199,9 @@ final class MediaSession {
         pause()
         itemObserver = nil
         resources.finishObserver = nil
+        pendingSeek = nil
         player.replaceCurrentItem(with: nil)
+        videoConfiguration = nil
         scope = nil
         sourceURL = nil
         streamOptions = []
@@ -210,15 +216,6 @@ final class MediaSession {
         selectedAudioTrackID = nil
         selectedVideoTrackID = nil
         lastError = nil
-    }
-
-    func updateSubtitles(_ cues: [SubtitleOverlayCue], provider: SubtitleFrameProvider?,
-                         imageProvider: SubtitleImageProvider? = nil) {
-        compositor.update(cues: cues, provider: provider, imageProvider: imageProvider)
-        if resources.playbackRequest == nil, player.currentItem?.forwardPlaybackEndTime.isValid != true,
-           player.timeControlStatus == .paused, sourceURL != nil, !isAudioOnly {
-            seek(to: timeSeconds)
-        }
     }
 
     func togglePlay() {
@@ -303,9 +300,17 @@ final class MediaSession {
         guard let item = player.currentItem, seconds.isFinite else { return }
         if item.forwardPlaybackEndTime.isValid { pause() }
         let target = min(duration, max(0, seconds))
+        let seekID = UUID()
+        pendingSeek = seekID
         timeSeconds = target
         player.seek(to: CMTime(seconds: target, preferredTimescale: 60_000),
-                    toleranceBefore: .zero, toleranceAfter: .zero)
+                    toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.pendingSeek == seekID else { return }
+                self.pendingSeek = nil
+                self.updateClock()
+            }
+        }
     }
 
     func step(by count: Int) {
@@ -316,7 +321,7 @@ final class MediaSession {
             Task { [weak self, weak item] in
                 try? await Task.sleep(for: .milliseconds(40))
                 guard let self, let item, self.player.currentItem === item else { return }
-                self.updateClock(item.currentTime())
+                self.updateClock()
             }
         } else {
             seek(to: timeSeconds + Double(count) / frameRate)
@@ -346,8 +351,8 @@ final class MediaSession {
         }
     }
 
-    private func updateClock(_ time: CMTime) {
-        guard time.seconds.isFinite else { return }
+    private func updateClock() {
+        guard pendingSeek == nil, let time = player.currentItem?.currentTime(), time.seconds.isFinite else { return }
         timeSeconds = min(duration, max(0, time.seconds))
     }
 }

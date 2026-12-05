@@ -135,6 +135,10 @@ prepare_koumori_assets
 
 renderer_assets=''
 if $shared_renderer; then
+    preview_patch="$project_root/NativeCore/AegiNext.Preview.patch"
+    preview_source="$project_root/Distribution/Renderer/ProjectSceneRenderer.MobilePreview.cs"
+    GIT_CEILING_DIRECTORIES="$staging" git -C "$source_root" apply "$preview_patch"
+    cp -- "$preview_source" "$source_root/src/AegiNext.Rendering/Projects/"
     renderer_assets="$staging/renderer-assets"
     restore_renderer_assets "$renderer_assets"
 fi
@@ -222,7 +226,9 @@ printf 'Koumori=%s\nKoumoriManifestSHA256=%s\nKoumoriPatchSHA256=%s\nONNXRuntime
     "$koumori_version" "$koumori_manifest_sha" "$(shasum -a 256 "$koumori_patch" | awk '{print $1}')" "$ort_version" >> "$staging/build-info.txt"
 deliverables=("$engine_name.xcframework" build-info.txt Koumori KoumoriNotices)
 if $shared_renderer; then
-    printf 'SkiaSharp=%s\nHarfBuzzSharp=%s\n' "$skia_renderer_version" "$harfbuzz_renderer_version" >> "$staging/build-info.txt"
+    printf 'SkiaSharp=%s\nHarfBuzzSharp=%s\nPreviewPatchSHA256=%s\nPreviewSourceSHA256=%s\n' \
+        "$skia_renderer_version" "$harfbuzz_renderer_version" "$(shasum -a 256 "$preview_patch" | awk '{print $1}')" \
+        "$(shasum -a 256 "$preview_source" | awk '{print $1}')" >> "$staging/build-info.txt"
     for framework in "${renderer_framework_names[@]}"; do deliverables+=("$framework.xcframework"); done
 fi
 mkdir -- "$staging/previous"

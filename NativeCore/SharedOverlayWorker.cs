@@ -22,8 +22,8 @@ internal sealed class SharedOverlayWorker : IDisposable
     }
 
     internal byte[] Render(ProjectDocument document, MediaTime time, string? projectDirectory,
-        ImmutableArray<FontFamilyBundle> fonts, Guid fontRevision)
-        => Use(renderer => renderer.Render(document, time, projectDirectory, fonts, fontRevision));
+        ImmutableArray<FontFamilyBundle> fonts, Guid fontRevision, (int Width, int Height)? previewSize)
+        => Use(renderer => renderer.Render(document, time, projectDirectory, fonts, fontRevision, previewSize));
 
     internal T Use<T>(Func<SharedOverlayRenderer, T> action)
     {
@@ -52,9 +52,11 @@ internal sealed class SharedOverlayWorker : IDisposable
 
     private void Run()
     {
+        using var threadPool = AppleAutoreleasePool.Begin();
         using var renderer = new SharedOverlayRenderer();
         foreach (var request in requests.GetConsumingEnumerable())
         {
+            using var requestPool = AppleAutoreleasePool.Begin();
             request(renderer);
         }
     }

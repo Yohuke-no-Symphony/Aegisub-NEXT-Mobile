@@ -18,7 +18,7 @@ final class WorkbenchSession {
     var sceneRangeID: String?
     var errorMessage: String?
     var projectDirectoryToAuthorize: URL?
-    let media = MediaSession()
+    let media: MediaSession
     let recentProjects: RecentProjectHistory
     var clipTrackState = ClipTrackWorkspace()
     private(set) var isSavingProject = false
@@ -46,11 +46,12 @@ final class WorkbenchSession {
     private var richSelections: [String: NSRange] = [:]
 
     init(directory: URL = URL.applicationSupportDirectory.appending(path: "AegiNext"),
-         defaults: UserDefaults = .standard,
+         defaults: UserDefaults = .standard, settings: MobileSettings = .shared,
          recentProjects: RecentProjectHistory? = nil) {
         storageRoot = directory
         self.defaults = defaults
         self.recentProjects = recentProjects ?? RecentProjectHistory(defaults: defaults)
+        media = MediaSession(settings: settings)
     }
 
     var track: SubtitleTrack? {
@@ -179,7 +180,7 @@ final class WorkbenchSession {
         }
     }
 
-    func imageProvider(trackIDs: Set<String>? = nil, frozen: Bool = false) throws -> SubtitleImageProvider? {
+    func imageProvider(trackIDs: Set<String>? = nil, frozen: Bool = false, previewSize: CGSize? = nil) throws -> SubtitleImageProvider? {
         guard let snapshot, let core, core.hasSharedRenderer else { return nil }
         let allTracks = Set(snapshot.tracks.map(\.id) + (snapshot.sceneTracks?.map(\.id) ?? []))
         let subset = trackIDs.map { $0.intersection(allTracks) }
@@ -192,17 +193,16 @@ final class WorkbenchSession {
         } else {
             renderingCore = core
         }
-        let width = snapshot.width
-        let height = snapshot.height
+        let width = previewSize.map { Int($0.width) } ?? snapshot.width
+        let height = previewSize.map { Int($0.height) } ?? snapshot.height
         let offset = playbackOffset
         let directory = projectDirectoryURL
-        let access = projectDirectoryAccessURL
+        let scope = projectDirectoryAccessURL.map(ScopedFileAccess.init)
         return { time in
-            let scope = access.map(ScopedFileAccess.init)
             defer { withExtendedLifetime(scope) {} }
             return try renderingCore.render(seconds: time - offset, width: width, height: height,
                                             projectDirectory: directory?.path,
-                                            trackIDs: selectedTracks)
+                                            trackIDs: selectedTracks, preview: previewSize != nil)
         }
     }
 

@@ -94,23 +94,40 @@ final class EngineSession: @unchecked Sendable {
 
     var hasSharedRenderer: Bool { aegnext_renderer_available() == 1 }
 
-    func render(seconds: Double, width: Int, height: Int, projectDirectory: String?, trackID: String? = nil, trackIDs: Set<String>? = nil) throws -> CGImage? {
+    func render(seconds: Double, width: Int, height: Int, projectDirectory: String?, trackID: String? = nil,
+                trackIDs: Set<String>? = nil, preview: Bool = false) throws -> CGImage? {
         guard hasSharedRenderer, (1...8192).contains(width), (1...8192).contains(height) else { return nil }
         var request = EngineCommand(kind: "render", trackId: trackID, time: MediaTimestamp(seconds: seconds),
                                     projectDirectory: projectDirectory)
         request.ids = trackIDs?.sorted()
-        let pixels = try send(JSONEncoder().encode(request)) { address, length, result in
-            aegnext_session_render(handle, address, length, result)
+        if preview {
+            request.previewWidth = width
+            request.previewHeight = height
         }
-        guard pixels.count == width * height * 4,
-              let provider = CGDataProvider(data: pixels as CFData),
-              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var buffer = AegiNextBuffer()
+        defer { aegnext_buffer_release(&buffer) }
+        let status = try JSONEncoder().encode(request).withUnsafeBytes { input in
+            aegnext_session_render(handle, input.bindMemory(to: UInt8.self).baseAddress, input.count, &buffer)
+        }
+        try check(status, buffer: buffer)
+        if preview, buffer.length == 0 { return nil }
+        guard buffer.length == width * height * 4, let pixels = buffer.data,
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let provider = CGDataProvider(dataInfo: nil, data: pixels, size: buffer.length, releaseData: { _, data, count in
+                  var owned = AegiNextBuffer(data: UnsafeMutableRawPointer(mutating: data).assumingMemoryBound(to: UInt8.self),
+                                            length: count)
+                  aegnext_buffer_release(&owned)
+              }) else { throw EngineError(message: "无效的渲染帧。") }
+        buffer = AegiNextBuffer()
         let bitmapInfo = CGBitmapInfo.byteOrder32Little.union(
             CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue)
         )
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                       bytesPerRow: width * 4, space: colorSpace, bitmapInfo: bitmapInfo,
-                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        guard let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: width * 4, space: colorSpace, bitmapInfo: bitmapInfo,
+                                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
+            throw EngineError(message: "无效的渲染帧。")
+        }
+        return image
     }
 
     private func send(
@@ -126,11 +143,15 @@ final class EngineSession: @unchecked Sendable {
 
     private func receive(_ status: Int32, buffer: inout AegiNextBuffer) throws -> Data {
         defer { aegnext_buffer_release(&buffer) }
-        let bytes = buffer.data.map { Data(bytes: $0, count: buffer.length) } ?? Data()
-        guard status == 0 else {
-            let message = String(data: bytes, encoding: .utf8) ?? "核心操作失败（\(status)）。"
-            throw EngineError(message: message)
+        try check(status, buffer: buffer)
+        return buffer.data.map { Data(bytes: $0, count: buffer.length) } ?? Data()
+    }
+
+    private func check(_ status: Int32, buffer: AegiNextBuffer) throws {
+        guard status != 0 else { return }
+        let message = buffer.data.flatMap {
+            String(bytes: UnsafeBufferPointer(start: $0, count: buffer.length), encoding: .utf8)
         }
-        return bytes
+        throw EngineError(message: message ?? "核心操作失败（\(status)）。")
     }
 }

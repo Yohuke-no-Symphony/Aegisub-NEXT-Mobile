@@ -36,8 +36,11 @@ int32_t aegnext_session_command(uint64_t session, const uint8_t *json, size_t le
 int32_t aegnext_renderer_available(void);
 /*
  * Render request JSON has time:{numerator,denominator}, optionally
- * projectDirectory (absolute) and trackId. On success result is tightly
- * packed, top-down premultiplied sRGB BGRA8 at the project dimensions.
+ * projectDirectory (absolute) and trackId or ids. On success the result is
+ * tightly packed, top-down premultiplied sRGB BGRA8 at project dimensions.
+ * Supply both previewWidth and previewHeight to render an SDR preview at the
+ * requested dimensions and 203-nit reference white. An empty preview has
+ * length zero. Release each result with aegnext_buffer_release.
  */
 int32_t aegnext_session_render(uint64_t session, const uint8_t *json, size_t length, AegiNextBuffer *result);
 /* Analyze little-endian mono Float32 PCM on a 16 kHz sample grid.

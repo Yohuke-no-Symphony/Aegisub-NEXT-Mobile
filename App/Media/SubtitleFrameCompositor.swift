@@ -5,9 +5,9 @@ import Foundation
 
 final class SubtitleFrameCompositor: @unchecked Sendable {
     private let lock = NSLock()
-    private var cues: [SubtitleOverlayCue]
-    private var provider: SubtitleFrameProvider?
-    private var imageProvider: SubtitleImageProvider?
+    private let cues: [SubtitleOverlayCue]
+    private let provider: SubtitleFrameProvider?
+    private let imageProvider: SubtitleImageProvider?
     private var cachedFrame: OverlayFrame?
     private let strictSharedRenderer: Bool
 
@@ -17,15 +17,6 @@ final class SubtitleFrameCompositor: @unchecked Sendable {
         self.provider = provider
         self.imageProvider = imageProvider
         self.strictSharedRenderer = strictSharedRenderer
-    }
-
-    func update(cues: [SubtitleOverlayCue], provider: SubtitleFrameProvider?, imageProvider: SubtitleImageProvider?) {
-        lock.withLock {
-            self.cues = cues
-            self.provider = provider
-            self.imageProvider = imageProvider
-            cachedFrame = nil
-        }
     }
 
     func composition(for asset: AVAsset, isolation: isolated (any Actor)? = #isolation) async throws -> AVVideoComposition {
@@ -52,13 +43,12 @@ final class SubtitleFrameCompositor: @unchecked Sendable {
               (1...8192).contains(size.width), (1...8192).contains(size.height) else {
             return nil
         }
-        let (storedCues, frameProvider, renderImage) = lock.withLock { (cues, provider, imageProvider) }
         do {
-            if let image = try renderImage?(time) { return image }
+            if let imageProvider { return try imageProvider(time) }
         } catch {
             if strictSharedRenderer { throw error }
         }
-        let active = (frameProvider?(time) ?? storedCues).filter {
+        let active = (provider?(time) ?? cues).filter {
             $0.start <= time && time < $0.end && !$0.text.isEmpty
         }
         guard !active.isEmpty else { return nil }

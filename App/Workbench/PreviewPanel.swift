@@ -2,6 +2,7 @@ import AVFoundation
 import SwiftUI
 
 struct PreviewPanel: View {
+    @Bindable var settings = MobileSettings.shared
     let session: WorkbenchSession
     var compact: Bool = false
     let showImport: (ImportAction) -> Void
@@ -16,11 +17,7 @@ struct PreviewPanel: View {
                 }
             }
             let visible = session.visiblePreviewTrackIDs
-            SubtitlePreview(media: session.media, cues: session.overlayCues(trackIDs: visible),
-                            frameProvider: try? session.frameProvider(trackIDs: visible),
-                            revision: session.previewRevision, imageProvider: try? session.imageProvider(trackIDs: visible),
-                            standaloneSize: session.media.isAudioOnly || hasSceneContent ? projectSize : nil,
-                            standaloneTime: session.projectTime + session.playbackOffset, visibleTrackIDs: visible)
+            SubtitlePreview(session: session, previewQuality: settings.previewQuality)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.black)
                 .overlay {
@@ -58,10 +55,6 @@ struct PreviewPanel: View {
         CGSize(width: max(1, session.snapshot?.width ?? 1920), height: max(1, session.snapshot?.height ?? 1080))
     }
 
-    private var hasSceneContent: Bool {
-        session.snapshot?.sceneTracks?.contains { !$0.clips.isEmpty } == true
-    }
-
     private var displaySize: CGSize {
         guard let size = session.media.player.currentItem?.presentationSize, size.width > 0, size.height > 0 else { return projectSize }
         return size
@@ -69,10 +62,7 @@ struct PreviewPanel: View {
 
     private var controls: some View {
         HStack(spacing: compact ? 9 : 16) {
-            Text(MediaTimestamp(seconds: session.projectTime).display)
-                .font(.system(.footnote, design: .monospaced).weight(.semibold))
-                .foregroundStyle(WorkbenchTheme.accent)
-                .accessibilityIdentifier("transport.time")
+            PreviewTimeLabel(session: session)
             Spacer(minLength: 0)
             Button {
                 session.media.step(by: -1)
@@ -108,11 +98,31 @@ struct PreviewPanel: View {
             }
             .accessibilityLabel("下一帧")
             Spacer(minLength: 0)
-            if session.media.frameRate > 0 {
-                Text("\(session.media.frameRate, specifier: "%g") fps")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+            Menu {
+                Picker("预览质量", selection: $settings.previewQuality) {
+                    ForEach(MobilePreviewQuality.allCases, id: \.self) { quality in
+                        Text(quality.title).tag(quality)
+                    }
+                }
+            } label: {
+                VStack(spacing: 1) {
+                    HStack(spacing: 3) {
+                        Text(verbatim: "\(Int(settings.previewQuality.maximumSize.height))p")
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }
+                    if session.media.frameRate > 0 {
+                        Text("\(session.media.frameRate, specifier: "%g") fps")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.caption.monospacedDigit())
+                .fixedSize()
+                .frame(minWidth: 44, minHeight: 43)
             }
+            .accessibilityLabel("预览质量")
+            .accessibilityValue(Text(settings.previewQuality.title))
+            .accessibilityIdentifier("preview.quality")
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 10)
@@ -121,5 +131,16 @@ struct PreviewPanel: View {
 
     private func auditionButton(_ command: MobileShortcut, symbol: String) -> some View {
         Button(command.title, systemImage: symbol) { session.auditionSubtitle(command) }
+    }
+}
+
+private struct PreviewTimeLabel: View {
+    let session: WorkbenchSession
+
+    var body: some View {
+        Text(MediaTimestamp(seconds: session.projectTime).display)
+            .font(.system(.footnote, design: .monospaced).weight(.semibold))
+            .foregroundStyle(WorkbenchTheme.accent)
+            .accessibilityIdentifier("transport.time")
     }
 }

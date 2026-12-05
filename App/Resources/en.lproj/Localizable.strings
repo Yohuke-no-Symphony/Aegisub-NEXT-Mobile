@@ -450,6 +450,10 @@
 "音频能量边界吸附" = "Snap to audio energy boundaries";
 "预览" = "Preview";
 "预览质量" = "Preview quality";
+"低清 · 320p" = "Low · 320p";
+"流畅 · 540p" = "Smooth · 540p";
+"标准 · 720p" = "Standard · 720p";
+"高清 · 1080p" = "High · 1080p";
 "频率分带" = "Frequency bands";
 "颜色标签" = "Color tags";
 "颜色标签筛选" = "Color tag filter";
