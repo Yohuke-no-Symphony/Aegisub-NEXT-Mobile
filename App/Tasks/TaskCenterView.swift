@@ -17,10 +17,23 @@ struct TaskCenterView: View {
                 } else {
                     List(center.entries) { entry in
                         VStack(alignment: .leading, spacing: 8) {
-                            Label(entry.kind.title, systemImage: entry.kind.icon).font(.headline)
-                            Text(entry.title).lineLimit(1)
-                            LabeledContent(entry.state.title) { Text(entry.started, style: .time) }
-                                .font(.footnote).foregroundStyle(.secondary)
+                            HStack(alignment: .top) {
+                                Label(entry.kind.title, systemImage: entry.kind.icon).font(.headline)
+                                Spacer(minLength: 8)
+                                Text(entry.state.title)
+                                    .font(.caption.weight(.semibold))
+                                    .multilineTextAlignment(.trailing)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(entry.state.badgeColor.opacity(0.25), in: Capsule())
+                            }
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(entry.title).lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text(entry.started, style: .time)
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .fixedSize()
+                            }
                             if entry.state == .preparing || inspectingJob == entry.id {
                                 ProgressView()
                             } else if entry.state.isActive {
@@ -29,11 +42,8 @@ struct TaskCenterView: View {
                             if let detail = entry.detail {
                                 Text(detail).font(.footnote).foregroundStyle(WorkbenchTheme.warning)
                             }
-                            HStack {
-                                if entry.state.isActive {
-                                    Button("取消", role: .destructive) { center.cancel(entry.id) }
-                                        .disabled(entry.state == .cancelling)
-                                } else {
+                            if !entry.state.isActive {
+                                HStack {
                                     if let url = center.output(for: entry.id) {
                                         ShareLink(item: url) { Label("存储或分享", systemImage: "square.and.arrow.up") }
                                     }
@@ -44,13 +54,21 @@ struct TaskCenterView: View {
                                             choosingMedia = true
                                         }.disabled(inspectingJob != nil)
                                     }
-                                    Button("移除", role: .destructive) { center.remove(entry.id) }
                                 }
+                                .buttonStyle(.borderless)
+                                .font(.footnote)
                             }
-                            .buttonStyle(.borderless)
-                            .font(.footnote)
                         }
                         .padding(.vertical, 4)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if entry.state.isActive {
+                                Button("取消", systemImage: "xmark.circle") { center.cancel(entry.id) }
+                                    .tint(.orange)
+                                    .disabled(entry.state == .cancelling)
+                            } else {
+                                Button("删除", systemImage: "trash", role: .destructive) { center.remove(entry.id) }
+                            }
+                        }
                     }
                 }
             }
@@ -76,6 +94,22 @@ struct TaskCenterView: View {
             Button("好", role: .cancel) { authorizationError = nil }
         } message: {
             Text(authorizationError ?? "")
+        }
+    }
+}
+
+private extension MobileTask.State {
+    var badgeColor: Color {
+        switch self {
+        case .preparing: .cyan
+        case .queued: .indigo
+        case .running: .blue
+        case .cancelling: .orange
+        case .completed: .green
+        case .failed: .red
+        case .cancelled: .gray
+        case .interrupted: .brown
+        case .needsMedia: .purple
         }
     }
 }
