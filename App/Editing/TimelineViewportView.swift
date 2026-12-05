@@ -29,7 +29,8 @@ private final class TimelineTouchPan: UIPanGestureRecognizer {
 @MainActor
 final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate, UIPointerInteractionDelegate {
     // iPadOS routes unmodified deletion through UIKeyInput. The timeline has no onscreen keyboard.
-    private let timelineInputView = UIView(frame: .zero)
+    private let timelineInputView = TimelineKeyboardInputView()
+    var autocorrectionType: UITextAutocorrectionType = .no
     override var inputView: UIView? { timelineInputView }
     var hasText: Bool { deleteClips != nil }
     func insertText(_ text: String) {
@@ -128,6 +129,8 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         contentMode = .redraw
         isMultipleTouchEnabled = true
         accessibilityIdentifier = "workbench.timeline.viewport"
+        inputAssistantItem.leadingBarButtonGroups = []
+        inputAssistantItem.trailingBarButtonGroups = []
 
         let drag = TimelineTouchPan(target: self, action: #selector(pan(_:)))
         drag.delegate = self
@@ -1044,4 +1047,17 @@ private final class TimelineAccessibilityItem: UIAccessibilityElement {
 
     override func accessibilityIncrement() { adjust?(1) }
     override func accessibilityDecrement() { adjust?(-1) }
+}
+
+private final class TimelineKeyboardInputView: UIInputView {
+    init() {
+        super.init(frame: .zero, inputViewStyle: .default)
+        allowsSelfSizing = true
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        heightAnchor.constraint(equalToConstant: 0).isActive = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 }

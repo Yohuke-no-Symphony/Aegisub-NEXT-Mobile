@@ -50,7 +50,7 @@ struct TimelinePanel: View {
                 if !compact {
                     toolbar(content, axis: .vertical)
                 }
-                timelineViewport(content)
+                TimelineViewport(configure: updateViewport)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
             }
@@ -76,20 +76,26 @@ struct TimelinePanel: View {
         .trackManagementDialogs(session: session, state: $trackDialogs)
     }
 
-    private func timelineViewport(_ content: TimelineViewportContent) -> TimelineViewport {
-        let copy: (() -> Void)? = content.selectedLayer != nil && !session.isSavingProject ? { copySelection() } : nil
-        let paste: (() -> Void)? = session.canPasteClips ? { _ = session.pasteClips() } : nil
-        let delete: (() -> Void)? = !content.selectedLayers.isEmpty && !session.isSavingProject ? {
+    private func updateViewport(_ view: TimelineViewportView) {
+        let content = viewportContent
+        view.onScale = { scale = Double($0) }
+        view.onSeek = seek
+        view.onStep = step(mediaFrames:)
+        view.onSelect = select
+        view.onSelectTrack = select(trackID:)
+        view.onCollapse = toggleCollapsed
+        view.onEdit = commit
+        view.onMoveMarker = moveMarker
+        view.shortcuts = ClipHardwareShortcuts()
+        view.copyClips = content.selectedLayer != nil && !session.isSavingProject ? { copySelection() } : nil
+        view.pasteClips = session.canPasteClips ? { _ = session.pasteClips() } : nil
+        view.deleteClips = !content.selectedLayers.isEmpty && !session.isSavingProject ? {
             session.removeClips(session.selectedTimelineClipIDs)
         } : nil
-        return TimelineViewport(content: content, zoom: zoom, onScale: { scale = Double($0) },
-                                onSeek: seek, onStep: step(mediaFrames:), onSelect: select,
-                                onSelectTrack: select(trackID:), onCollapse: toggleCollapsed,
-                                onEdit: commit, onMoveMarker: moveMarker,
-                                shortcuts: ClipHardwareShortcuts(), onCopy: copy, onPaste: paste, onDelete: delete,
-                                onKeyboardFocus: { session.clipTrackState.timelineHasKeyboardFocus = $0 },
-                                onTrackMenu: trackContextActions,
-                                onClipMenu: { clipContextActions($0, selected: content.selectedLayers) })
+        view.onKeyboardFocus = { session.clipTrackState.timelineHasKeyboardFocus = $0 }
+        view.onTrackMenu = trackContextActions
+        view.onClipMenu = { clipContextActions($0, selected: content.selectedLayers) }
+        view.update(content, zoom: zoom)
     }
 
     private func projectTracks() -> [TimelineViewportContent.Track] {

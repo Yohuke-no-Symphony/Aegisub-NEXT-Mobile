@@ -2,10 +2,15 @@ import SwiftUI
 import UIKit
 
 struct WorkbenchKeyboardShortcuts: UIViewRepresentable {
+    let presentation: WorkbenchKeyboardPresentation
     let bindings: [MobileShortcut: MobileShortcutKey]
     let perform: (MobileShortcut) -> Void
 
-    func makeUIView(context: Context) -> WorkbenchKeyboardAnchor { WorkbenchKeyboardAnchor() }
+    func makeUIView(context: Context) -> WorkbenchKeyboardAnchor {
+        let anchor = WorkbenchKeyboardAnchor()
+        anchor.keyboard.presentation = presentation
+        return anchor
+    }
 
     func updateUIView(_ anchor: WorkbenchKeyboardAnchor, context: Context) {
         anchor.keyboard.perform = perform
@@ -40,6 +45,7 @@ final class WorkbenchKeyboardInteraction: NSObject, UIInteraction {
     private var locale = Locale.autoupdatingCurrent
     private weak var controller: UIViewController?
     private var registered: [UIKeyCommand] = []
+    var presentation: WorkbenchKeyboardPresentation?
     private weak var editingField: UIView?
 
     func update(_ next: [MobileShortcut: MobileShortcutKey], locale: Locale) {
@@ -51,6 +57,8 @@ final class WorkbenchKeyboardInteraction: NSObject, UIInteraction {
 
     func willMove(to view: UIView?) {
         NotificationCenter.default.removeObserver(self)
+        presentation?.attach(to: nil)
+        editingField = nil
         unregister()
     }
 
@@ -66,6 +74,7 @@ final class WorkbenchKeyboardInteraction: NSObject, UIInteraction {
                      UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(editingChanged(_:)), name: name, object: nil)
         }
+        presentation?.attach(to: window)
         activateWindow()
     }
 

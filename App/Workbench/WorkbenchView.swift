@@ -12,6 +12,7 @@ struct WorkbenchView: View {
     @State private var session = WorkbenchSession(recentProjects: .shared)
     @State private var showingWelcome = true
     @State private var switchingProject = false
+    @State private var keyboardPresentation = WorkbenchKeyboardPresentation()
     private let settings = MobileSettings.shared
     private let tasks = MobileTaskCenter.shared
     @State private var layout = DockNode.standard
@@ -60,13 +61,14 @@ struct WorkbenchView: View {
                 }
             }
         }
+        .ignoresSafeArea(keyboardPresentation.isConnected ? .keyboard : [], edges: .bottom)
         .background(WorkbenchTheme.canvas)
     }
 
     var body: some View {
         pageContent
         .background {
-            WorkbenchKeyboardShortcuts(bindings: shortcutBindings, perform: runShortcut)
+            WorkbenchKeyboardShortcuts(presentation: keyboardPresentation, bindings: shortcutBindings, perform: runShortcut)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }

@@ -45,12 +45,7 @@ struct TextKitSelectionEditor: UIViewRepresentable {
         let accent = UIColor(WorkbenchTheme.accent)
         view.tintColor = accent
         view.onAdvance = onAdvance
-        if requestFocus, !view.isFirstResponder {
-            Task { @MainActor [weak view, weak coordinator] in
-                guard coordinator?.parent.requestFocus == true, view?.window != nil else { return }
-                view?.becomeFirstResponder()
-            }
-        }
+        view.requestsEditingFocus = requestFocus
         guard view.markedTextRange == nil else { return }
 
         let traits = view.traitCollection.modifyingTraits {
