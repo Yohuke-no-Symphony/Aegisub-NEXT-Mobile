@@ -1,0 +1,44 @@
+#ifndef AEGINEXT_ENGINE_H
+#define AEGINEXT_ENGINE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct AegiNextBuffer {
+    uint8_t *data;
+    size_t length;
+} AegiNextBuffer;
+
+/*
+ * All calls returning int32_t return zero on success. When a result buffer
+ * is accepted, a nonzero status may supply a UTF-8 error message.
+ * A returned result remains valid until aegnext_buffer_release, which
+ * clears the buffer fields. Pass a fresh result for each call.
+ * A single session may be shared across threads. Results are snapshots.
+ */
+uint32_t aegnext_abi_version(void);
+int32_t aegnext_session_create(uint64_t *session);
+void aegnext_session_release(uint64_t session);
+int32_t aegnext_session_open(uint64_t session, const uint8_t *bytes, size_t length, AegiNextBuffer *result);
+int32_t aegnext_session_save(uint64_t session, AegiNextBuffer *result);
+int32_t aegnext_session_query(uint64_t session, const uint8_t *json, size_t length, AegiNextBuffer *result);
+int32_t aegnext_session_command(uint64_t session, const uint8_t *json, size_t length, AegiNextBuffer *result);
+/* Returns 1 when the shared desktop renderer is linked and 0 otherwise. */
+int32_t aegnext_renderer_available(void);
+/*
+ * Render request JSON has time:{numerator,denominator}, optionally
+ * projectDirectory (absolute) and trackId. On success result is tightly
+ * packed, top-down premultiplied sRGB BGRA8 at the project dimensions.
+ */
+int32_t aegnext_session_render(uint64_t session, const uint8_t *json, size_t length, AegiNextBuffer *result);
+void aegnext_buffer_release(AegiNextBuffer *result);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

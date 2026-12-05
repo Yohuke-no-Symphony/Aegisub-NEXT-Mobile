@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+
+[[ ${AEGINEXT_SHARED_RENDERER:-NO} == YES ]] || exit 0
+case "$PLATFORM_NAME" in
+    iphoneos) slice=ios-arm64 ;;
+    iphonesimulator) slice=ios-arm64-simulator ;;
+    *) printf 'Unsupported renderer platform: %s\n' "$PLATFORM_NAME" >&2; exit 1 ;;
+esac
+
+destination="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+mkdir -p -- "$destination"
+for name in libSkiaSharp libHarfBuzzSharp; do
+    framework="$AEGINEXT_NATIVE_DIR/$name.xcframework/$slice/$name.framework"
+    [[ -f "$framework/$name" ]] || { printf 'Missing renderer framework: %s\n' "$framework" >&2; exit 1; }
+    embedded="$destination/$name.framework"
+    /usr/bin/ditto "$framework" "$embedded"
+    rm -rf -- "$embedded/Headers" "$embedded/Modules"
+    if [[ $PLATFORM_NAME == iphonesimulator ]]; then
+        /usr/bin/codesign --force --sign - --timestamp=none "$embedded"
+    elif [[ ${CODE_SIGNING_ALLOWED:-NO} == YES && -n ${EXPANDED_CODE_SIGN_IDENTITY:-} ]]; then
+        /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp=none "$embedded"
+    fi
+done

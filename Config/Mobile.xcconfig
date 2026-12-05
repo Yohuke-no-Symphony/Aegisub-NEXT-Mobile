@@ -1,0 +1,17 @@
+PRODUCT_NAME = AegiNextMobile
+AEGINEXT_BUNDLE_IDENTIFIER = com.yosymph.aeginext.mobile
+PRODUCT_BUNDLE_IDENTIFIER = $(AEGINEXT_BUNDLE_IDENTIFIER)
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = Config/Info.plist
+INFOPLIST_KEY_CFBundleDisplayName = AegiNext
+INFOPLIST_KEY_UILaunchScreen_Generation = YES
+INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES
+INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+CODE_SIGN_STYLE = Automatic
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks
+AEGINEXT_NATIVE_DIR = $(SRCROOT)/build/NativeCore/$(CONFIGURATION)-SharedRenderer
+AEGINEXT_SHARED_RENDERER = YES

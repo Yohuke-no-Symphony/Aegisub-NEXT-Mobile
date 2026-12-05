@@ -1,93 +1,39 @@
-# AegiNEXT-Mobile
+# AegiNext Mobile
 
+AegiNext 的 iPadOS／iOS 离线字幕工作台。支持 iOS 和 iPadOS 26.0 及以上版本。iPad 提供可调整的工作区，iPhone 在上方保留预览，下方按功能标签切换。
 
+界面设计基准位于 `web-prototype/index.html`。原生 App 通过 SwiftUI、UIKit 和 AVFoundation 接入设备能力。C# 桌面共享源码由 `Vendor/AegiNext` 子模块锁定。桥接工程、头文件和移动构建兼容补丁位于 `NativeCore/`。
 
-## Getting started
+## 开发环境
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+安装 Xcode 27.2 与 .NET SDK 10.0.404。默认用 Apple Silicon 构建。选用其他 Xcode 安装时设置 `DEVELOPER_DIR`。
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-git remote add origin https://git.crestruction.org/yosymph/tools/aeginext-mobile.git
-git branch -M main
-git push -uf origin main
+```bash
+git submodule update --init Vendor/AegiNext
+./Distribution/build.sh
+./Distribution/build.sh --test unit
+./Distribution/build.sh --test ui --destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.0'
 ```
 
-## Integrate with your tools
+模拟器构建默认跳过签名。测试运行结果保存在 `build/TestResults/`。按 `xcrun simctl list devices available` 选择已安装的型号与系统。使用共享 Scheme `AegiNextMobile` 在 Xcode 中开发前，先执行 `./Distribution/build-core.sh --configuration Debug`，然后打开 `AegiNextMobile.xcodeproj`。
 
-* [Set up project integrations](https://git.crestruction.org/yosymph/tools/aeginext-mobile/-/settings/integrations)
+核心构建把锁定提交导出到构建目录，应用移动端兼容补丁，并分别发布设备和模拟器产物。使用桌面工作目录联调时可显式指定 `--core-source`。正式归档从锁定源码重建。
 
-## Collaborate with your team
+## 真机与归档
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+从 `xcrun devicectl list devices` 获取已配对设备的标识，并使用自己的签名团队和 App 标识。
 
-## Test and Deploy
+```bash
+./Distribution/build.sh --install --device DEVICE_ID --team TEAM_ID --bundle-id BUNDLE_ID
+./release.sh --version 0.1.0 --build 1 --team TEAM_ID --bundle-id BUNDLE_ID --ipa debugging
+```
 
-Use the built-in continuous integration in GitLab.
+本地 Release 归档输出到 `Artifacts/0.1.0/1/`。要导出适用于注册设备的发行测试包，可使用 `--ipa release-testing`。需要 Xcode 联网更新签名配置时，显式添加 `--allow-provisioning-updates`。
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+## 工作台与本机验收
 
-***
+从「工程」打开 .aeginext 文件，使用 Files 选取或重连媒体。在时间线点击波形定位，选择字幕片段后可编辑起止时间、文字、样式与特效。样式库和特效库支持整卡选择。个人库、窗口布局和恢复快照保存在 App 沙盒中。
 
-# Editing this README
+顶部「导出」提供 ASS、SRT 及视频烧录。视频烧录支持 SDR H.264／AAC MP4。默认构建使用桌面共享的 Skia／HarfBuzz 渲染器，视频预览与烧录共用该渲染路径。开发时可用 `--system-renderer` 单独构建 Core Text 兼容路径。
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
-
-## Suggestions for a good README
-
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+在本机通过 Files 打开「被搭讪了」测试实际工作流。自动测试使用随测试目标打包的短 VFR 夹具。

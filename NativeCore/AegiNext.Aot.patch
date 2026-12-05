@@ -1,0 +1,768 @@
+diff --git a/src/AegiNext.Application/ClipMaskPlacementJsonMigration.cs b/src/AegiNext.Application/ClipMaskPlacementJsonMigration.cs
+index 115e3681c3f37c9788eaa42d9085fae6974d22d4..68b976050cdf0ec79e5079aefce62457af94a7c4 100644
+--- a/src/AegiNext.Application/ClipMaskPlacementJsonMigration.cs
++++ b/src/AegiNext.Application/ClipMaskPlacementJsonMigration.cs
+@@ -8,8 +8,8 @@ internal static class ClipMaskPlacementJsonMigration
+ {
+     internal static void Upgrade(JsonObject document, JsonSerializerOptions options)
+     {
+-        var width = document["width"]?.Deserialize<int>(options) ?? throw new JsonException("The project canvas width is missing.");
+-        var height = document["height"]?.Deserialize<int>(options) ?? throw new JsonException("The project canvas height is missing.");
++        var width = document["width"]?.Deserialize(MigrationJson.TypeInfo<int>(options)) ?? throw new JsonException("The project canvas width is missing.");
++        var height = document["height"]?.Deserialize(MigrationJson.TypeInfo<int>(options)) ?? throw new JsonException("The project canvas height is missing.");
+         if (width <= 0 || height <= 0)
+         {
+             throw new JsonException("The project canvas dimensions must be positive.");
+@@ -52,7 +52,7 @@ internal static class ClipMaskPlacementJsonMigration
+             throw new JsonException("A legacy mask must contain its complete pixel pivot.");
+         }
+ 
+-        var pivot = pivotNode.Deserialize<ScenePoint>(options);
++        var pivot = pivotNode.Deserialize(MigrationJson.TypeInfo<ScenePoint>(options));
+         if (!double.IsFinite(pivot.X) || !double.IsFinite(pivot.Y) ||
+             pivot.X is < -1e9 or > 1e9 || pivot.Y is < -1e9 or > 1e9)
+         {
+@@ -61,9 +61,9 @@ internal static class ClipMaskPlacementJsonMigration
+ 
+         var prepared = mask.DeepClone().AsObject();
+         prepared["transform"]!.AsObject().Remove("pivot");
+-        prepared["placement"] = JsonSerializer.SerializeToNode(new LayerPosition(), options);
+-        prepared["referenceFrame"] = JsonSerializer.SerializeToNode(new MaskReferenceFrame(), options);
+-        var geometry = prepared.Deserialize<ClipMask>(options) ?? throw new JsonException("A legacy mask cannot be null.");
++        prepared["placement"] = JsonSerializer.SerializeToNode(new LayerPosition(), MigrationJson.TypeInfo<LayerPosition>(options));
++        prepared["referenceFrame"] = JsonSerializer.SerializeToNode(new MaskReferenceFrame(), MigrationJson.TypeInfo<MaskReferenceFrame>(options));
++        var geometry = prepared.Deserialize(MigrationJson.TypeInfo<ClipMask>(options)) ?? throw new JsonException("A legacy mask cannot be null.");
+         var line = new SubtitleLine();
+         ProjectValidator.Validate(new()
+         {
+@@ -78,7 +78,7 @@ internal static class ClipMaskPlacementJsonMigration
+             Offset = new(pivot.X - anchor.X * canvasSize.X, pivot.Y - anchor.Y * canvasSize.Y)
+         };
+         transform.Remove("pivot");
+-        mask["placement"] = JsonSerializer.SerializeToNode(placement, options);
+-        mask["referenceFrame"] = JsonSerializer.SerializeToNode(frame, options);
++        mask["placement"] = JsonSerializer.SerializeToNode(placement, MigrationJson.TypeInfo<LayerPosition>(options));
++        mask["referenceFrame"] = JsonSerializer.SerializeToNode(frame, MigrationJson.TypeInfo<MaskReferenceFrame>(options));
+     }
+ }
+diff --git a/src/AegiNext.Application/FlatClipJsonMigration.cs b/src/AegiNext.Application/FlatClipJsonMigration.cs
+index 754677f1b7dee57497429f249441fd672b2bf09d..4d24a809b23096b624e3fe931364fe8862c7b12c 100644
+--- a/src/AegiNext.Application/FlatClipJsonMigration.cs
++++ b/src/AegiNext.Application/FlatClipJsonMigration.cs
+@@ -68,7 +68,8 @@ internal static class FlatClipJsonMigration
+             metadata.Remove("children");
+             metadata["kind"] = "SHAPE";
+             metadata["trackId"] = ProjectTrack.DEFAULT_TRACK_ID;
+-            var group = metadata.Deserialize<ProjectLayer>(options) ?? throw new JsonException("A legacy group cannot be null.");
++            var group = MigrationJson.Deserialize<ProjectLayer>(metadata, options, ProjectStorageDefaults.RestoreLayer) ??
++                throw new JsonException("A legacy group cannot be null.");
+             if (group.SubtitleId is not null || group.Shape is not null || group.Image is not null)
+             {
+                 throw new JsonException("A legacy group cannot contain subtitle, shape, or image payloads.");
+@@ -83,9 +84,9 @@ internal static class FlatClipJsonMigration
+             foreach (var childNode in children)
+             {
+                 var child = childNode as JsonObject ?? throw new JsonException("A legacy group child cannot be null.");
+-                var start = child["start"]?.Deserialize<MediaTime>(options) ?? throw new JsonException("A legacy group child is missing its start time.");
+-                var end = child["end"]?.Deserialize<MediaTime>(options) ?? throw new JsonException("A legacy group child is missing its end time.");
+-                var blend = child["blend"]?.Deserialize<BlendMode>(options) ?? throw new JsonException("A legacy group child is missing its blend mode.");
++                var start = child["start"]?.Deserialize(MigrationJson.TypeInfo<MediaTime>(options)) ?? throw new JsonException("A legacy group child is missing its start time.");
++                var end = child["end"]?.Deserialize(MigrationJson.TypeInfo<MediaTime>(options)) ?? throw new JsonException("A legacy group child is missing its end time.");
++                var blend = child["blend"]?.Deserialize(MigrationJson.TypeInfo<BlendMode>(options)) ?? throw new JsonException("A legacy group child is missing its blend mode.");
+                 if (start < group.Start || end > group.End || blend != BlendMode.NORMAL)
+                 {
+                     throw CannotFlatten(group);
+@@ -119,10 +120,10 @@ internal static class FlatClipJsonMigration
+             var trackId = CreateSceneTrackId(id, trackIds);
+             sceneTracks.Add(id, trackId);
+             var track = new ProjectTrack { Id = trackId, Name = CreateSceneTrackName(layer["name"]?.GetValue<string>() ?? "Clip") };
+-            tracks.Add(JsonSerializer.SerializeToNode(track, options));
++            tracks.Add(JsonSerializer.SerializeToNode(track, MigrationJson.TypeInfo<ProjectTrack>(options)));
+             clip["trackId"] = trackId;
+         }
+-        flattened.Add(clip);
++        flattened.Add((JsonNode)clip);
+     }
+ 
+     private static (JsonArray Tracks, Dictionary<Guid, List<Guid>> Owners) ArrangeTracks(JsonArray clips,
+@@ -130,8 +131,8 @@ internal static class FlatClipJsonMigration
+     {
+         var originals = legacyTracks.OfType<JsonObject>().ToArray();
+         var originalIds = originals.Select(track => RequiredId(track, "id")).ToArray();
+-        var parsed = clips.Select(clip => clip!.Deserialize<ProjectLayer>(options) ??
+-            throw new JsonException("A legacy clip cannot be null.")).ToArray();
++        var parsed = clips.Select(clip => MigrationJson.Deserialize<ProjectLayer>(clip, options,
++            ProjectStorageDefaults.RestoreLayer) ?? throw new JsonException("A legacy clip cannot be null.")).ToArray();
+         var allocation = new LegacyTrackOrderAllocator(parsed, originalIds).Allocate();
+         var reverse = new LegacyTrackOrderAllocator(parsed, originalIds, true).Allocate();
+         if (reverse.TrackOwners.Length < allocation.TrackOwners.Length)
+@@ -275,7 +276,7 @@ internal static class FlatClipJsonMigration
+                     mapped["ownerId"] = trackId;
+                     if (identities.Add(mapped.ToJsonString()))
+                     {
+-                        upgraded.Add(mapped);
++                        upgraded.Add((JsonNode)mapped);
+                     }
+                 }
+             }
+diff --git a/src/AegiNext.Application/GraphicAssetJsonMigration.cs b/src/AegiNext.Application/GraphicAssetJsonMigration.cs
+index a92bc8ed71bed91582b7501bba4db065d8fc80d0..bc79200adcc4bf81d28cce4902f536e35f39e129 100644
+--- a/src/AegiNext.Application/GraphicAssetJsonMigration.cs
++++ b/src/AegiNext.Application/GraphicAssetJsonMigration.cs
+@@ -18,7 +18,7 @@ internal static class GraphicAssetJsonMigration
+             {
+                 var path = value["relativePath"]?.GetValue<string>() ?? string.Empty;
+                 var name = path.Split('/').LastOrDefault();
+-                items.Add(new JsonObject
++                items.Add((JsonNode)new JsonObject
+                 {
+                     ["id"] = value["id"]?.DeepClone(),
+                     ["assetId"] = value["id"]?.DeepClone(),
+diff --git a/src/AegiNext.Application/Presets/EffectLibraryManifestStore.cs b/src/AegiNext.Application/Presets/EffectLibraryManifestStore.cs
+index 965f65d16a17ff02de55dac9c2780308e87886db..f3108e719c8b69732ccdba5c4432e564508bded0 100644
+--- a/src/AegiNext.Application/Presets/EffectLibraryManifestStore.cs
++++ b/src/AegiNext.Application/Presets/EffectLibraryManifestStore.cs
+@@ -14,11 +14,12 @@ internal static class EffectLibraryManifestStore
+     private static readonly UTF8Encoding strictUtf8 = new(false, true);
+     private static readonly SearchValues<char> hexadecimal = SearchValues.Create("0123456789abcdef");
+     private static readonly JsonSerializerOptions options = CreateOptions();
++    private static readonly JsonTypeInfo<EffectLibraryManifest> typeInfo = (JsonTypeInfo<EffectLibraryManifest>)options.GetTypeInfo(typeof(EffectLibraryManifest));
+ 
+     internal static byte[] Serialize(EffectLibraryManifest manifest)
+     {
+         Validate(manifest);
+-        var bytes = JsonSerializer.SerializeToUtf8Bytes(manifest, options);
++        var bytes = JsonSerializer.SerializeToUtf8Bytes(manifest, typeInfo);
+         if (bytes.Length > MAXIMUM_FILE_BYTES)
+         {
+             throw new InvalidDataException("效果库清单超过容量预算。");
+@@ -49,7 +50,7 @@ internal static class EffectLibraryManifestStore
+             {
+                 return null;
+             }
+-            var manifest = document.RootElement.Deserialize<EffectLibraryManifest>(options) ??
++            var manifest = document.RootElement.Deserialize(typeInfo) ??
+                 throw new JsonException("效果库清单不能为 null。");
+             Validate(manifest);
+             return manifest;
+@@ -140,8 +141,7 @@ internal static class EffectLibraryManifestStore
+ 
+     private static JsonSerializerOptions CreateOptions()
+     {
+-        var resolver = new DefaultJsonTypeInfoResolver();
+-        resolver.Modifiers.Add(info =>
++        var resolver = AegiNextPersistenceContext.Default.WithAddedModifier(info =>
+         {
+             if (info.Type == typeof(EffectLibraryManifest))
+             {
+diff --git a/src/AegiNext.Application/Presets/EffectLibraryPackageStore.cs b/src/AegiNext.Application/Presets/EffectLibraryPackageStore.cs
+index 3e38743681c7dca6e3fa16dc51856e16a7c4b82c..1f8f0a06928451c70c6b75a892659589746b54ba 100644
+--- a/src/AegiNext.Application/Presets/EffectLibraryPackageStore.cs
++++ b/src/AegiNext.Application/Presets/EffectLibraryPackageStore.cs
+@@ -5,6 +5,7 @@ using System.Security.Cryptography;
+ using System.Text;
+ using System.Text.Json;
+ using System.Text.Json.Serialization;
++using System.Text.Json.Serialization.Metadata;
+ using AegiNext.Application.Fonts;
+ using AegiNext.Core.Fonts;
+ using AegiNext.Core.Presets;
+@@ -26,9 +27,12 @@ public static class EffectLibraryPackageStore
+         WriteIndented = true,
+         MaxDepth = 8,
+         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+-        RespectRequiredConstructorParameters = true
++        RespectRequiredConstructorParameters = true,
++        TypeInfoResolver = AegiNextPersistenceContext.Default
+     };
+ 
++    private static readonly JsonTypeInfo<EffectLibraryPackageManifest> typeInfo = (JsonTypeInfo<EffectLibraryPackageManifest>)options.GetTypeInfo(typeof(EffectLibraryPackageManifest));
++
+     /// <summary>流式读取并完整验证效果库包，不向文件系统解压。</summary>
+     public static Task<EffectLibraryPackage> LoadAsync(string path, CancellationToken cancellationToken = default)
+     {
+@@ -169,7 +173,7 @@ public static class EffectLibraryPackageStore
+             IncludesFonts = package.IncludesFonts,
+             FontFamilies = package.IncludesFonts ? PrivateFontFiles.References(package.FontFamilies) : []
+         };
+-        var manifestBytes = JsonSerializer.SerializeToUtf8Bytes(manifest, options);
++        var manifestBytes = JsonSerializer.SerializeToUtf8Bytes(manifest, typeInfo);
+         if (manifestBytes.Length > MAXIMUM_MANIFEST_BYTES || files.Count >= MAXIMUM_ENTRY_COUNT ||
+             files.Values.Sum(bytes => (long)bytes.Length) + manifestBytes.Length > MAXIMUM_FILE_BYTES)
+         {
+@@ -218,7 +222,7 @@ public static class EffectLibraryPackageStore
+             _ = strictUtf8.GetCharCount(manifestBytes);
+             using var document = JsonDocument.Parse(manifestBytes, new() { MaxDepth = 8 });
+             RejectDuplicateKeys(document.RootElement);
+-            var manifest = document.RootElement.Deserialize<EffectLibraryPackageManifest>(options) ??
++            var manifest = document.RootElement.Deserialize(typeInfo) ??
+                 throw new InvalidDataException("交换包清单不能为 null。");
+             if (manifest.Version != (stylesOnly ? 1 : 2) || manifest.Format != (stylesOnly ? "aeginext.styles" : "aeginext.library") ||
+                 manifest.Styles.IsDefault || manifest.Effects.IsDefault || manifest.FontFamilies.IsDefault ||
+diff --git a/src/AegiNext.Application/Presets/EffectScriptPresetStore.cs b/src/AegiNext.Application/Presets/EffectScriptPresetStore.cs
+index b0521f4da6efc929ca46cb5e30047c07e4712261..111695d16e1d879590be730f24f440d77b5421f3 100644
+--- a/src/AegiNext.Application/Presets/EffectScriptPresetStore.cs
++++ b/src/AegiNext.Application/Presets/EffectScriptPresetStore.cs
+@@ -15,6 +15,7 @@ public static class EffectScriptPresetStore
+     public const int MAXIMUM_FILE_BYTES = 8 * 1024 * 1024;
+     private static readonly UTF8Encoding utf8 = new(false, true);
+     private static readonly JsonSerializerOptions options = CreateOptions();
++    private static readonly JsonTypeInfo<EffectScriptPresetDocument> typeInfo = (JsonTypeInfo<EffectScriptPresetDocument>)options.GetTypeInfo(typeof(EffectScriptPresetDocument));
+ 
+     /// <summary>完整读取、验证个人库，不修改磁盘或调用方快照。</summary>
+     public static async Task<EffectScriptPresetDocument> LoadAsync(string path, CancellationToken cancellationToken = default)
+@@ -27,7 +28,7 @@ public static class EffectScriptPresetStore
+     public static byte[] Serialize(EffectScriptPresetDocument collection)
+     {
+         EffectScriptPresetService.Validate(collection);
+-        var bytes = JsonSerializer.SerializeToUtf8Bytes(collection, options);
++        var bytes = JsonSerializer.SerializeToUtf8Bytes(collection, typeInfo);
+         if (bytes.Length > MAXIMUM_FILE_BYTES)
+         {
+             throw new InvalidDataException("特效脚本库超过 8 MiB。");
+@@ -55,7 +56,7 @@ public static class EffectScriptPresetStore
+                 throw new JsonException("脚本库缺少版本或模板集合。");
+             }
+ 
+-            var collection = root.Deserialize<EffectScriptPresetDocument>(options) ?? throw new JsonException("脚本库不能为 null。");
++            var collection = root.Deserialize(typeInfo) ?? throw new JsonException("脚本库不能为 null。");
+             EffectScriptPresetService.Validate(collection);
+             return collection;
+         }
+@@ -209,8 +210,7 @@ public static class EffectScriptPresetStore
+ 
+     private static JsonSerializerOptions CreateOptions()
+     {
+-        var resolver = new DefaultJsonTypeInfoResolver();
+-        resolver.Modifiers.Add(info =>
++        var resolver = AegiNextPersistenceContext.Default.WithAddedModifier(info =>
+         {
+             if (info.Kind == JsonTypeInfoKind.Object &&
+                 (info.Type == typeof(EffectScriptPresetDocument) || info.Type == typeof(EffectScriptPreset)))
+diff --git a/src/AegiNext.Application/Presets/SubtitleStylePresetMetadataStore.cs b/src/AegiNext.Application/Presets/SubtitleStylePresetMetadataStore.cs
+index bd50d391ef3cb08b591a03ce0e3e96fb9db57733..b6f73d7e7dba415dc5e5af12456ce181078825f6 100644
+--- a/src/AegiNext.Application/Presets/SubtitleStylePresetMetadataStore.cs
++++ b/src/AegiNext.Application/Presets/SubtitleStylePresetMetadataStore.cs
+@@ -16,6 +16,7 @@ public static class SubtitleStylePresetMetadataStore
+     public const int MAXIMUM_FILE_BYTES = 16 * 1024 * 1024;
+     private static readonly UTF8Encoding strictUtf8 = new(false, true);
+     private static readonly JsonSerializerOptions options = CreateOptions();
++    private static readonly JsonTypeInfo<SubtitleStylePresetCollection> typeInfo = (JsonTypeInfo<SubtitleStylePresetCollection>)options.GetTypeInfo(typeof(SubtitleStylePresetCollection));
+ 
+     /// <summary>读取并验证交换文件；文件不存在时抛出对应 I/O 异常。</summary>
+     public static async Task<SubtitleStylePresetCollection> LoadAsync(string path, CancellationToken cancellationToken = default)
+@@ -66,7 +67,7 @@ public static class SubtitleStylePresetMetadataStore
+     public static byte[] Serialize(SubtitleStylePresetCollection collection)
+     {
+         SubtitleStylePresetValidator.Validate(collection);
+-        var result = JsonSerializer.SerializeToUtf8Bytes(collection, options);
++        var result = JsonSerializer.SerializeToUtf8Bytes(collection, typeInfo);
+         if (result.Length > MAXIMUM_FILE_BYTES)
+         {
+             throw new InvalidDataException("预设文件超过 16 MiB。");
+@@ -94,7 +95,7 @@ public static class SubtitleStylePresetMetadataStore
+                 throw new JsonException("不支持旧版样式库，请使用当前版本重新导出。");
+             }
+             var content = parsed.RootElement;
+-            var collection = content.Deserialize<SubtitleStylePresetCollection>(options) ??
++            var collection = content.Deserialize(typeInfo) ??
+                 throw new JsonException("样式库不能为 null。");
+             SubtitleStylePresetValidator.Validate(collection);
+             return collection;
+@@ -107,8 +108,7 @@ public static class SubtitleStylePresetMetadataStore
+ 
+     private static JsonSerializerOptions CreateOptions()
+     {
+-        var resolver = new DefaultJsonTypeInfoResolver();
+-        resolver.Modifiers.Add(info =>
++        var resolver = AegiNextPersistenceContext.Default.WithAddedModifier(info =>
+         {
+             if (info.Kind == JsonTypeInfoKind.Object &&
+                 (info.Type.Namespace == typeof(SubtitleStylePreset).Namespace || info.Type.Namespace == typeof(SubtitleStyle).Namespace ||
+@@ -132,7 +132,7 @@ public static class SubtitleStylePresetMetadataStore
+             RespectRequiredConstructorParameters = true,
+             TypeInfoResolver = resolver
+         };
+-        result.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false));
++        AegiNextPersistenceContext.AddStrictEnumConverters(result);
+         return result;
+     }
+ 
+diff --git a/src/AegiNext.Application/ProjectStore.cs b/src/AegiNext.Application/ProjectStore.cs
+index 4d0cc6fb7e6b211b8d958cc339fdfff8e40381af..c0e58c6db85f88eece4998d9ddc411752f9db3e8 100644
+--- a/src/AegiNext.Application/ProjectStore.cs
++++ b/src/AegiNext.Application/ProjectStore.cs
+@@ -11,6 +11,7 @@ namespace AegiNext.Application;
+ public static class ProjectStore
+ {
+     private static readonly JsonSerializerOptions options = CreateOptions();
++    private static readonly JsonTypeInfo<ProjectDocument> typeInfo = (JsonTypeInfo<ProjectDocument>)options.GetTypeInfo(typeof(ProjectDocument));
+     private static readonly JsonDocumentOptions documentOptions = new()
+     {
+         MaxDepth = 128,
+@@ -80,7 +81,7 @@ public static class ProjectStore
+             await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                 65536, FileOptions.Asynchronous | FileOptions.WriteThrough))
+             {
+-                await JsonSerializer.SerializeAsync(stream, document, options, cancellationToken).ConfigureAwait(false);
++                await JsonSerializer.SerializeAsync(stream, document, typeInfo, cancellationToken).ConfigureAwait(false);
+                 await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                 stream.Flush(true);
+             }
+@@ -100,7 +101,7 @@ public static class ProjectStore
+     {
+         document = RotationVectorProjectMigration.Normalize(document);
+         ProjectValidator.Validate(document);
+-        return JsonSerializer.SerializeToUtf8Bytes(document, options);
++        return JsonSerializer.SerializeToUtf8Bytes(document, typeInfo);
+     }
+ 
+     /// <summary>验证工程可按存储配置完整序列化，不保留完整 JSON 字节数组。</summary>
+@@ -108,7 +109,7 @@ public static class ProjectStore
+     {
+         document = RotationVectorProjectMigration.Normalize(document);
+         ProjectValidator.Validate(document);
+-        JsonSerializer.Serialize(Stream.Null, document, options);
++        JsonSerializer.Serialize(Stream.Null, document, typeInfo);
+     }
+ 
+     /// <summary>计算存储 JSON 的 SHA-256 小写指纹，不保留完整 JSON 字节数组。</summary>
+@@ -118,7 +119,7 @@ public static class ProjectStore
+         ProjectValidator.Validate(document);
+         using var hash = SHA256.Create();
+         using var stream = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write);
+-        JsonSerializer.Serialize(stream, document, options);
++        JsonSerializer.Serialize(stream, document, typeInfo);
+         stream.FlushFinalBlock();
+         return Convert.ToHexStringLower(hash.Hash!);
+     }
+@@ -168,8 +169,7 @@ public static class ProjectStore
+ 
+         if (number == ProjectDocument.CURRENT_VERSION)
+         {
+-            var current = RotationVectorProjectMigration.Normalize(root.Deserialize<ProjectDocument>(options) ??
+-                throw new JsonException("The project cannot be null."));
++            var current = ReadCurrent(root);
+             ProjectValidator.Validate(current);
+             return current;
+         }
+@@ -200,10 +200,7 @@ public static class ProjectStore
+         {
+             SubtitleContentJsonMigration.UpgradeProject(content, number);
+             ClipMaskJsonMigration.UpgradeLegacy(content);
+-            using var normalized = JsonDocument.Parse(content.ToJsonString(new()
+-            {
+-                MaxDepth = 128
+-            }), documentOptions);
++            using var normalized = JsonDocument.Parse(content.ToJsonString(options), documentOptions);
+             content = VectorAnimationJsonMigration.Upgrade(normalized.RootElement, options);
+         }
+ 
+@@ -218,8 +215,8 @@ public static class ProjectStore
+             SubtitleKaraokeStyleJsonMigration.Upgrade(content, options);
+         }
+         content["version"] = ProjectDocument.CURRENT_VERSION;
+-        var document = RotationVectorProjectMigration.Normalize(content.Deserialize<ProjectDocument>(options) ??
+-            throw new JsonException("The project cannot be null."));
++        using var upgraded = JsonDocument.Parse(content.ToJsonString(options), documentOptions);
++        var document = ReadCurrent(upgraded.RootElement);
+         if (number < 11)
+         {
+             return LegacySubtitleKaraokeMigration.Upgrade(document);
+@@ -228,10 +225,16 @@ public static class ProjectStore
+         return document;
+     }
+ 
++    private static ProjectDocument ReadCurrent(JsonElement root)
++    {
++        var project = root.Deserialize(typeInfo) ??
++            throw new JsonException("The project cannot be null.");
++        return RotationVectorProjectMigration.Normalize(ProjectStorageDefaults.Restore(project, root));
++    }
++
+     private static JsonSerializerOptions CreateOptions()
+     {
+-        var resolver = new DefaultJsonTypeInfoResolver();
+-        resolver.Modifiers.Add(info =>
++        var resolver = AegiNextPersistenceContext.Default.WithAddedModifier(info =>
+         {
+             if (info.Type.Namespace == typeof(ProjectDocument).Namespace && info.Kind == JsonTypeInfoKind.Object)
+             {
+@@ -308,7 +311,7 @@ public static class ProjectStore
+             TypeInfoResolver = resolver
+         };
+         result.Converters.Add(new MediaTimeJsonConverter());
+-        result.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false));
++        AegiNextPersistenceContext.AddStrictEnumConverters(result);
+         return result;
+     }
+ 
+diff --git a/src/AegiNext.Application/SubtitleKaraokeStyleJsonMigration.cs b/src/AegiNext.Application/SubtitleKaraokeStyleJsonMigration.cs
+index 867125be061bc6423fd194c5cf244eb72cb4e30b..abc7bf655e9ecf85739d4addd22c8c789b358b77 100644
+--- a/src/AegiNext.Application/SubtitleKaraokeStyleJsonMigration.cs
++++ b/src/AegiNext.Application/SubtitleKaraokeStyleJsonMigration.cs
+@@ -33,7 +33,8 @@ internal static class SubtitleKaraokeStyleJsonMigration
+             }
+             if (ordered.Count > 0)
+             {
+-                line["karaokeStyleSpans"] = JsonSerializer.SerializeToNode(ordered.ToImmutable(), options);
++                line["karaokeStyleSpans"] = JsonSerializer.SerializeToNode(ordered.ToImmutable(),
++                    MigrationJson.TypeInfo<ImmutableArray<SubtitleKaraokeStyleSpan>>(options));
+             }
+         }
+     }
+@@ -55,12 +56,12 @@ internal static class SubtitleKaraokeStyleJsonMigration
+             {
+                 throw new JsonException("A legacy karaoke segment is missing the required visual override fields.");
+             }
+-            var active = segment["activeStyle"]?.Deserialize<KaraokeVisualStyleOverride>(options);
+-            var inactive = segment["inactiveStyle"]?.Deserialize<KaraokeVisualStyleOverride>(options);
++            var active = segment["activeStyle"]?.Deserialize(MigrationJson.TypeInfo<KaraokeVisualStyleOverride>(options));
++            var inactive = segment["inactiveStyle"]?.Deserialize(MigrationJson.TypeInfo<KaraokeVisualStyleOverride>(options));
+             if (active is { HasOverrides: true } || inactive is { HasOverrides: true })
+             {
+-                var start = segment["utf16Start"]?.Deserialize<int>(options) ?? throw new JsonException("The legacy karaoke range start is missing.");
+-                var length = segment["utf16Length"]?.Deserialize<int>(options) ?? throw new JsonException("The legacy karaoke range length is missing.");
++                var start = segment["utf16Start"]?.Deserialize(MigrationJson.TypeInfo<int>(options)) ?? throw new JsonException("The legacy karaoke range start is missing.");
++                var length = segment["utf16Length"]?.Deserialize(MigrationJson.TypeInfo<int>(options)) ?? throw new JsonException("The legacy karaoke range length is missing.");
+                 spans.Add(new(start, length, active, inactive));
+             }
+             segment.Remove("activeStyle");
+diff --git a/src/AegiNext.Application/VectorAnimationJsonMigration.cs b/src/AegiNext.Application/VectorAnimationJsonMigration.cs
+index 6e4d7dad32754bafba4260c2562d08cca07e2ab0..3e306024a4b1d58e953207d08a11e1c869da725a 100644
+--- a/src/AegiNext.Application/VectorAnimationJsonMigration.cs
++++ b/src/AegiNext.Application/VectorAnimationJsonMigration.cs
+@@ -18,7 +18,7 @@ internal static class VectorAnimationJsonMigration
+             {
+                 if (line["id"] is JsonValue id && id.TryGetValue<Guid>(out var subtitleId) && line["style"] is JsonObject style)
+                 {
+-                    if (!styles.TryAdd(subtitleId, style.Deserialize<SubtitleStyle>(options) ?? throw new JsonException("The subtitle style cannot be null.")))
++                    if (!styles.TryAdd(subtitleId, style.Deserialize(MigrationJson.TypeInfo<SubtitleStyle>(options)) ?? throw new JsonException("The subtitle style cannot be null.")))
+                     {
+                         throw new JsonException("Duplicate subtitle ID.");
+                     }
+@@ -66,7 +66,8 @@ internal static class VectorAnimationJsonMigration
+                 };
+             }
+ 
+-            var value = layer["transform"]!.Deserialize<LayerTransform>(options) ?? throw new JsonException("The layer transform cannot be null.");
++            var value = MigrationJson.Deserialize<LayerTransform>(layer["transform"]!, options,
++                ProjectStorageDefaults.RestoreTransform) ?? throw new JsonException("The layer transform cannot be null.");
+             var hasLegacyColor = layer["tracks"] is JsonArray tracks && tracks.OfType<JsonObject>().Any(track =>
+                 track["target"]?["property"] is JsonValue property && property.TryGetValue<string>(out var name) &&
+                 Enum.TryParse<AnimationProperty>(name, ignoreCase: true, out var animationProperty) &&
+@@ -87,8 +88,8 @@ internal static class VectorAnimationJsonMigration
+                 }
+                 else
+                 {
+-                    fill = layer["fill"]?.Deserialize<SceneColor>(options) ?? throw new JsonException("A legacy color track is missing the layer fill.");
+-                    stroke = layer["stroke"]?.Deserialize<SceneColor>(options) ?? throw new JsonException("A legacy color track is missing the layer stroke.");
++                    fill = layer["fill"]?.Deserialize(MigrationJson.TypeInfo<SceneColor>(options)) ?? throw new JsonException("A legacy color track is missing the layer fill.");
++                    stroke = layer["stroke"]?.Deserialize(MigrationJson.TypeInfo<SceneColor>(options)) ?? throw new JsonException("A legacy color track is missing the layer stroke.");
+                 }
+             }
+ 
+@@ -138,12 +139,15 @@ internal static class VectorAnimationJsonMigration
+             }
+         }
+ 
+-        var tracks = nodes.Deserialize<ImmutableArray<AnimationTrack>>(options);
++        var tracks = nodes.Deserialize(MigrationJson.TypeInfo<ImmutableArray<AnimationTrack>>(options));
+         if (tracks.IsDefault || tracks.Any(track => track is null))
+         {
+             throw new JsonException("The animation track collection contains a null item.");
+         }
+ 
++        using var legacyTracks = JsonDocument.Parse(nodes.ToJsonString(), new() { MaxDepth = options.MaxDepth });
++        tracks = tracks.Zip(legacyTracks.RootElement.EnumerateArray(), ProjectStorageDefaults.RestoreTrack)
++            .ToImmutableArray();
+         var result = LegacyAnimationTrackMigration.Merge(tracks, AnimationProperty.POSITION, transform.Position);
+         result = LegacyAnimationTrackMigration.Merge(result, AnimationProperty.SCALE, transform.Scale);
+         if (fill is { } fillValue)
+@@ -158,7 +162,7 @@ internal static class VectorAnimationJsonMigration
+ 
+         if (result != tracks)
+         {
+-            owner["tracks"] = JsonSerializer.SerializeToNode(result, options);
++            owner["tracks"] = JsonSerializer.SerializeToNode(result, MigrationJson.TypeInfo<ImmutableArray<AnimationTrack>>(options));
+         }
+     }
+ }
+diff --git a/src/AegiNext.Core/Editing/EffectCompilationCache.cs b/src/AegiNext.Core/Editing/EffectCompilationCache.cs
+index 687d11fcbabe3051ed3ad463842a0d797a2f1e42..663040b6f31ab9fea194b26ebb73886c5443a768 100644
+--- a/src/AegiNext.Core/Editing/EffectCompilationCache.cs
++++ b/src/AegiNext.Core/Editing/EffectCompilationCache.cs
+@@ -1,4 +1,4 @@
+-using System.Text.Json;
++using System.Globalization;
+ using AegiNext.Core.Effects;
+ using AegiNext.Core.Projects;
+ 
+@@ -26,8 +26,8 @@ public sealed class EffectCompilationCache
+                 string.Join(',', contour.Nodes.Select(node => node.Id))))
+             : layer.Mask?.GetType().Name ?? string.Empty;
+         var key = new EffectPlanCacheKey(layer.Id, instance.Id, instance.Source,
+-            JsonSerializer.Serialize(instance.Parameters.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+-                .Select(pair => new KeyValuePair<string, string>(pair.Key, pair.Value.ToSource())).ToArray()),
++            string.Concat(instance.Parameters.OrderBy(pair => pair.Key, StringComparer.Ordinal)
++                .Select(pair => EncodePart(pair.Key) + EncodePart(pair.Value.ToSource()))),
+             instance.Start, instance.End, layer.End - layer.Start, layer.AnimationOffset, layer.Kind,
+             subtitle?.Id, subtitle?.Text ?? string.Empty, instance.TargetContext,
+             range?.Utf16Start ?? 0, range?.Utf16Length ?? 0, topology);
+@@ -57,4 +57,6 @@ public sealed class EffectCompilationCache
+             return plan;
+         }
+     }
++
++    private static string EncodePart(string value) => value.Length.ToString(CultureInfo.InvariantCulture) + ":" + value;
+ }
+diff --git a/src/AegiNext.Core/Effects/EffectScriptExpressionParser.cs b/src/AegiNext.Core/Effects/EffectScriptExpressionParser.cs
+index a5e7d239e4675aee13d487621d6e0ebf8aa81ccc..5769b2dab1603c1fe1a4b0c6b721d3ef7d3b2462 100644
+--- a/src/AegiNext.Core/Effects/EffectScriptExpressionParser.cs
++++ b/src/AegiNext.Core/Effects/EffectScriptExpressionParser.cs
+@@ -96,7 +96,8 @@ internal sealed class EffectScriptExpressionParser(string source, int line, int
+         }
+         else if (token.StartsWith('"'))
+         {
+-            var value = System.Text.Json.JsonSerializer.Deserialize<string>(token) ?? string.Empty;
++            using var quoted = System.Text.Json.JsonDocument.Parse(token);
++            var value = quoted.RootElement.GetString() ?? string.Empty;
+             ProjectValidator.ValidateText(value);
+             left = new(EffectScriptExpressionKind.LITERAL, token, [], line, column + start) { Literal = EffectScriptParameterValue.FromString(value) };
+             Next();
+diff --git a/src/AegiNext.Core/Effects/EffectScriptParameterValue.cs b/src/AegiNext.Core/Effects/EffectScriptParameterValue.cs
+index c6cb366a505d12a8c1a6bf5c138ecd61d1bfc14e..67109cf9089a2224a598491f3f00cf1ad42b71ec 100644
+--- a/src/AegiNext.Core/Effects/EffectScriptParameterValue.cs
++++ b/src/AegiNext.Core/Effects/EffectScriptParameterValue.cs
+@@ -55,7 +55,7 @@ public sealed record EffectScriptParameterValue(EffectScriptParameterKind Kind)
+             EffectScriptParameterKind.NUMBER => Number.ToString("G29", CultureInfo.InvariantCulture),
+             EffectScriptParameterKind.DURATION => FormatDuration(),
+             EffectScriptParameterKind.BOOLEAN => Boolean ? "true" : "false",
+-            EffectScriptParameterKind.STRING => System.Text.Json.JsonSerializer.Serialize(Text),
++            EffectScriptParameterKind.STRING => Text is null ? "null" : "\"" + System.Text.Json.JsonEncodedText.Encode(Text) + "\"",
+             _ => (Kind == EffectScriptParameterKind.COLOR ? "rgba" : Kind == EffectScriptParameterKind.VECTOR3 ? "vec3" : "vec2") +
+                 "(" + string.Join(", ", Enumerable.Range(0, Animation!.Value.ComponentCount)
+                     .Select(index => FormatComponent(Animation.Value.GetComponent(index)))) + ")"
+diff --git a/src/AegiNext.Application/AegiNextPersistenceContext.cs b/src/AegiNext.Application/AegiNextPersistenceContext.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..32a5a1a2ab6c1cc9cb03ef86c7eb6d9767f48448
+--- /dev/null
++++ b/src/AegiNext.Application/AegiNextPersistenceContext.cs
+@@ -0,0 +1,59 @@
++using System.Collections.Immutable;
++using System.Text.Json;
++using System.Text.Json.Serialization;
++using AegiNext.Application.Presets;
++using AegiNext.Core.Effects;
++using AegiNext.Core.Presets;
++using AegiNext.Core.Projects;
++using AegiNext.Core.Timing;
++
++namespace AegiNext.Application;
++
++[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
++[JsonSerializable(typeof(ProjectDocument))]
++[JsonSerializable(typeof(ImmutableArray<AnimationTrack>))]
++[JsonSerializable(typeof(ImmutableArray<SubtitleKaraokeStyleSpan>))]
++[JsonSerializable(typeof(SubtitleStylePresetCollection))]
++[JsonSerializable(typeof(EffectScriptPresetDocument))]
++[JsonSerializable(typeof(EffectLibraryManifest))]
++[JsonSerializable(typeof(EffectLibraryPackageManifest))]
++[JsonSerializable(typeof(int))]
++[JsonSerializable(typeof(MediaTime))]
++[JsonSerializable(typeof(SubtitleStyle))]
++[JsonSerializable(typeof(LayerTransform))]
++[JsonSerializable(typeof(SceneColor))]
++[JsonSerializable(typeof(ScenePoint))]
++[JsonSerializable(typeof(LayerPosition))]
++[JsonSerializable(typeof(MaskReferenceFrame))]
++[JsonSerializable(typeof(ClipMask))]
++[JsonSerializable(typeof(ProjectLayer))]
++[JsonSerializable(typeof(BlendMode))]
++[JsonSerializable(typeof(ProjectTrack))]
++[JsonSerializable(typeof(KaraokeVisualStyleOverride))]
++internal sealed partial class AegiNextPersistenceContext : JsonSerializerContext
++{
++    internal static void AddStrictEnumConverters(JsonSerializerOptions options)
++    {
++        options.Converters.Add(new JsonStringEnumConverter<AnimationColorSpace>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<AnimationProperty>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<AnimationTransformMode>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<AnimationValueKind>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<BlendMode>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<EffectScriptParameterKind>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<ImageFit>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<ImagePlaybackMode>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<KaraokeHighlightKind>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<KaraokeVisualState>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<KeyframeInterpolation>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<LayerKind>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<ProjectAssetKind>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<ProjectAssetStorage>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<ShapeKind>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<SubtitleAnimationPivot>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<SubtitleAnimationState>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<SubtitleTextAlignment>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<SubtitleWrapMode>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<TextAlignment>(allowIntegerValues: false));
++        options.Converters.Add(new JsonStringEnumConverter<TimelineRowScope>(allowIntegerValues: false));
++    }
++}
+diff --git a/src/AegiNext.Application/MigrationJson.cs b/src/AegiNext.Application/MigrationJson.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..da6a83b40625fa01919095d415c485479d92d4f5
+--- /dev/null
++++ b/src/AegiNext.Application/MigrationJson.cs
+@@ -0,0 +1,24 @@
++using System.Text.Json;
++using System.Text.Json.Nodes;
++using System.Text.Json.Serialization.Metadata;
++
++namespace AegiNext.Application;
++
++internal static class MigrationJson
++{
++    internal static JsonTypeInfo<T> TypeInfo<T>(JsonSerializerOptions options) =>
++        (JsonTypeInfo<T>)options.GetTypeInfo(typeof(T));
++
++    internal static T? Deserialize<T>(JsonNode? node, JsonSerializerOptions options,
++        Func<T, JsonElement, T> restore)
++    {
++        if (node is null)
++        {
++            return default;
++        }
++
++        using var document = JsonDocument.Parse(node.ToJsonString(), new() { MaxDepth = options.MaxDepth });
++        var value = document.RootElement.Deserialize(TypeInfo<T>(options));
++        return value is null ? value : restore(value, document.RootElement);
++    }
++}
+diff --git a/src/AegiNext.Application/ProjectStorageDefaults.cs b/src/AegiNext.Application/ProjectStorageDefaults.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..253ed428c7d88003767bed47f4dd8ee314aed9f4
+--- /dev/null
++++ b/src/AegiNext.Application/ProjectStorageDefaults.cs
+@@ -0,0 +1,122 @@
++using System.Collections.Immutable;
++using System.Text.Json;
++using AegiNext.Core.Projects;
++
++namespace AegiNext.Application;
++
++/// <summary>保留反射和源生成构造器对旧工程省略字段的共同语义。</summary>
++internal static class ProjectStorageDefaults
++{
++    internal static ProjectDocument Restore(ProjectDocument document, JsonElement root)
++    {
++        var timeline = root.TryGetProperty("timelineViewState", out var timelineJson)
++            ? RestoreTimeline(document.TimelineViewState, timelineJson) : new TimelineViewState();
++        return document with
++        {
++            ColorTags = Has(root, "colorTags") ? document.ColorTags : [],
++            TimelineViewState = timeline!,
++            Tracks = Map(document.Tracks, root, "tracks", static (track, item) => !Has(item, "autoApplyStyle")
++                ? track with { AutoApplyStyle = true } : track),
++            Layers = Map(document.Layers, root, "layers", RestoreLayer),
++            Subtitles = Map(document.Subtitles, root, "subtitles", RestoreSubtitle),
++            Presets = Map(document.Presets, root, "presets", static (preset, item) => preset with
++            {
++                Tracks = Map(preset.Tracks, item, "tracks", RestoreTrack)
++            })
++        };
++    }
++
++    internal static ProjectLayer RestoreLayer(ProjectLayer layer, JsonElement item)
++    {
++        return layer with
++        {
++            EffectRowOrder = Has(item, "effectRowOrder") ? layer.EffectRowOrder : [],
++            Tracks = Map(layer.Tracks, item, "tracks", RestoreTrack),
++            Transform = layer.Transform is not null && item.TryGetProperty("transform", out var transform)
++                ? RestoreTransform(layer.Transform, transform) : layer.Transform!
++        };
++    }
++
++    internal static LayerTransform RestoreTransform(LayerTransform transform, JsonElement item)
++    {
++        return !Has(item, "perspectiveDistance")
++            ? transform with { PerspectiveDistance = SceneProjection.DEFAULT_DISTANCE } : transform;
++    }
++
++    private static SubtitleLine RestoreSubtitle(SubtitleLine cue, JsonElement item)
++    {
++        return cue with
++        {
++            StyleName = Has(item, "styleName") ? cue.StyleName : "Default",
++            InactiveKaraoke = Has(item, "inactiveKaraoke") ? cue.InactiveKaraoke : [],
++            KaraokeStyleSpans = Has(item, "karaokeStyleSpans") ? cue.KaraokeStyleSpans : [],
++            AnimationRanges = Has(item, "animationRanges")
++                ? Map(cue.AnimationRanges, item, "animationRanges", static (range, json) => !Has(json, "perspectiveDistance")
++                    ? range with { PerspectiveDistance = SceneProjection.DEFAULT_DISTANCE } : range) : []
++        };
++    }
++
++    private static TimelineViewState? RestoreTimeline(TimelineViewState? value, JsonElement item)
++    {
++        return value is null || item.ValueKind != JsonValueKind.Object ? value : value with
++        {
++            CollapsedTrackIds = Has(item, "collapsedTrackIds") ? value.CollapsedTrackIds : [],
++            CollapsedAnimationRows = Has(item, "collapsedAnimationRows") ? value.CollapsedAnimationRows : [],
++            ExpandedAnimationClips = Has(item, "expandedAnimationClips") ? value.ExpandedAnimationClips : []
++        };
++    }
++
++    internal static AnimationTrack RestoreTrack(AnimationTrack track, JsonElement item)
++    {
++        return track with
++        {
++            Transforms = Has(item, "transforms")
++                ? Map(track.Transforms, item, "transforms", static (operation, json) =>
++                    operation.Curve is { } curve && json.TryGetProperty("curve", out var curveJson)
++                        ? operation with { Curve = RestoreCurve(curve, curveJson) } : operation)
++                : [],
++            Keyframes = Map(track.Keyframes, item, "keyframes", RestoreKeyframe)
++        };
++    }
++
++    private static Keyframe RestoreKeyframe(Keyframe keyframe, JsonElement item)
++    {
++        return keyframe with
++        {
++            Exponent = Has(item, "exponent") ? keyframe.Exponent : 1,
++            ComponentCurves = Has(item, "componentCurves")
++                ? Map(keyframe.ComponentCurves, item, "componentCurves", static (curve, json) =>
++                    curve is null ? null : RestoreCurve(curve, json)) : []
++        };
++    }
++
++    private static AnimationCurve RestoreCurve(AnimationCurve curve, JsonElement item) =>
++        Has(item, "exponent") ? curve : curve with { Exponent = 1 };
++
++    private static bool Has(JsonElement value, string name) =>
++        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out _);
++
++    private static ImmutableArray<T> Map<T>(ImmutableArray<T> values, JsonElement parent, string name,
++        Func<T, JsonElement, T> restore)
++    {
++        if (values.IsDefaultOrEmpty || !parent.TryGetProperty(name, out var document) ||
++            document.ValueKind != JsonValueKind.Array)
++        {
++            return values;
++        }
++
++        using var children = document.EnumerateArray();
++        var result = ImmutableArray.CreateBuilder<T>(values.Length);
++        foreach (var value in values)
++        {
++            if (!children.MoveNext())
++            {
++                throw new JsonException($"The {name} collection did not match its JSON source.");
++            }
++
++            result.Add(value is null ? value : restore(value, children.Current));
++        }
++
++        return result.MoveToImmutable();
++    }
++}

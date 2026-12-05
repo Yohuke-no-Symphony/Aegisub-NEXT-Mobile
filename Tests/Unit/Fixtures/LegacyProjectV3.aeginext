@@ -1,0 +1,199 @@
+{
+  "version": 3,
+  "id": "a1000000-0000-0000-0000-000000000001",
+  "name": "Legacy subtitle",
+  "width": 1920,
+  "height": 1080,
+  "frameRate": {
+    "numerator": 30,
+    "denominator": 1
+  },
+  "referenceWhiteNits": 203,
+  "media": null,
+  "assets": [],
+  "assetLibrary": {
+    "autoCopyToSources": true,
+    "folders": [],
+    "items": []
+  },
+  "subtitles": [
+    {
+      "id": "a1000000-0000-0000-0000-000000000002",
+      "start": {
+        "numerator": 1,
+        "denominator": 24
+      },
+      "end": {
+        "numerator": 2,
+        "denominator": 1
+      },
+      "text": "legacy",
+      "styleName": "Default",
+      "stylePresetId": null,
+      "style": {
+        "fontFamily": "sans-serif",
+        "fontAssetId": null,
+        "fontSize": 64,
+        "fill": {
+          "red": 1,
+          "green": 1,
+          "blue": 1,
+          "alpha": 1
+        },
+        "stroke": {
+          "red": 0,
+          "green": 0,
+          "blue": 0,
+          "alpha": 1
+        },
+        "strokeWidth": 2,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "strikethrough": false,
+        "alignment": "BOTTOM_CENTER",
+        "position": null,
+        "lineHeight": 1.2,
+        "shadowOffset": {
+          "x": 2,
+          "y": 2
+        },
+        "shadowBlur": 2,
+        "shadowColor": {
+          "red": 0,
+          "green": 0,
+          "blue": 0,
+          "alpha": 0.6
+        },
+        "margin": 40
+      },
+      "inlineSpans": [],
+      "karaoke": [],
+      "karaokeStyle": null,
+      "trackId": "7ae81f88-e3d5-4f36-baaa-2a46c25c0841"
+    }
+  ],
+  "layers": [
+    {
+      "id": "a1000000-0000-0000-0000-000000000003",
+      "name": "Subtitle",
+      "kind": "SUBTITLE",
+      "start": {
+        "numerator": 1,
+        "denominator": 24
+      },
+      "end": {
+        "numerator": 2,
+        "denominator": 1
+      },
+      "animationOffset": {
+        "numerator": 0,
+        "denominator": 1
+      },
+      "transform": {
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "scale": {
+          "x": 1,
+          "y": 1
+        },
+        "pivot": {
+          "x": 0,
+          "y": 0
+        },
+        "rotation": 0
+      },
+      "position": null,
+      "opacity": 1,
+      "blend": "NORMAL",
+      "fill": {
+        "red": 1,
+        "green": 1,
+        "blue": 1,
+        "alpha": 1
+      },
+      "stroke": {
+        "red": 0,
+        "green": 0,
+        "blue": 0,
+        "alpha": 1
+      },
+      "strokeWidth": 0,
+      "blur": 0,
+      "subtitleId": "a1000000-0000-0000-0000-000000000002",
+      "shape": null,
+      "image": null,
+      "mask": null,
+      "motionPath": null,
+      "tracks": [
+        {
+          "keyframes": [
+            {
+              "time": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "value": 0.5,
+              "interpolation": "LINEAR",
+              "curveStart": 0,
+              "curveEnd": 1,
+              "exponent": 1,
+              "componentCurves": []
+            }
+          ],
+          "initialValue": null,
+          "transforms": [],
+          "property": "OPACITY"
+        }
+      ],
+      "effects": [],
+      "children": []
+    }
+  ],
+  "presets": [
+    {
+      "id": "a1000000-0000-0000-0000-000000000004",
+      "name": "legacy preset",
+      "tracks": [
+        {
+          "keyframes": [
+            {
+              "time": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "value": 0.4,
+              "interpolation": "LINEAR",
+              "curveStart": 0,
+              "curveEnd": 1,
+              "exponent": 1,
+              "componentCurves": []
+            }
+          ],
+          "initialValue": null,
+          "transforms": [],
+          "property": "OPACITY"
+        }
+      ],
+      "motionPath": null,
+      "blend": "NORMAL",
+      "mask": null
+    }
+  ],
+  "timelineViewState": {
+    "expandedAnimationClips": [],
+    "collapsedTrackIds": []
+  },
+  "subtitleTracks": [
+    {
+      "id": "7ae81f88-e3d5-4f36-baaa-2a46c25c0841",
+      "name": "Track",
+      "defaultStyle": null,
+      "stylePresetId": null,
+      "stylePresetName": null,
+      "autoApplyStyle": true
+    }
+  ]
+}

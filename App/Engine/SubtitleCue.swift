@@ -1,0 +1,15 @@
+import Foundation
+
+struct SubtitleCue: Decodable, Identifiable, Hashable {
+    let id: String
+    let layerId: String
+    let start: MediaTimestamp
+    let end: MediaTimestamp
+    let text: String
+    let styleName: String?
+    let style: SubtitleAppearance?
+    let inlineStyles: [InlineSubtitleStyle]?
+    let effects: [SubtitleEffect]?
+    let opacity: Double?
+    let transform: CueTransform?
+}
