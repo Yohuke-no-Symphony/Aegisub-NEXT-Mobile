@@ -65,6 +65,7 @@ struct SceneAnimationPanel: View {
                     .contentShape(Rectangle())
                 }
                 .font(.subheadline.weight(.semibold))
+                .tint(.primary)
                 .accessibilityLabel("动画属性")
                 .accessibilityValue(propertyName(property.property, nodeID: property.nodeId, mask: details.mask))
                 .accessibilityIdentifier("scene.animation.choose-property")
@@ -118,6 +119,7 @@ struct SceneAnimationPanel: View {
                                 }
                             }
                             .labelStyle(KeyframeActionLabelStyle())
+                            .tint(.primary)
                             .accessibilityValue(propertyName(property.property, nodeID: property.nodeId, mask: mask))
                         }
                     }

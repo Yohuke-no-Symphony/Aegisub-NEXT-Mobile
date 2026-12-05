@@ -12,7 +12,11 @@ struct ScenePropertyEditor: View {
     @State private var columnCapacity = 1
     @State private var narrowActionBar = false
     @ScaledMetric(relativeTo: .body) private var minimumFieldWidth = 66.0
-    @FocusState private var editing: Bool
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable {
+        case value(Int), exponent(Int), time
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -21,8 +25,10 @@ struct ScenePropertyEditor: View {
             } else {
                 HStack(alignment: .bottom, spacing: 6) {
                     valueFields
+                        .layoutPriority(1)
                     actionBar
                 }
+                .frame(maxWidth: .infinity)
                 .onGeometryChange(for: Bool.self) { [minimumFieldWidth] geometry in
                     geometry.size.width < minimumFieldWidth + 3 * 44 + 6
                 } action: { narrowActionBar = $0 }
@@ -47,7 +53,7 @@ struct ScenePropertyEditor: View {
             if next == nil { showKeyDetails = false }
             loadDraft()
         }
-        .onChange(of: target.values) { _, _ in if !editing { loadDraft() } }
+        .onChange(of: target.values) { _, _ in if focusedField == nil { loadDraft() } }
         .onChange(of: target.keys.map(\.time)) { _, keys in
             if let selectedKey, !keys.contains(selectedKey) { self.selectedKey = nil }
         }
@@ -56,20 +62,29 @@ struct ScenePropertyEditor: View {
     private var valueFields: some View {
         let fitting = max(1, min(columnCapacity, values.count))
         let count = values.count == 4 && fitting == 3 ? 2 : fitting
-        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6), count: count)
-        return LazyVGrid(columns: columns, alignment: .leading, spacing: 5) {
-            ForEach(values.indices, id: \.self) { index in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(component(index)).font(.caption2).foregroundStyle(.secondary)
-                    TextField(component(index), value: $values[index], format: .number.precision(.fractionLength(0...5)))
-                        .keyboardType(.numbersAndPunctuation)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.caption.monospacedDigit())
-                        .focused($editing)
-                        .accessibilityIdentifier("scene.animation.value.\(index)")
+        let rows = (values.count + count - 1) / count
+        return Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 5) {
+            ForEach(0..<rows, id: \.self) { row in
+                GridRow {
+                    ForEach(0..<count, id: \.self) { column in
+                        let index = row * count + column
+                        if values.indices.contains(index) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(component(index)).font(.caption2).foregroundStyle(.secondary)
+                                TextField(component(index), value: $values[index], format: .number.precision(.fractionLength(0...5)))
+                                    .keyboardType(.numbersAndPunctuation)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.caption.monospacedDigit())
+                                    .focused($focusedField, equals: .value(index))
+                                    .accessibilityIdentifier("scene.animation.value.\(index)")
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: Int.self) { [minimumFieldWidth] geometry in
             max(1, Int((geometry.size.width + 6) / (minimumFieldWidth + 6)))
         } action: { columnCapacity = $0 }
@@ -98,7 +113,7 @@ struct ScenePropertyEditor: View {
                         TextField("指数", value: $curves[index].exponent, format: .number.precision(.fractionLength(0...3)))
                             .keyboardType(.numbersAndPunctuation)
                             .textFieldStyle(.roundedBorder)
-                            .focused($editing)
+                            .focused($focusedField, equals: .exponent(index))
                     }
                 }
                 .font(.caption)
@@ -111,7 +126,7 @@ struct ScenePropertyEditor: View {
             TextField("目标时间", text: $moveTime)
                 .textFieldStyle(.roundedBorder)
                 .keyboardType(.numbersAndPunctuation)
-                .focused($editing)
+                .focused($focusedField, equals: .time)
             Button("移动", systemImage: "arrow.left.and.right") {
                 guard let selectedKey, let time = MediaTimestamp.parse(moveTime) else { return }
                 if session.sceneEdit(SceneCommand(kind: "sceneMoveKey", nodeId: target.nodeId, rangeId: target.rangeId,
@@ -129,14 +144,14 @@ struct ScenePropertyEditor: View {
         HStack(spacing: 0) {
             if let selectedKey {
                 Button("更新关键帧", systemImage: "checkmark.diamond") {
-                    if session.updateSceneProperty(target, values: values, time: selectedKey, curves: curves) { editing = false }
+                    if session.updateSceneProperty(target, values: values, time: selectedKey, curves: curves) { focusedField = nil }
                 }
                     .accessibilityIdentifier("scene.animation.update-key")
             } else {
                 Button("添加关键帧", systemImage: "plus.diamond") {
                     if let time = session.addSceneKeyframeAtPlayhead(target, values: values) {
                         selectedKey = target.keys.first { $0.time == time }?.time
-                        editing = false
+                        focusedField = nil
                     }
                 }
                 .accessibilityIdentifier("scene.animation.add-key")
@@ -156,6 +171,7 @@ struct ScenePropertyEditor: View {
         }
         .labelStyle(KeyframeActionLabelStyle())
         .buttonStyle(.borderless)
+        .tint(.primary)
         .fixedSize()
     }
 
@@ -171,7 +187,7 @@ struct ScenePropertyEditor: View {
             .accessibilityIdentifier("scene.animation.delete-key")
         } else {
             Button("设为基础值", systemImage: "checkmark") {
-                if session.updateSceneProperty(target, values: values) { editing = false }
+                if session.updateSceneProperty(target, values: values) { focusedField = nil }
             }
             .disabled(target.property == "PATH_PROGRESS")
             Button("新增有序变换", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
@@ -214,7 +230,6 @@ struct ScenePropertyEditor: View {
         curves = key?.curves ?? Array(repeating: SceneCurve(), count: values.count)
         moveTime = key?.time.display ?? ""
     }
-
 }
 
 struct KeyframeActionLabelStyle: LabelStyle {
