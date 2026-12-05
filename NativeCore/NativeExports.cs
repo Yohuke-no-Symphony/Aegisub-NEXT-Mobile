@@ -65,6 +65,30 @@ internal static unsafe class NativeExports
         return Execute(handle, null, 0, result, static (session, _) => session.Save());
     }
 
+    [UnmanagedCallersOnly(EntryPoint = "aegnext_session_overwrite_document")]
+    internal static int OverwriteDocument(ulong handle, byte* path, nuint length, void* context,
+        delegate* unmanaged<void*, byte*, nuint, int> write, NativeBuffer* result)
+    {
+        return Execute(handle, path, length, result, (session, bytes) =>
+        {
+            if (write == null)
+            {
+                throw new ArgumentNullException(nameof(write));
+            }
+
+            return session.OverwriteDocument(Encoding.UTF8.GetString(bytes), document =>
+            {
+                fixed (byte* data = document)
+                {
+                    if (write(context, data, (nuint)document.Length) != SUCCESS)
+                    {
+                        throw new IOException("The file provider could not replace the project.");
+                    }
+                }
+            });
+        });
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "aegnext_session_query")]
     internal static int Query(ulong handle, byte* data, nuint length, NativeBuffer* result)
     {

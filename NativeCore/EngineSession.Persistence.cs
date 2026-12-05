@@ -5,18 +5,23 @@ namespace AegiNext.Mobile.Engine;
 
 internal sealed partial class EngineSession
 {
+    internal byte[] OverwriteDocument(string path, Action<byte[]> write)
+    {
+        ValidateSavePath(path, true);
+        var before = editor.Snapshot;
+        var snapshot = ProjectResources.NormalizeMediaReferences(before, Path.GetDirectoryName(path)!);
+        var library = ReadLibrary();
+        write(ProjectStore.Serialize(snapshot));
+        editor.MarkSaved(before, snapshot);
+        return EngineSnapshot.State(editor, library);
+    }
+
     private void SaveProjectAt(JsonElement request)
     {
         var path = request.RequiredString("path");
         var sourceDirectory = request.OptionalString("sourceDirectory");
         var overwrite = request.OptionalBool("overwrite") == true;
-        var extension = Path.GetExtension(path);
-        if (!Path.IsPathFullyQualified(path) ||
-            !(string.Equals(extension, ".aeginext", StringComparison.OrdinalIgnoreCase) ||
-                overwrite && string.Equals(extension, ".json", StringComparison.OrdinalIgnoreCase)))
-        {
-            throw new InvalidDataException("The destination must be an absolute project file path.");
-        }
+        ValidateSavePath(path, overwrite);
         if (sourceDirectory is not null && !Path.IsPathFullyQualified(sourceDirectory))
         {
             throw new InvalidDataException("The project resource directory must be absolute.");
@@ -24,6 +29,17 @@ internal sealed partial class EngineSession
 
         SaveProjectAtAsync(Path.GetFullPath(path), sourceDirectory, overwrite)
             .GetAwaiter().GetResult();
+    }
+
+    private static void ValidateSavePath(string path, bool overwrite)
+    {
+        var extension = Path.GetExtension(path);
+        if (!Path.IsPathFullyQualified(path) ||
+            !(string.Equals(extension, ".aeginext", StringComparison.OrdinalIgnoreCase) ||
+                overwrite && string.Equals(extension, ".json", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidDataException("The destination must be an absolute project file path.");
+        }
     }
 
     private async Task SaveProjectAtAsync(string path, string? sourceDirectory, bool overwrite)

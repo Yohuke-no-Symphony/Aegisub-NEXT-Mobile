@@ -71,6 +71,21 @@ final class EngineSession: @unchecked Sendable {
         return try receive(status, buffer: &result)
     }
 
+    func overwriteDocument(at coordinatedURL: URL, projectURL: URL) throws -> ProjectSnapshot {
+        var replacement = ProjectFileReplacement(destination: coordinatedURL)
+        do {
+            let state = try send(Data(projectURL.path.utf8)) { address, length, result in
+                aegnext_session_overwrite_document(handle, address, length, &replacement, { context, bytes, count in
+                    guard let context, let bytes else { return 1 }
+                    return context.assumingMemoryBound(to: ProjectFileReplacement.self).pointee.write(bytes, count: count)
+                }, result)
+            }
+            return try JSONDecoder().decode(ProjectSnapshot.self, from: state)
+        } catch {
+            throw replacement.error ?? error
+        }
+    }
+
     var hasSharedRenderer: Bool { aegnext_renderer_available() == 1 }
 
     func render(seconds: Double, width: Int, height: Int, projectDirectory: String?, trackID: String? = nil, trackIDs: Set<String>? = nil) throws -> CGImage? {

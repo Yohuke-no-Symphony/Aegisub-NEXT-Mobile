@@ -25,6 +25,10 @@ int32_t aegnext_session_create(uint64_t *session);
 void aegnext_session_release(uint64_t session);
 int32_t aegnext_session_open(uint64_t session, const uint8_t *bytes, size_t length, AegiNextBuffer *result);
 int32_t aegnext_session_save(uint64_t session, AegiNextBuffer *result);
+/* The UTF-8 path identifies the logical project. The synchronous writer returns
+ * zero after replacing the document. Bytes are borrowed for that call only. */
+int32_t aegnext_session_overwrite_document(uint64_t session, const uint8_t *path, size_t path_length,
+    void *context, int32_t (*write_document)(void *, const uint8_t *, size_t), AegiNextBuffer *result);
 int32_t aegnext_session_query(uint64_t session, const uint8_t *json, size_t length, AegiNextBuffer *result);
 int32_t aegnext_session_command(uint64_t session, const uint8_t *json, size_t length, AegiNextBuffer *result);
 /* Returns 1 when the shared desktop renderer is linked and 0 otherwise. */

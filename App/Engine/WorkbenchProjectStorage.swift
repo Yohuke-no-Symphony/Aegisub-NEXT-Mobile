@@ -73,7 +73,10 @@ enum WorkbenchProjectStorage {
             NSFileCoordinator().coordinate(writingItemAt: destination, options: overwrite ? [.forReplacing] : [],
                                            error: &coordinationError) { url in
                 result = Result {
-                    try core.apply(ProjectSaveCommand(path: url.path, sourceDirectory: sourceDirectory?.path, overwrite: overwrite))
+                    if overwrite, sameLocation(targetAccess, destination) {
+                        return try core.overwriteDocument(at: url, projectURL: destination)
+                    }
+                    return try core.apply(ProjectSaveCommand(path: url.path, sourceDirectory: sourceDirectory?.path, overwrite: overwrite))
                 }
             }
             if let coordinationError { throw coordinationError }

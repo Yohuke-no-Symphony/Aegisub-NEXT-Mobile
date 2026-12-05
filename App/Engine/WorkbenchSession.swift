@@ -740,7 +740,7 @@ final class WorkbenchSession {
     func saveToOriginal() async throws {
         guard let projectURL else { throw CocoaError(.fileNoSuchFile) }
         guard !projectAccessNeedsRenewal else { throw CocoaError(.fileWriteNoPermission) }
-        try await saveProject(to: projectURL, directoryAccess: projectDirectoryAccessURL ?? projectURL, overwrite: true)
+        try await saveProject(to: projectURL, targetAccess: projectURL, overwrite: true)
     }
 
     func projectSaveURL(in directory: URL, named name: String) throws -> URL {
@@ -755,10 +755,10 @@ final class WorkbenchSession {
 
     func saveCopy(in directory: URL, named name: String, overwrite: Bool) async throws {
         let destination = try projectSaveURL(in: directory, named: name)
-        try await saveProject(to: destination, directoryAccess: directory, overwrite: overwrite)
+        try await saveProject(to: destination, targetAccess: directory, overwrite: overwrite)
     }
 
-    private func saveProject(to destination: URL, directoryAccess: URL, overwrite: Bool) async throws {
+    private func saveProject(to destination: URL, targetAccess: URL, overwrite: Bool) async throws {
         guard !isSavingProject else { return }
         _ = try bytes()
         flushRecovery()
@@ -771,7 +771,7 @@ final class WorkbenchSession {
         do {
             saved = try await Task.detached(priority: .userInitiated) {
                 try WorkbenchProjectStorage.save(current, to: destination, sourceDirectory: sourceDirectory,
-                                                 sourceAccess: sourceAccess, targetAccess: directoryAccess, overwrite: overwrite)
+                                                 sourceAccess: sourceAccess, targetAccess: targetAccess, overwrite: overwrite)
             }.value
         } catch {
             isSavingProject = false
@@ -779,8 +779,8 @@ final class WorkbenchSession {
             throw error
         }
         projectURL = destination
-        if WorkbenchProjectStorage.sameLocation(directoryAccess, destination.deletingLastPathComponent()) {
-            setProjectDirectoryGrant(directoryAccess)
+        if WorkbenchProjectStorage.sameLocation(targetAccess, destination.deletingLastPathComponent()) {
+            setProjectDirectoryGrant(targetAccess)
         }
         projectAccessNeedsRenewal = false
         storeProjectBookmark(destination)
