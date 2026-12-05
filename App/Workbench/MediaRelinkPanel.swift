@@ -21,7 +21,7 @@ struct MediaRelinkPanel: View {
         NavigationStack {
             Form {
                 Text(request.url.lastPathComponent)
-                if let issue = session.mediaIssue { Text(issue).foregroundStyle(.secondary) }
+                if let issue = session.mediaIssue { Text(issue.message).foregroundStyle(.secondary) }
                 streamPicker("视频流", isVideo: true, value: $video)
                 streamPicker("音频流", isVideo: false, value: $audio)
                 if connecting { ProgressView() }

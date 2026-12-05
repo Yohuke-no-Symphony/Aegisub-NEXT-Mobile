@@ -105,6 +105,7 @@ struct WorkbenchView: View {
                 }
             }
         }
+        .fileDialogDefaultDirectory(importer == .projectDirectory ? session.projectDirectoryURL : nil)
         .sheet(item: $saveDestination) { destination in
             ProjectSavePanel(session: session, directory: destination.directory)
         }
@@ -265,7 +266,7 @@ struct WorkbenchView: View {
     private func phoneLayout(size: CGSize) -> some View {
         let previewHeight = max(112, min(size.width * 0.58 + 43, size.height * 0.38))
         return VStack(spacing: 0) {
-            PreviewPanel(session: session, compact: true)
+            PreviewPanel(session: session, compact: true, showImport: showImport)
                 .frame(height: previewHeight)
             Divider().overlay(WorkbenchTheme.separator)
             panel(phoneTab)
@@ -302,7 +303,7 @@ struct WorkbenchView: View {
 
     private func panel(_ entry: WorkbenchPanel) -> AnyView {
         switch entry {
-        case .preview: AnyView(PreviewPanel(session: session))
+        case .preview: AnyView(PreviewPanel(session: session, showImport: showImport))
         case .timeline: AnyView(TimelinePanel(session: session))
         case .subtitles: AnyView(SubtitlesPanel(session: session))
         case .styles: AnyView(StylesPanel(session: session) { showImport(.styles) })
@@ -319,7 +320,7 @@ struct WorkbenchView: View {
                     Button("任务中心", systemImage: "tray") { sheet = .tasks }
                     Button("设置", systemImage: "gearshape") { sheet = .settings }
                     if let issue = session.mediaIssue {
-                        Text(issue).foregroundStyle(.secondary)
+                        Text(issue.message).foregroundStyle(.secondary)
                     } else if let source = session.media.sourceURL {
                         LabeledContent("媒体", value: source.lastPathComponent)
                     }

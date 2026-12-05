@@ -40,13 +40,22 @@ enum WorkbenchProjectStorage {
     }
 
     static func read(_ url: URL, directoryAccess: URL? = nil) throws -> Data {
+        try coordinatedRead(url, directoryAccess: directoryAccess) { try Data(contentsOf: $0) }
+    }
+
+    static func checkMediaAccess(_ url: URL) throws {
+        try coordinatedRead(url) { try FileHandle(forReadingFrom: $0).close() }
+    }
+
+    private static func coordinatedRead<T>(_ url: URL, directoryAccess: URL? = nil,
+                                           _ read: (URL) throws -> T) throws -> T {
         let access = ScopedFileAccess(url)
         let parent = directoryAccess.map(ScopedFileAccess.init)
         return try withExtendedLifetime((access, parent)) {
             var coordinationError: NSError?
-            var result: Result<Data, Error>?
+            var result: Result<T, Error>?
             NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
-                result = Result { try Data(contentsOf: coordinatedURL) }
+                result = Result { try read(coordinatedURL) }
             }
             if let coordinationError { throw coordinationError }
             guard let result else { throw CocoaError(.fileReadUnknown) }

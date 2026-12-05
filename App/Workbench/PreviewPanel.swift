@@ -4,6 +4,7 @@ import SwiftUI
 struct PreviewPanel: View {
     let session: WorkbenchSession
     var compact: Bool = false
+    let showImport: (ImportAction) -> Void
     private let settings = MobileSettings.shared
 
     var body: some View {
@@ -28,6 +29,24 @@ struct PreviewPanel: View {
                         EmptyView()
                     } else {
                         SceneCanvasOverlay(session: session, projectSize: projectSize, displaySize: displaySize)
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if let issue = session.mediaIssue {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(issue.message)
+                                .font(.caption)
+                                .lineLimit(2)
+                            switch issue {
+                            case .projectFolder:
+                                Button("授权工程文件夹", systemImage: "folder.badge.person.crop") { showImport(.projectDirectory) }
+                            case .relink:
+                                Button("重新连接媒体", systemImage: "link") { showImport(.media) }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(.regularMaterial)
                     }
                 }
                 .accessibilityIdentifier("workbench.preview")

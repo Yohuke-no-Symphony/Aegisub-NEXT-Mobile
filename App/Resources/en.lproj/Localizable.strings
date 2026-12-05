@@ -463,6 +463,8 @@
 "无" = "None";
 "连接" = "Connect";
 "授权工程文件夹" = "Authorize project folder";
+"请选择工程文件夹以读取「%@」。" = "Select the project folder to access “%@”.";
+"无法读取工程文件夹中的「%@」。" = "Couldn’t read “%@” in the project folder.";
 "导入字幕" = "Import Subtitles";
 "无法连接所选媒体。" = "Unable to connect the selected media.";
 "找不到工程关联媒体，请重新连接媒体。" = "Linked media was unavailable. Relink the media to continue.";

@@ -18,7 +18,7 @@ final class WorkbenchSession {
     let media = MediaSession()
     var clipTrackState = ClipTrackWorkspace()
     private(set) var isSavingProject = false
-    private(set) var mediaIssue: String?
+    private(set) var mediaIssue: ProjectMediaIssue?
     private(set) var projectAccessNeedsRenewal = false
 
     @ObservationIgnored let defaults: UserDefaults
@@ -903,17 +903,22 @@ final class WorkbenchSession {
         }
         let request = UUID()
         mediaGeneration = request
-        let bookmark = mediaBookmarkKey.flatMap { WorkbenchProjectStorage.resolve(defaults.data(forKey: $0)) }
-        var candidates: [URL] = []
-        if let url = bookmark?.url { candidates.append(url) }
-        if let relativePath = reference.relativePath, !relativePath.isEmpty, let projectDirectoryURL {
-            candidates.append(projectDirectoryURL.appending(path: relativePath))
+        let relativeURL = reference.relativePath.flatMap { path in
+            path.isEmpty ? nil : (projectDirectoryGrant ?? projectDirectoryURL)?.appending(path: path)
         }
-        if let path = reference.externalPath, path.hasPrefix("/") { candidates.append(URL(fileURLWithPath: path)) }
-
-        var tested: Set<String> = []
-        var unavailableStream: Error?
-        for candidate in candidates where tested.insert(candidate.standardizedFileURL.path).inserted {
+        var playbackError: Error?
+        var accessError: Error?
+        for candidate in mediaCandidates(relativeURL: relativeURL, externalPath: reference.externalPath) {
+            guard request == mediaGeneration, generation == projectGeneration, !Task.isCancelled else { return }
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try WorkbenchProjectStorage.checkMediaAccess(candidate)
+                }.value
+            } catch {
+                accessError = accessError ?? error
+                continue
+            }
+            guard request == mediaGeneration, generation == projectGeneration, !Task.isCancelled else { return }
             do {
                 let prepared = try await media.prepareOpen(url: candidate, videoIndex: reference.videoStreamIndex,
                                                            audioIndex: reference.audioStreamIndex, useProjectSelection: true)
@@ -923,17 +928,45 @@ final class WorkbenchSession {
                 mediaIssue = nil
                 seek(restoreTime ?? cue?.start.seconds ?? 0)
                 return
-            } catch let error as MediaError {
-                if case .missingStream = error { unavailableStream = error }
+            } catch is CancellationError {
+                return
             } catch {
-                if error is CancellationError { return }
+                playbackError = error
+                if relativeURL != nil { break }
             }
-            guard request == mediaGeneration, generation == projectGeneration, !Task.isCancelled else { return }
         }
         guard request == mediaGeneration, generation == projectGeneration, !Task.isCancelled else { return }
         media.close()
         if let restoreTime { seek(restoreTime) }
-        mediaIssue = unavailableStream?.localizedDescription ?? String(localized: "找不到工程关联媒体，请重新连接媒体。")
+        if let playbackError {
+            mediaIssue = .relink(playbackError.localizedDescription)
+        } else if relativeURL != nil, let path = reference.relativePath {
+            if projectDirectoryGrant == nil {
+                mediaIssue = .projectFolder(path)
+            } else {
+                let message = String(localized: "无法读取工程文件夹中的「\(path)」。")
+                mediaIssue = .relink([message, accessError?.localizedDescription].compactMap { $0 }.joined(separator: "\n"))
+            }
+        } else {
+            mediaIssue = .relink(accessError?.localizedDescription ?? String(localized: "找不到工程关联媒体，请重新连接媒体。"))
+        }
+    }
+
+    private func mediaCandidates(relativeURL: URL?, externalPath: String?) -> [URL] {
+        let bookmark = mediaBookmarkKey.flatMap { WorkbenchProjectStorage.resolve(defaults.data(forKey: $0))?.url }
+        guard let relativeURL else {
+            let external = externalPath.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
+            return [bookmark, external].compactMap { $0 }
+        }
+        if let bookmark {
+            return WorkbenchProjectStorage.sameLocation(bookmark, relativeURL)
+                ? [bookmark, relativeURL] : [relativeURL, bookmark]
+        }
+        if let key = legacyMediaBookmarkKey, let old = WorkbenchProjectStorage.resolve(defaults.data(forKey: key)),
+           WorkbenchProjectStorage.sameLocation(old.url, relativeURL) {
+            return [old.url, relativeURL]
+        }
+        return [relativeURL]
     }
 
     private func workspacePosition() -> WorkbenchPosition? {
@@ -995,9 +1028,14 @@ final class WorkbenchSession {
     }
 
     private func matchingProjectDirectoryGrant(for file: URL?) -> URL? {
-        guard let file, let grant = WorkbenchProjectStorage.resolve(defaults.data(forKey: projectDirectoryBookmarkKey)),
-              WorkbenchProjectStorage.sameLocation(file.deletingLastPathComponent(), grant.url) else { return nil }
-        return grant.url
+        guard let directory = file?.deletingLastPathComponent() else { return nil }
+        for key in [directoryBookmarkKey(for: directory), projectDirectoryBookmarkKey] {
+            if let grant = WorkbenchProjectStorage.resolve(defaults.data(forKey: key)),
+               WorkbenchProjectStorage.sameLocation(directory, grant.url) {
+                return grant.url
+            }
+        }
+        return nil
     }
 
     private func storeProjectBookmark(_ url: URL) {
@@ -1007,7 +1045,20 @@ final class WorkbenchSession {
         } else {
             defaults.removeObject(forKey: projectBookmarkKey)
         }
-        defaults.set(projectDirectoryGrant.flatMap(WorkbenchProjectStorage.bookmark), forKey: projectDirectoryBookmarkKey)
+        let directoryBookmark = projectDirectoryGrant.flatMap(WorkbenchProjectStorage.bookmark)
+        defaults.set(directoryBookmark, forKey: projectDirectoryBookmarkKey)
+        if let directory = projectDirectoryGrant, let directoryBookmark {
+            defaults.set(directoryBookmark, forKey: directoryBookmarkKey(for: directory))
+        }
+    }
+
+    private func directoryBookmarkKey(for directory: URL) -> String {
+        "projectFolder." + directoryIdentifier(directory)
+    }
+
+    private func directoryIdentifier(_ directory: URL) -> String {
+        let path = directory.standardizedFileURL.resolvingSymlinksInPath().path
+        return SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     private func storeMediaBookmark(_ url: URL) {
@@ -1016,6 +1067,12 @@ final class WorkbenchSession {
     }
 
     private var mediaBookmarkKey: String? {
+        guard let key = legacyMediaBookmarkKey else { return nil }
+        guard let path = snapshot?.media?.relativePath, !path.isEmpty, let projectDirectoryURL else { return key }
+        return key + "." + directoryIdentifier(projectDirectoryURL)
+    }
+
+    private var legacyMediaBookmarkKey: String? {
         guard let snapshot, let media = snapshot.media, let mediaID = media.assetId else { return nil }
         let identity = [snapshot.id, mediaID, media.relativePath ?? "", media.externalPath ?? "",
                         media.videoStreamIndex.map { String($0) } ?? "-", media.audioStreamIndex.map { String($0) } ?? "-"]
