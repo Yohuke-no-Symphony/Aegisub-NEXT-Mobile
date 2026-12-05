@@ -1,6 +1,6 @@
 import SwiftUI
 
-private struct TimelineToolTip: PreferenceKey {
+private struct ToolbarToolTip: PreferenceKey {
     let label: LocalizedStringKey
     let bounds: Anchor<CGRect>
     let touchLocation: CGPoint?
@@ -14,7 +14,7 @@ private struct TimelineToolTip: PreferenceKey {
     }
 }
 
-struct TimelineToolTipSource: ViewModifier {
+struct ToolbarToolTipSource: ViewModifier {
     let label: LocalizedStringKey
 
     @State private var hovered = false
@@ -27,19 +27,23 @@ struct TimelineToolTipSource: ViewModifier {
             .simultaneousGesture(SpatialEventGesture().updating($touchLocation) { events, location, _ in
                 location = events.first { $0.phase == .active }?.location
             })
-            .anchorPreference(key: TimelineToolTip.self, value: .bounds) { bounds in
+            .anchorPreference(key: ToolbarToolTip.self, value: .bounds) { bounds in
                 hovered || touchLocation != nil
-                    ? TimelineToolTip(label: label, bounds: bounds, touchLocation: touchLocation)
+                    ? ToolbarToolTip(label: label, bounds: bounds, touchLocation: touchLocation)
                     : nil
             }
     }
 }
 
-struct TimelineToolTipOverlay: ViewModifier {
-    let aboveButton: Bool
+struct ToolbarToolTipOverlay: ViewModifier {
+    enum Placement {
+        case above, below, trailing
+    }
+
+    let placement: Placement
 
     func body(content: Content) -> some View {
-        content.overlayPreferenceValue(TimelineToolTip.self) { tip in
+        content.overlayPreferenceValue(ToolbarToolTip.self) { tip in
             if let tip {
                 GeometryReader { proxy in
                     let button = proxy[tip.bounds]
@@ -54,9 +58,12 @@ struct TimelineToolTipOverlay: ViewModifier {
                             .background(.regularMaterial, in: .rect(cornerRadius: 6))
                             .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
                             .visualEffect { effect, bubble in
-                                let x = aboveButton ? button.midX - bubble.size.width / 2 : button.maxX + 6
-                                let y = aboveButton ? button.minY - bubble.size.height - 8
-                                    : max(0, min(button.midY - bubble.size.height / 2, panel.height - bubble.size.height))
+                                let x = placement == .trailing ? button.maxX + 6 : button.midX - bubble.size.width / 2
+                                let y = switch placement {
+                                case .above: button.minY - bubble.size.height - 8
+                                case .below: button.maxY + 8
+                                case .trailing: max(0, min(button.midY - bubble.size.height / 2, panel.height - bubble.size.height))
+                                }
                                 return effect.offset(x: max(0, min(x, panel.width - bubble.size.width)),
                                                      y: y)
                             }

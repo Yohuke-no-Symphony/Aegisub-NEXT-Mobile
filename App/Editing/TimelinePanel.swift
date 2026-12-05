@@ -64,7 +64,7 @@ struct TimelinePanel: View {
                     .background(WorkbenchTheme.inset)
             }
         }
-        .modifier(TimelineToolTipOverlay(aboveButton: compact || UIDevice.current.userInterfaceIdiom == .phone))
+        .modifier(ToolbarToolTipOverlay(placement: compact || UIDevice.current.userInterfaceIdiom == .phone ? .above : .trailing))
         .accessibilityIdentifier("workbench.timeline")
         .onDisappear { session.clipTrackState.timelineHasKeyboardFocus = false }
         .onChange(of: session.previewRevision, initial: true) {
@@ -183,7 +183,7 @@ struct TimelinePanel: View {
         .hoverEffect(.highlight)
         .accessibilityLabel(label)
         .disabled(!enabled)
-        .modifier(TimelineToolTipSource(label: label))
+        .modifier(ToolbarToolTipSource(label: label))
     }
 
     private func toggle(_ label: LocalizedStringKey, icon: String, active: Bool, enabled: Bool = true, action: @escaping () -> Void) -> some View {
