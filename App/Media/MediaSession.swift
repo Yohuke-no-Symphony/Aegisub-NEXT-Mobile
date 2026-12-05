@@ -5,8 +5,9 @@ import Observation
 @MainActor
 @Observable
 final class MediaSession {
-    let player = AVPlayer()
-    let koumori = KoumoriWorkspace()
+    private let resources = MediaSessionResources()
+    var player: AVPlayer { resources.player }
+    var koumori: KoumoriWorkspace { resources.koumori }
     private(set) var timeSeconds = 0.0
     private(set) var duration = 0.0
     private(set) var isPlaying = false
@@ -24,34 +25,25 @@ final class MediaSession {
     private var opening = UUID()
     private(set) var streamOptions: [MediaStreamOption] = []
     private var visit = UUID()
-    private(set) var analysisID: UUID?
-    private var playbackRequest: Task<Void, Never>?
+    var analysisID: UUID? { resources.analysisID }
     private var playbackGeneration = UUID()
+    private var karaokeAudition: Range<Double>?
+    private var karaokeLoops = false
+    var isAuditioningKaraoke: Bool { karaokeAudition != nil }
     private(set) var selectedAudioTrackID: CMPersistentTrackID?
     private(set) var selectedVideoTrackID: CMPersistentTrackID?
-    private var observer: Any?
     private var playbackObserver: NSKeyValueObservation?
     private var itemObserver: NSKeyValueObservation?
-    private var finishObserver: NSObjectProtocol?
     private let compositor = SubtitleFrameCompositor()
 
     init() {
-        observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] time in
+        resources.timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.updateClock(time) }
         }
         playbackObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
             let playing = player.timeControlStatus == .playing
             Task { @MainActor in self?.isPlaying = playing }
         }
-    }
-
-    isolated deinit {
-        if let observer { player.removeTimeObserver(observer) }
-        if let finishObserver { NotificationCenter.default.removeObserver(finishObserver) }
-        if let analysisID { MobileTaskCenter.shared.cancel(analysisID) }
-        koumori.reset()
-        playbackRequest?.cancel()
-        PlaybackAudioSession.shared.release(self)
     }
 
     func open(url: URL, videoIndex: Int? = nil, audioIndex: Int? = nil, useProjectSelection: Bool = false) async throws {
@@ -179,7 +171,7 @@ final class MediaSession {
         let activeVisit = visit
         let recipe = MobileSettings.shared.audioAnalysisRecipe
         let resource = "\(identity)/\(activeVisit)/\(UUID())"
-        analysisID = MobileTaskCenter.shared.submit(kind: .audioAnalysis, resource: resource,
+        resources.analysisID = MobileTaskCenter.shared.submit(kind: .audioAnalysis, resource: resource,
                                                    title: sourceURL.lastPathComponent) { [weak self] _, progress in
             let result = try await WaveformReader.analyze(from: sourceURL, trackID: trackID, recipe: recipe, progress: progress)
             try Task.checkCancellation()
@@ -192,7 +184,7 @@ final class MediaSession {
 
     private func cancelAnalysis() {
         if let analysisID { MobileTaskCenter.shared.cancel(analysisID) }
-        analysisID = nil
+        resources.analysisID = nil
     }
 
     func close() {
@@ -202,8 +194,7 @@ final class MediaSession {
         cancelAnalysis()
         pause()
         itemObserver = nil
-        if let finishObserver { NotificationCenter.default.removeObserver(finishObserver) }
-        finishObserver = nil
+        resources.finishObserver = nil
         player.replaceCurrentItem(with: nil)
         scope = nil
         sourceURL = nil
@@ -224,7 +215,7 @@ final class MediaSession {
     func updateSubtitles(_ cues: [SubtitleOverlayCue], provider: SubtitleFrameProvider?,
                          imageProvider: SubtitleImageProvider? = nil) {
         compositor.update(cues: cues, provider: provider, imageProvider: imageProvider)
-        if playbackRequest == nil, player.currentItem?.forwardPlaybackEndTime.isValid != true,
+        if resources.playbackRequest == nil, player.currentItem?.forwardPlaybackEndTime.isValid != true,
            player.timeControlStatus == .paused, sourceURL != nil, !isAudioOnly {
             seek(to: timeSeconds)
         }
@@ -232,19 +223,19 @@ final class MediaSession {
 
     func togglePlay() {
         guard player.currentItem != nil else { return }
-        if playbackRequest != nil || player.timeControlStatus != .paused { pause() }
+        if resources.playbackRequest != nil || player.timeControlStatus != .paused { pause() }
         else { play() }
     }
 
     func play() {
-        guard player.currentItem != nil, playbackRequest == nil else { return }
+        guard player.currentItem != nil, resources.playbackRequest == nil else { return }
         let generation = UUID()
         playbackGeneration = generation
         lastError = nil
-        playbackRequest = Task { [weak self] in
+        resources.playbackRequest = Task { [weak self] in
             guard let self else { return }
             defer {
-                if self.playbackGeneration == generation { self.playbackRequest = nil }
+                if self.playbackGeneration == generation { self.resources.playbackRequest = nil }
             }
             do {
                 try Task.checkCancellation()
@@ -267,9 +258,11 @@ final class MediaSession {
     }
 
     func pause(releaseAudio: Bool = true) {
+        karaokeAudition = nil
+        karaokeLoops = false
         playbackGeneration = UUID()
-        playbackRequest?.cancel()
-        playbackRequest = nil
+        resources.playbackRequest?.cancel()
+        resources.playbackRequest = nil
         player.pause()
         isPlaying = false
         player.currentItem?.forwardPlaybackEndTime = .invalid
@@ -284,6 +277,22 @@ final class MediaSession {
         seek(to: lower)
         item.forwardPlaybackEndTime = CMTime(seconds: upper, preferredTimescale: 60_000)
         play()
+    }
+
+    func auditionKaraoke(_ range: Range<Double>, loop: Bool) {
+        guard player.currentItem != nil, range.lowerBound >= 0, range.upperBound <= duration,
+              !range.isEmpty else { return }
+        audition(from: range.lowerBound, to: range.upperBound)
+        karaokeAudition = range
+        karaokeLoops = loop
+    }
+
+    func setKaraokeLooping(_ enabled: Bool) {
+        karaokeLoops = isAuditioningKaraoke && enabled
+    }
+
+    func stopKaraokeAudition() {
+        if isAuditioningKaraoke { pause() }
     }
 
     func seek(by seconds: Double) {
@@ -325,10 +334,13 @@ final class MediaSession {
                 self.pause()
             }
         }
-        if let finishObserver { NotificationCenter.default.removeObserver(finishObserver) }
-        finishObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+        resources.finishObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.visit == observedVisit, self.playbackRequest == nil else { return }
+                guard let self, self.visit == observedVisit, self.resources.playbackRequest == nil else { return }
+                if let range = self.karaokeAudition, self.karaokeLoops {
+                    self.auditionKaraoke(range, loop: true)
+                    return
+                }
                 self.pause()
             }
         }

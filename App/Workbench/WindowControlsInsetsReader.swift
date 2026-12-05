@@ -3,6 +3,7 @@ import UIKit
 
 struct WindowControlsInsetsReader: UIViewRepresentable {
     @Binding var insets: EdgeInsets
+    @Binding var windowContentHeight: CGFloat?
 
     func makeUIView(context: Context) -> WindowControlsInsetsView {
         WindowControlsInsetsView()
@@ -10,13 +11,19 @@ struct WindowControlsInsetsReader: UIViewRepresentable {
 
     func updateUIView(_ view: WindowControlsInsetsView, context: Context) {
         let binding = $insets
-        view.onChange = { binding.wrappedValue = $0 }
+        let height = $windowContentHeight
+        view.onChange = { insets, contentHeight in
+            binding.wrappedValue = insets
+            height.wrappedValue = contentHeight
+        }
+        view.setNeedsLayout()
     }
 }
 
 final class WindowControlsInsetsView: UIView {
-    var onChange: ((EdgeInsets) -> Void)?
+    var onChange: ((EdgeInsets, CGFloat) -> Void)?
     private var measuredInsets = EdgeInsets()
+    private var measuredHeight: CGFloat?
 
     init() {
         super.init(frame: .zero)
@@ -38,16 +45,19 @@ final class WindowControlsInsetsView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard window != nil else { return }
+        guard let window else { return }
+        let height = window.safeAreaLayoutGuide.layoutFrame.height
+        guard height > 0 else { return }
         let regular = directionalEdgeInsets(for: .safeArea())
         let adapted = directionalEdgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
         let insets = EdgeInsets(top: 0, leading: max(0, adapted.leading - regular.leading),
                                bottom: 0, trailing: max(0, adapted.trailing - regular.trailing))
-        guard measuredInsets != insets else { return }
+        guard measuredInsets != insets || measuredHeight != height else { return }
         measuredInsets = insets
+        measuredHeight = height
         Task { @MainActor [weak self] in
-            guard let self, measuredInsets == insets else { return }
-            onChange?(insets)
+            guard let self, measuredInsets == insets, measuredHeight == height else { return }
+            onChange?(insets, height)
         }
     }
 }

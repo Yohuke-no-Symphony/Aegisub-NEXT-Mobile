@@ -78,6 +78,101 @@ final class SceneEditingTests: XCTestCase {
         XCTAssertEqual(result.properties.first { $0.property == "FILL" }?.keys.first?.values, [1, 0, 0, 1])
     }
 
+    func testMaskAnchorPresetAndPivotPreserveGeometryAndCornerDragIsOneUndo() throws {
+        let engine = try EngineSession()
+        let start = MediaTimestamp(numerator: 1, denominator: 1)
+        let end = MediaTimestamp(numerator: 2, denominator: 1)
+        let initial = try engine.apply(EngineCommand(kind: "appendCue", text: "蒙版", start: start, end: end))
+        let cue = try XCTUnwrap(initial.tracks.flatMap(\.cues).first)
+        let query = SceneCommand(kind: "sceneDetails", layerId: cue.layerId, time: start)
+        func current(_ source: EngineSession) throws -> SceneMask {
+            try XCTUnwrap(source.query(query, as: SceneDetails.self).mask)
+        }
+        _ = try engine.apply(SceneCommand(kind: "sceneCreateMask", layerId: cue.layerId, shape: "RECTANGLE",
+                                          points: [.init(x: 100, y: 150), .init(x: 300, y: 250)]))
+        _ = try engine.apply(SceneCommand(kind: "sceneProperty", layerId: cue.layerId, property: "MASK_SCALE", values: [2, 3]))
+        _ = try engine.apply(SceneCommand(kind: "sceneProperty", layerId: cue.layerId, property: "MASK_ROTATION", values: [90]))
+        let original = try current(engine)
+        let zero = ScenePointValue(x: 0, y: 0)
+        _ = try engine.apply(SceneCommand(kind: "sceneMaskPlacement", layerId: cue.layerId, property: "anchorPreset",
+                                          time: start, point: zero))
+        XCTAssertEqual(try current(engine).anchor, zero)
+        _ = try engine.apply(SceneCommand(kind: "sceneMaskPlacement", layerId: cue.layerId, property: "pivot",
+                                          time: start, point: zero))
+        let placed = try current(engine)
+        XCTAssertEqual(placed.pivot, zero)
+        for (a, b) in zip(placed.matrix, original.matrix) { XCTAssertEqual(a, b, accuracy: 1e-8) }
+        XCTAssertNotEqual(placed.offset, original.offset)
+
+        _ = try engine.apply(SceneCommand(kind: "sceneDragMaskPoint", layerId: cue.layerId, time: start,
+                                          point: .init(x: 20, y: -15), corner: 1))
+        let dragged = try current(engine)
+        XCTAssertEqual(dragged.topLeft, .init(x: 100, y: 135))
+        XCTAssertEqual(dragged.bottomRight, .init(x: 320, y: 250))
+        _ = try engine.apply(EngineCommand(kind: "undo"))
+        XCTAssertEqual(try current(engine).topLeft, original.topLeft)
+        XCTAssertEqual(try current(engine).bottomRight, original.bottomRight)
+        _ = try engine.apply(EngineCommand(kind: "redo"))
+        let reopened = try EngineSession()
+        _ = try reopened.open(engine.save())
+        XCTAssertEqual(try current(reopened).topLeft, dragged.topLeft)
+        XCTAssertEqual(try current(reopened).offset, placed.offset)
+    }
+
+    @MainActor
+    func testOpeningMaskToolsSeeksIntoTheCueAndExitsToAnInactiveCanvas() throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let session = WorkbenchSession(directory: root, defaults: defaults)
+        defer {
+            session.flushRecovery()
+            session.media.close()
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        session.initialize(windowID: "mask-timing")
+        session.addCue(start: 1, end: 2, text: "Mask")
+        session.seek(3)
+        session.sceneTool = .select
+        session.toggleMaskTool(.vectorMask)
+        XCTAssertEqual(session.sceneTool, .vectorMask)
+        XCTAssertEqual(session.projectTime, 1, accuracy: 0.000001)
+        session.toggleMaskTool(.vectorMask)
+        XCTAssertEqual(session.sceneTool, .inactive)
+        session.seek(1.5)
+        session.toggleMaskTool(.rectangleMask)
+        XCTAssertEqual(session.projectTime, 1.5, accuracy: 0.000001)
+    }
+
+    func testZeroLengthHandlesHaveSeparateVisibleTargetsAtCanvasEdges() {
+        let rect = CGRect(x: 22, y: 66, width: 220, height: 124)
+        let positions = [CGPoint(x: rect.midX, y: rect.midY), CGPoint(x: rect.minX, y: rect.minY),
+                         CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.minX, y: rect.maxY),
+                         CGPoint(x: rect.maxX, y: rect.maxY)]
+        for center in positions {
+            let incoming = center.offset(by: MaskHandlePlacement.offset(at: center, in: rect, incoming: true, avoiding: []))
+            let outgoing = center.offset(by: MaskHandlePlacement.offset(at: center, in: rect, incoming: false, avoiding: [incoming]))
+            XCTAssertTrue(rect.contains(incoming))
+            XCTAssertTrue(rect.contains(outgoing))
+            XCTAssertGreaterThan(incoming.distance(from: center), 15)
+            XCTAssertGreaterThan(outgoing.distance(from: center), 15)
+            XCTAssertGreaterThan(incoming.distance(from: outgoing), 15)
+        }
+    }
+
+    func testMaskSnapUsesRotatedSubtitleEdgesAndScreenDistance() throws {
+        let frame = try XCTUnwrap(MaskCanvasSnapFrame([.init(x: 100, y: 10), .init(x: 100, y: 110), .init(x: 60, y: 10)]))
+        let near = frame.snap(point: .init(x: 84, y: 56))
+        XCTAssertEqual(near.offset.x, -4, accuracy: 1e-8)
+        XCTAssertEqual(near.offset.y, 4, accuracy: 1e-8)
+        XCTAssertEqual(near.guides.count, 2)
+        let far = frame.snap(point: .init(x: 70, y: 34))
+        XCTAssertEqual(far.offset, .zero)
+        XCTAssertTrue(far.guides.isEmpty)
+        XCTAssertNil(MaskCanvasSnapFrame([.zero, .zero, .zero]))
+    }
+
     func testSharedRendererHitsActualEllipseAndDrawsItsCenter() throws {
         let session = try EngineSession()
         guard session.hasSharedRenderer else { return }

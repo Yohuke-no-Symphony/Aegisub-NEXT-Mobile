@@ -84,29 +84,115 @@ internal sealed partial class EngineSession
     private void DragSceneMaskPoint(JsonElement request)
     {
         var layer = SceneLayer(request.RequiredId("layerId"));
-        var target = SceneTarget(request);
         var time = request.RequiredTime("time");
         var context = SceneMaskContext(layer, request);
-        if (context.VisibleMask is not { } visible || !context.CanEdit(target))
+        var visible = context.VisibleMask ?? throw new InvalidOperationException("请选择蒙版。");
+        var point = ReadScenePoint(request.GetProperty("point"));
+        var draft = visible;
+        var targets = new List<AnimationTrackTarget>(2);
+        if (request.OptionalInt("corner") is { } corner && visible is RectangleClipMask rectangle)
         {
-            throw new InvalidOperationException("当前特效覆盖了蒙版控制点，无法反解画布编辑。");
-        }
-        var delta = ReadScenePoint(request.GetProperty("point"));
-        var position = ClipMaskAnimation.GetBaseValue(visible, target).Vector;
-        var draft = ClipMaskAnimation.SetBaseValue(visible, target, new ScenePoint(position.X + delta.X, position.Y + delta.Y));
-        if (!context.TryGetNativePose(draft, out var native))
-        {
-            throw new InvalidDataException("无法将画布变化转换为原生蒙版值。");
-        }
-        var value = ClipMaskAnimation.GetBaseValue(native, target);
-        if (layer.Tracks.Any(track => track.Target == target))
-        {
-            SetSceneKeyframe(layer.Id, target, value, time);
+            if (corner is < 0 or > 3)
+            {
+                throw new InvalidDataException("Invalid rectangle corner.");
+            }
+            var left = rectangle.TopLeft.X;
+            var top = rectangle.TopLeft.Y;
+            var right = rectangle.BottomRight.X;
+            var bottom = rectangle.BottomRight.Y;
+            if (corner is 0 or 3)
+            {
+                left += point.X;
+            }
+            else
+            {
+                right += point.X;
+            }
+            if (corner is 0 or 1)
+            {
+                top += point.Y;
+            }
+            else
+            {
+                bottom += point.Y;
+            }
+            draft = rectangle with
+            {
+                TopLeft = new(Math.Min(left, right), Math.Min(top, bottom)),
+                BottomRight = new(Math.Max(left, right), Math.Max(top, bottom))
+            };
+            targets.Add(new(AnimationProperty.MASK_RECTANGLE_TOP_LEFT));
+            targets.Add(new(AnimationProperty.MASK_RECTANGLE_BOTTOM_RIGHT));
         }
         else
         {
-            editor.Apply("Edit mask control point", document => SubtitleAnimationEditing.SetBaseValue(document, layer.Id, target, value));
+            var target = SceneTarget(request);
+            var position = ClipMaskAnimation.GetBaseValue(visible, target).Vector;
+            var absolute = request.OptionalBool("absolute") == true;
+            draft = ClipMaskAnimation.SetBaseValue(visible, target,
+                absolute ? point : new ScenePoint(position.X + point.X, position.Y + point.Y));
+            targets.Add(target);
         }
+        if (!context.TryGetNativePose(draft, out var native))
+        {
+            throw new InvalidOperationException("当前特效覆盖了蒙版控制点，无法反解画布编辑。");
+        }
+        var source = context.NativeMask!;
+        editor.UpdateLayer(layer.Id, current =>
+        {
+            foreach (var target in targets)
+            {
+                var before = ClipMaskAnimation.GetBaseValue(source, target);
+                var after = ClipMaskAnimation.GetBaseValue(native, target);
+                if (before == after)
+                {
+                    continue;
+                }
+                current = current.Tracks.Any(track => track.Target == target)
+                    ? WithSceneKeyframe(current, target, after, time)
+                    : current with { Mask = ClipMaskAnimation.SetBaseValue(current.Mask!, target, after) };
+            }
+            return current;
+        });
+    }
+
+    private void EditSceneMaskPlacement(JsonElement request)
+    {
+        var layer = SceneLayer(request.RequiredId("layerId"));
+        var mask = layer.Mask ?? throw new InvalidDataException("请选择蒙版。");
+        var placement = mask.Placement;
+        var point = ReadScenePoint(request.GetProperty("point"));
+        var canvas = new ScenePoint(editor.Snapshot.Width, editor.Snapshot.Height);
+        switch (request.RequiredString("property"))
+        {
+            case "anchorPreset":
+                placement = placement with
+                {
+                    Anchor = point,
+                    Offset = new(placement.Offset.X + (placement.Anchor.X - point.X) * canvas.X,
+                        placement.Offset.Y + (placement.Anchor.Y - point.Y) * canvas.Y)
+                };
+                break;
+            case "anchor":
+                placement = placement with { Anchor = point };
+                break;
+            case "pivot":
+                var transform = (SceneMaskContext(layer, request).VisibleMask ?? mask).Transform;
+                var displacement = LayerPositionGeometry.PivotDisplacement(placement.Pivot, point, mask.ReferenceFrame.Size,
+                    new() { Scale = transform.Scale, Rotation = transform.Rotation });
+                placement = placement with
+                {
+                    Pivot = point,
+                    Offset = new(placement.Offset.X + displacement.X, placement.Offset.Y + displacement.Y)
+                };
+                break;
+            case "offset":
+                placement = placement with { Offset = point };
+                break;
+            default:
+                throw new InvalidDataException("Unknown mask placement field.");
+        }
+        editor.SetClipMask(layer.Id, mask with { Placement = placement });
     }
 
     private ClipMaskEffectEditContext SceneMaskContext(ProjectLayer layer, JsonElement request)

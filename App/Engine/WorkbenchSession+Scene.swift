@@ -22,6 +22,37 @@ extension WorkbenchSession {
         if seekToStart { seek(clip.start.seconds) }
     }
 
+    func toggleMaskTool(_ tool: SceneCanvasTool) {
+        if sceneTool == tool {
+            sceneTool = .inactive
+            return
+        }
+        guard let clip = selectedSceneClip, clip.subtitleId != nil else { return }
+        guard visiblePreviewTrackIDs?.contains(clip.trackId) != false else {
+            errorMessage = String(localized: "请先显示所选字幕轨道。", locale: MobileSettings.shared.locale)
+            return
+        }
+        if media.isPlaying { media.pause() }
+        if projectTime < clip.start.seconds || projectTime >= clip.end.seconds {
+            let lower = max(clip.start.seconds, media.sourceURL == nil ? 0 : -playbackOffset)
+            let upper = min(clip.end.seconds, media.sourceURL == nil ? timelineDuration : media.duration - playbackOffset)
+            guard lower < upper else {
+                errorMessage = String(localized: "所选字幕位于媒体可预览范围外。", locale: MobileSettings.shared.locale)
+                return
+            }
+            let time = (lower * 1_000_000).rounded(.up) / 1_000_000
+            seek(time < upper ? time : (lower + upper) / 2)
+        }
+        sceneTool = tool
+    }
+
+    func selectMaskNode(_ id: String?, in mask: SceneMask?) {
+        let contour = mask?.contours.first { row in row.nodes.contains { $0.id == id } }
+            ?? mask?.contours.first { $0.id == maskContourID } ?? mask?.contours.first
+        maskContourID = contour?.id
+        maskNodeID = contour?.nodes.first { $0.id == id }?.id ?? contour?.nodes.first?.id
+    }
+
     func sceneDetails(state: String = "NORMAL") throws -> SceneDetails? {
         guard let layer = selectedSceneLayerID else { return nil }
         return try engine().query(SceneCommand(kind: "sceneDetails", layerId: layer, rangeId: sceneRangeID,

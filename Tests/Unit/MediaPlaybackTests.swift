@@ -4,6 +4,31 @@ import XCTest
 
 @MainActor
 final class MediaPlaybackTests: XCTestCase {
+    func testKaraokeAuditionLoopsAndSeekCancelsPlayback() async throws {
+        let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "SubtitleExport", withExtension: "mp4"))
+        let session = MediaSession()
+        defer { session.close() }
+        try await session.open(url: source)
+        session.auditionKaraoke(0.2..<0.6, loop: true)
+        var previous = session.timeSeconds
+        var wrapped = false
+        for _ in 0..<160 {
+            try await Task.sleep(for: .milliseconds(25))
+            let current = session.timeSeconds
+            if previous > 0.45 && current < 0.35 {
+                wrapped = true
+                break
+            }
+            previous = current
+        }
+        XCTAssertTrue(wrapped)
+        XCTAssertTrue(session.isAuditioningKaraoke)
+        session.seek(to: 1)
+        XCTAssertFalse(session.isAuditioningKaraoke)
+        XCTAssertFalse(session.isPlaying)
+        XCTAssertFalse(try XCTUnwrap(session.player.currentItem).forwardPlaybackEndTime.isValid)
+    }
+
     func testPlayerActivatesPlaybackAudioSessionAndAdvances() async throws {
         let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "SubtitleExport", withExtension: "mp4"))
         let session = MediaSession()

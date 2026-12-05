@@ -70,6 +70,9 @@ internal sealed partial class EngineSession
             case "sceneDragMaskPoint":
                 DragSceneMaskPoint(request);
                 break;
+            case "sceneMaskPlacement":
+                EditSceneMaskPlacement(request);
+                break;
             case "sceneInvertMask":
                 var maskLayer = SceneLayer(request.RequiredId("layerId"));
                 if (maskLayer.Mask is { } mask)
@@ -134,37 +137,40 @@ internal sealed partial class EngineSession
 
     private void SetSceneKeyframe(Guid layerId, AnimationTrackTarget target, AnimationValue value, MediaTime time, AnimationCurve[]? curves = null)
     {
-        editor.UpdateLayer(layerId, layer =>
+        editor.UpdateLayer(layerId, layer => WithSceneKeyframe(layer, target, value, time, curves));
+    }
+
+    private static ProjectLayer WithSceneKeyframe(ProjectLayer layer, AnimationTrackTarget target, AnimationValue value,
+        MediaTime time, AnimationCurve[]? curves = null)
+    {
+        var local = LayerAnimationTiming.ClampTime(layer, SceneContentTime(layer, time));
+        var track = layer.Tracks.FirstOrDefault(item => item.Target == target);
+        if (track?.IsOrdered == true)
         {
-            var local = LayerAnimationTiming.ClampTime(layer, SceneContentTime(layer, time));
-            var track = layer.Tracks.FirstOrDefault(item => item.Target == target);
-            if (track?.IsOrdered == true)
+            throw new InvalidOperationException("该属性使用有序变换，需要保留原操作顺序。");
+        }
+        var existing = track?.Keyframes.FirstOrDefault(item => item.Time == local);
+        var key = (existing ?? new(local, value)) with { Value = value };
+        if (curves is not null)
+        {
+            if (curves.Length != value.ComponentCount)
             {
-                throw new InvalidOperationException("该属性使用有序变换，需要保留原操作顺序。");
+                throw new InvalidDataException("关键帧插值分量数错误。");
             }
-            var existing = track?.Keyframes.FirstOrDefault(item => item.Time == local);
-            var key = (existing ?? new(local, value)) with { Value = value };
-            if (curves is not null)
+            key = key with
             {
-                if (curves.Length != value.ComponentCount)
-                {
-                    throw new InvalidDataException("关键帧插值分量数错误。");
-                }
-                key = key with
-                {
-                    Interpolation = curves[0].Interpolation, Exponent = curves[0].Exponent,
-                    CurveStart = curves[0].CurveStart, CurveEnd = curves[0].CurveEnd, Reverse = curves[0].Reverse,
-                    ComponentCurves = curves.Skip(1).Select<AnimationCurve, AnimationCurve?>(curve => curve == curves[0] ? null : curve).ToImmutableArray()
-                };
-            }
-            if (existing == key)
-            {
-                return layer;
-            }
-            var frames = (track?.Keyframes ?? []).Where(frame => frame.Time != local).Append(key)
-                .OrderBy(frame => frame.Time).ToImmutableArray();
-            return layer with { Tracks = track is null ? layer.Tracks.Add(new(target, frames)) : layer.Tracks.Replace(track, track with { Keyframes = frames }) };
-        });
+                Interpolation = curves[0].Interpolation, Exponent = curves[0].Exponent,
+                CurveStart = curves[0].CurveStart, CurveEnd = curves[0].CurveEnd, Reverse = curves[0].Reverse,
+                ComponentCurves = curves.Skip(1).Select<AnimationCurve, AnimationCurve?>(curve => curve == curves[0] ? null : curve).ToImmutableArray()
+            };
+        }
+        if (existing == key)
+        {
+            return layer;
+        }
+        var frames = (track?.Keyframes ?? []).Where(frame => frame.Time != local).Append(key)
+            .OrderBy(frame => frame.Time).ToImmutableArray();
+        return layer with { Tracks = track is null ? layer.Tracks.Add(new(target, frames)) : layer.Tracks.Replace(track, track with { Keyframes = frames }) };
     }
 
     private void ChangeSceneKey(JsonElement request, bool move)

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsPanel: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     @Bindable var settings = MobileSettings.shared
     @State private var importing = false
     @State private var exporting = false
@@ -108,10 +109,12 @@ struct SettingsPanel: View {
     private var audioAnalysis: some View {
         Form {
             Section("显示参数") {
-                Slider(value: $settings.waveformGain, in: 0.25...8) { Text("波形增益") }
-                    .accessibilityIdentifier("settings.waveformGain")
-                Slider(value: $settings.spectrumBrightness, in: -1...1) { Text("语谱亮度") }
-                Slider(value: $settings.spectrumContrast, in: 0.25...4) { Text("语谱对比度") }
+                slider("波形增益", value: $settings.waveformGain, in: 0.25...8,
+                       display: multiplier(settings.waveformGain), id: "settings.waveformGain")
+                slider("语谱亮度", value: $settings.spectrumBrightness, in: -1...1,
+                       display: multiplier(pow(2, settings.spectrumBrightness)), id: "settings.spectrumBrightness")
+                slider("语谱对比度", value: $settings.spectrumContrast, in: 0.25...4,
+                       display: multiplier(settings.spectrumContrast), id: "settings.spectrumContrast")
             }
             NavigationLink("分析参数") { AudioRecipeSettingsPanel() }
             Section("Koumori") {
@@ -125,7 +128,9 @@ struct SettingsPanel: View {
 
     private var preview: some View {
         Form {
-            Slider(value: $settings.volume, in: 0...1) { Text("播放音量") }
+            slider("播放音量", value: $settings.volume, in: 0...1,
+                   display: settings.volume.formatted(.percent.precision(.fractionLength(0)).locale(locale)),
+                   id: "settings.volume")
             Picker("预览质量", selection: $settings.previewQuality) {
                 Text("流畅").tag(3)
                 Text("低").tag(0)
@@ -137,6 +142,27 @@ struct SettingsPanel: View {
             }
         }
         .navigationTitle("预览")
+    }
+
+    private func multiplier(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...2)).locale(locale)) + "×"
+    }
+
+    private func slider(_ title: LocalizedStringKey, value: Binding<Double>, in range: ClosedRange<Double>,
+                        display: String, id: String) -> some View {
+        VStack(alignment: .leading) {
+            LabeledContent {
+                Text(verbatim: display).monospacedDigit()
+            } label: {
+                Text(title)
+            }
+            .accessibilityHidden(true)
+
+            Slider(value: value, in: range)
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(Text(verbatim: display))
+                .accessibilityIdentifier(id)
+        }
     }
 
     private func export() {

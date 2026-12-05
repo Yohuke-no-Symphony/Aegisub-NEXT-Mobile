@@ -62,8 +62,26 @@ internal sealed class SharedOverlayRenderer : IDisposable
         var geometry = id is { } selected ? rangeId is { } range && hit is null
             ? prepared.GetAnimationRangeGeometry(document, time, selected, range)
             : prepared.GetLayerGeometry(document, time, selected) : null;
+        var snapGeometry = rangeId is not null && id is { } selectedId
+            ? prepared.GetLayerGeometry(document, time, selectedId) : geometry;
+        ScenePoint[]? snapFrame = null;
+        if (snapGeometry is { HasInk: true })
+        {
+            var projection = snapGeometry.Projection;
+            var bounds = snapGeometry.LocalBounds;
+            if (projection.M31 != 0 || projection.M32 != 0 || projection.M33 != 1)
+            {
+                projection = ProjectionMatrix3x3.Identity;
+                bounds = snapGeometry.WorldBounds;
+            }
+            if (bounds.Width > 0 && bounds.Height > 0)
+            {
+                snapFrame = [projection.Map(new(bounds.Left, bounds.Top)), projection.Map(new(bounds.Right, bounds.Top)),
+                    projection.Map(new(bounds.Left, bounds.Bottom))];
+            }
+        }
         return EngineSnapshot.SceneGeometry(document, time, id, hit,
-            geometry?.WorldCorners.Select(point => new ScenePoint(point.X, point.Y)) ?? [], geometry?.ParentProjection);
+            geometry?.WorldCorners.Select(point => new ScenePoint(point.X, point.Y)) ?? [], geometry?.ParentProjection, snapFrame);
     }
 
     private ProjectSceneRenderer Prepare(string? projectDirectory, ImmutableArray<FontFamilyBundle> privateFonts, Guid requestedFontRevision)

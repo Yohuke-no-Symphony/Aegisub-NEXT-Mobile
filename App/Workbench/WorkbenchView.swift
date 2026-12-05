@@ -27,11 +27,12 @@ struct WorkbenchView: View {
     @State private var pendingSwitch: ProjectSwitch?
     @State private var deferredOpenURL: URL?
     @State private var windowControlsInsets = EdgeInsets()
+    @State private var windowContentHeight: CGFloat?
 
     var body: some View {
         GeometryReader { geometry in
             let compact = UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact
-                || geometry.size.width < 670 || geometry.size.height < 390
+                || geometry.size.width < 670 || (windowContentHeight ?? geometry.size.height) < 390
             VStack(spacing: 0) {
                 header(compact: compact)
                 Divider().overlay(WorkbenchTheme.separator)
@@ -268,7 +269,7 @@ struct WorkbenchView: View {
         .frame(minHeight: 61)
         .background {
             if UIDevice.current.userInterfaceIdiom == .pad {
-                WindowControlsInsetsReader(insets: $windowControlsInsets)
+                WindowControlsInsetsReader(insets: $windowControlsInsets, windowContentHeight: $windowContentHeight)
                     .accessibilityHidden(true)
             }
         }
@@ -344,16 +345,19 @@ struct WorkbenchView: View {
                     Button {
                         phoneTab = entry
                     } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: entry.icon).font(.subheadline.weight(.medium))
+                        VStack(spacing: 4) {
+                            Image(systemName: entry == .more ? "ellipsis.circle" : entry.icon)
+                                .font(.system(size: 19, weight: .medium))
+                                .frame(height: 21)
                             Text(entry.title).font(.caption2).lineLimit(1)
                         }
                         .foregroundStyle(phoneTab == entry ? WorkbenchTheme.accent : Color.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 45)
+                        .frame(maxWidth: .infinity, minHeight: 52)
                         .background(
                             phoneTab == entry ? WorkbenchTheme.accent.opacity(0.12) : Color.clear,
                             in: RoundedRectangle(cornerRadius: 8)
                         )
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("phone.\(entry.rawValue)")
@@ -362,6 +366,7 @@ struct WorkbenchView: View {
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
+            .fixedSize(horizontal: false, vertical: true)
             .background(WorkbenchTheme.inset)
         }
     }

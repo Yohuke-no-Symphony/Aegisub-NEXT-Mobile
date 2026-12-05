@@ -14,6 +14,16 @@ extension WorkbenchSession {
         media.audition(from: range.lowerBound, to: range.upperBound)
     }
 
+    func auditionKaraoke(cue: SubtitleCue, clip: SubtitleKaraokeClip?, loop: Bool) {
+        guard canAuditionSubtitle, self.cue?.id == cue.id, commitSubtitleDraft(cue),
+              let current = self.cue else { return }
+        let currentClip = clip.flatMap { selected in current.karaoke?.first { $0.id == selected.id } }
+        guard clip == nil || currentClip != nil,
+              let range = current.karaokeAuditionRange(for: currentClip, mediaOffset: playbackOffset,
+                                                       mediaDuration: media.duration) else { return }
+        media.auditionKaraoke(range, loop: loop)
+    }
+
     func splitSubtitle(_ cue: SubtitleCue) {
         let time = projectTime
         guard time > cue.start.seconds, time < cue.end.seconds else {

@@ -29,7 +29,7 @@ struct SceneTimelineMarker: Decodable, Hashable {
 }
 
 enum SceneCanvasTool: String, Equatable {
-    case inactive, select, rectangleMask, vectorMask, addContour, addHole
+    case inactive, select, editMask, rectangleMask, vectorMask, addContour, addHole
 }
 
 struct ScenePointValue: Codable, Equatable {
@@ -77,6 +77,8 @@ struct SceneCommand: Encodable {
     var length: Int?
     var row: SceneEffectRow?
     var before: SceneEffectRow?
+    var corner: Int?
+    var absolute: Bool?
 }
 
 struct SceneDetails: Decodable {
@@ -92,6 +94,7 @@ struct SceneGeometry: Decodable {
     let hitLayerId: String?
     let outline: [ScenePointValue]
     let parentMatrix: [Double]?
+    let snapFrame: [ScenePointValue]?
     let mask: SceneMask?
 }
 
@@ -170,23 +173,28 @@ struct SceneShape: Decodable {
 }
 
 struct SceneMask: Decodable {
+    let anchor: ScenePointValue
+    let pivot: ScenePointValue
+    let offset: ScenePointValue
+    let referenceOrigin: ScenePointValue
+    let referenceSize: ScenePointValue
     let kind: String
     let inverted: Bool
     let topologyLocked: Bool
-    let matrix: [Double]
-    let topLeft: ScenePointValue?
-    let bottomRight: ScenePointValue?
-    let contours: [SceneMaskContour]
+    var matrix: [Double]
+    var topLeft: ScenePointValue?
+    var bottomRight: ScenePointValue?
+    var contours: [SceneMaskContour]
 }
 
 struct SceneMaskContour: Decodable, Identifiable {
     let id: String
-    let nodes: [SceneMaskNode]
+    var nodes: [SceneMaskNode]
 }
 
 struct SceneMaskNode: Decodable, Identifiable {
     let id: String
-    let position: ScenePointValue
-    let inHandle: ScenePointValue
-    let outHandle: ScenePointValue
+    var position: ScenePointValue
+    var inHandle: ScenePointValue
+    var outHandle: ScenePointValue
 }

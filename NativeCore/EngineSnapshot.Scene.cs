@@ -138,16 +138,15 @@ internal static partial class EngineSnapshot
             }
             if (layer.Mask is { } mask)
             {
-                var locked = layer.Effects.IsEmpty ? ClipMaskAnimation.IsTopologyLocked(layer)
-                    : ClipMaskEffectEditContext.Create(layer, subtitle, time).IsTopologyLocked;
-                WriteSceneMask(writer, mask, new(document.Width, document.Height), locked);
+                var context = ClipMaskEffectEditContext.Create(layer, subtitle, time);
+                WriteSceneMask(writer, context.VisibleMask ?? mask, new(document.Width, document.Height), context.IsTopologyLocked);
             }
             writer.WriteEndObject();
         });
     }
 
     internal static byte[] SceneGeometry(ProjectDocument document, MediaTime time, Guid? layerId, Guid? hit,
-        IEnumerable<ScenePoint> corners, ProjectionMatrix3x3? parent)
+        IEnumerable<ScenePoint> corners, ProjectionMatrix3x3? parent, IEnumerable<ScenePoint>? snapFrame = null)
     {
         return Write(writer =>
         {
@@ -162,6 +161,15 @@ internal static partial class EngineSnapshot
                 WriteScenePoint(writer, point);
             }
             writer.WriteEndArray();
+            if (snapFrame is not null)
+            {
+                writer.WriteStartArray("snapFrame");
+                foreach (var point in snapFrame)
+                {
+                    WriteScenePoint(writer, point);
+                }
+                writer.WriteEndArray();
+            }
             if (parent is { } matrix)
             {
                 WriteSceneMatrix(writer, "parentMatrix", matrix);
@@ -285,6 +293,11 @@ internal static partial class EngineSnapshot
         writer.WriteString("kind", mask is RectangleClipMask ? "RECTANGLE" : "VECTOR");
         writer.WriteBoolean("inverted", mask.Inverted);
         writer.WriteBoolean("topologyLocked", locked);
+        WriteScenePoint(writer, mask.Placement.Anchor, "anchor");
+        WriteScenePoint(writer, mask.Placement.Pivot, "pivot");
+        WriteScenePoint(writer, mask.Placement.Offset, "offset");
+        WriteScenePoint(writer, mask.ReferenceFrame.Origin, "referenceOrigin");
+        WriteScenePoint(writer, mask.ReferenceFrame.Size, "referenceSize");
         WriteSceneMatrix(writer, "matrix", ClipMaskPlacementGeometry.CreateMatrix(mask, canvas));
         if (mask is RectangleClipMask rectangle)
         {

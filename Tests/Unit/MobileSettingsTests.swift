@@ -18,6 +18,9 @@ final class MobileSettingsTests: XCTestCase {
         XCTAssertEqual(untouched, try Data(contentsOf: fixture))
 
         settings.volume = 0.37
+        settings.waveformGain = 2.5
+        settings.spectrumBrightness = -1
+        settings.spectrumContrast = 1.75
         settings.clipEndColor = "#EF445A"
         settings.timingPostProcessor.leadInMilliseconds = 160
         var recipe = settings.audioAnalysisRecipe
@@ -34,6 +37,10 @@ final class MobileSettingsTests: XCTestCase {
         let current = try SettingsPackage.inspect(destination)
         XCTAssertEqual(current.version, 4)
         XCTAssertEqual(current.preferences["Volume"]?.numeric, 0.37)
+        let display = current.preferences["AudioAnalysis"]?["Display"]
+        XCTAssertEqual(display?["WaveformGain"]?.numeric, 2.5)
+        XCTAssertEqual(display?["SpectrumBrightness"]?.numeric, 0.5)
+        XCTAssertEqual(display?["SpectrumContrast"]?.numeric, 1.75)
         XCTAssertEqual(current.preferences["TimelineClips"]?["EndLine"]?.text, "#EF445A")
         XCTAssertEqual(current.preferences["TimingPostProcessor"]?["Options"]?["LeadInMilliseconds"]?.integer, 160)
         XCTAssertEqual(current.preferences["AudioAnalysis"]?["Recipe"]?["Window"]?.integer, 2)
@@ -43,6 +50,9 @@ final class MobileSettingsTests: XCTestCase {
         XCTAssertEqual(current.exportPresets["presets"]?.elements.first?["name"]?.text, "Mobile SDR")
         let reopened = MobileSettings(store: defaults, directory: directory)
         XCTAssertEqual(reopened.volume, settings.volume)
+        XCTAssertEqual(reopened.waveformGain, 2.5)
+        XCTAssertEqual(reopened.spectrumBrightness, -1)
+        XCTAssertEqual(reopened.spectrumContrast, 1.75)
         XCTAssertEqual(reopened.shortcut(.saveProject), settings.shortcut(.saveProject))
     }
 

@@ -9,6 +9,7 @@ struct SceneCanvasOverlay: View {
     @State private var gestureStart: CGPoint?
     @State private var gesturePoint: CGPoint?
     @State private var target: DragTarget?
+    @State private var snapGuides: [Path] = []
 
     var body: some View {
         GeometryReader { proxy in
@@ -21,7 +22,9 @@ struct SceneCanvasOverlay: View {
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { changed($0, in: space) }
                     .onEnded { ended($0, in: space) })
-                .accessibilityHidden(true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("编辑画布")
+                .accessibilityIdentifier("scene.canvas.edit-surface")
                 controls
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(6)
@@ -34,7 +37,17 @@ struct SceneCanvasOverlay: View {
             contour = []
             if tool != .inactive && session.media.isPlaying { session.media.pause() }
         }
-        .onChange(of: session.selectedSceneLayerID) { _, _ in resetGesture(); contour = [] }
+        .onChange(of: session.selectedSceneLayerID) { _, _ in
+            resetGesture()
+            contour = []
+            if session.sceneTool != .select { session.sceneTool = .inactive }
+        }
+        .onChange(of: session.previewRevision) { _, _ in resetGesture() }
+        .onChange(of: session.projectTime) { _, time in
+            guard session.sceneTool != .inactive && session.sceneTool != .select, let clip = session.selectedSceneClip,
+                  time < clip.start.seconds || time >= clip.end.seconds else { return }
+            session.sceneTool = .inactive
+        }
     }
 
     private var refreshKey: String {
@@ -62,6 +75,8 @@ struct SceneCanvasOverlay: View {
         .background(.regularMaterial, in: .rect(cornerRadius: 8))
     }
 
+    private var isEditTool: Bool { session.sceneTool == .select || session.sceneTool == .editMask }
+
     private var isContourTool: Bool {
         [.vectorMask, .addContour, .addHole].contains(session.sceneTool)
     }
@@ -76,36 +91,71 @@ struct SceneCanvasOverlay: View {
 
     private func refresh() {
         guard session.sceneTool != .inactive else { geometry = nil; return }
-        do { geometry = try session.sceneGeometry() } catch { session.show(error) }
+        do {
+            geometry = try session.sceneGeometry()
+        } catch {
+            geometry = nil
+            session.show(error)
+        }
     }
 
     private func changed(_ gesture: DragGesture.Value, in rect: CGRect) {
-        guard projectSize.width > 0, projectSize.height > 0, rect.contains(gesture.startLocation) else { return }
+        guard projectSize.width > 0 && projectSize.height > 0 && rect.contains(gesture.startLocation) else { return }
         if gestureStart == nil {
-            gestureStart = gesture.startLocation
-            if session.sceneTool == .select { target = dragTarget(at: gesture.startLocation, in: rect) }
+            if isEditTool {
+                target = dragTarget(at: gesture.startLocation, in: rect)
+                if let nodeID = target?.nodeID { session.selectMaskNode(nodeID, in: geometry?.mask) }
+            }
+            let origin = gesture.startLocation
+            gestureStart = session.sceneTool == .rectangleMask
+                ? origin.offset(by: snapFrame(in: rect)?.snap(point: origin).offset ?? .zero) : origin
         }
-        gesturePoint = gesture.location
+        let snap = snapping(gesture, in: rect)
+        gesturePoint = gesture.location.offset(by: snap.offset)
+        snapGuides = snap.guides
+    }
+
+    private func snapFrame(in rect: CGRect) -> MaskCanvasSnapFrame? {
+        guard MobileSettings.shared.maskSnapEnabled, let points = geometry?.snapFrame else { return nil }
+        return MaskCanvasSnapFrame(points.map { view($0.point, in: rect) })
+    }
+
+    private func snapping(_ gesture: DragGesture.Value, in rect: CGRect) -> MaskSnapResult {
+        guard let frame = snapFrame(in: rect) else { return MaskSnapResult() }
+        if session.sceneTool == .rectangleMask || isContourTool {
+            return frame.snap(point: gesture.location)
+        }
+        guard let target, let mask = geometry?.mask else { return MaskSnapResult() }
+        let delta = CGPoint(x: gesture.translation.width, y: gesture.translation.height)
+        if target.property == "MASK_POSITION" {
+            return frame.snap(path: displayPath(mask, in: rect), translatedBy: delta)
+        }
+        if target.corner != nil || target.property == "MASK_NODE_POSITION",
+           let worldPoint = project(target.point, with: mask.matrix) {
+            return frame.snap(point: view(worldPoint, in: rect).offset(by: delta))
+        }
+        return MaskSnapResult()
     }
 
     private func ended(_ gesture: DragGesture.Value, in rect: CGRect) {
+        guard gestureStart != nil else { return }
+        changed(gesture, in: rect)
         defer { resetGesture() }
-        guard let origin = gestureStart else { return }
-        let location = gesture.location
-        let movement = hypot(location.x - origin.x, location.y - origin.y)
+        guard let origin = gestureStart, let location = gesturePoint else { return }
+        let movement = gesture.location.distance(from: gesture.startLocation)
         let from = world(origin, in: rect)
         let to = world(location, in: rect)
-        if session.sceneTool == .rectangleMask, movement > 3 {
+        if session.sceneTool == .rectangleMask, movement > 3, abs(from.x - to.x) > 0.001, abs(from.y - to.y) > 0.001 {
             if session.sceneEdit(SceneCommand(kind: "sceneCreateMask", time: MediaTimestamp(seconds: session.projectTime),
                                               shape: "RECTANGLE", points: [.init(from), .init(to)])) {
-                session.sceneTool = .select
+                session.sceneTool = .editMask
             }
         } else if isContourTool, movement < 8 {
             contour.append(to)
-        } else if session.sceneTool == .select {
+        } else if isEditTool {
             if movement > 3, let target {
-                applyDrag(target, from: from, to: to)
-            } else if movement <= 3 {
+                applyDrag(target, from: from, to: world(location.offset(by: target.displayOffset), in: rect))
+            } else if movement <= 3, target?.nodeID == nil, session.sceneTool == .select {
                 hitTest(from)
             }
         }
@@ -116,7 +166,7 @@ struct SceneCanvasOverlay: View {
                                    append: session.sceneTool != .vectorMask, hole: session.sceneTool == .addHole,
                                    points: contour.map(ScenePointValue.init))
         if session.sceneEdit(command) {
-            session.sceneTool = .select
+            session.sceneTool = .editMask
         }
     }
 
@@ -133,6 +183,7 @@ struct SceneCanvasOverlay: View {
         gestureStart = nil
         gesturePoint = nil
         target = nil
+        snapGuides = []
     }
 
     private func world(_ point: CGPoint, in rect: CGRect) -> CGPoint {
@@ -148,13 +199,17 @@ struct SceneCanvasOverlay: View {
     private func dragTarget(at point: CGPoint, in rect: CGRect) -> DragTarget? {
         guard let geometry else { return nil }
         if let mask = geometry.mask {
-            let handles = maskHandles(mask).compactMap { handle -> (DragTarget, CGFloat)? in
+            let handles = maskHandles(mask, in: rect).compactMap { handle -> (DragTarget, CGFloat)? in
                 guard let projected = project(handle.point, with: mask.matrix) else { return nil }
-                let location = view(projected, in: rect)
-                return (handle, hypot(point.x - location.x, point.y - location.y))
+                let location = view(projected, in: rect).offset(by: handle.displayOffset)
+                return (handle, point.distance(from: location))
             }
             if let closest = handles.filter({ $0.1 < 15 }).min(by: { $0.1 < $1.1 }) { return closest.0 }
+            if session.sceneTool == .editMask && displayPath(mask, in: rect).contains(point) {
+                return DragTarget(property: "MASK_POSITION", point: .zero, matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1])
+            }
         }
+        if session.sceneTool == .editMask { return nil }
         let outline = geometry.outline.map { view($0.point, in: rect) }
         guard outline.count > 2, let matrix = geometry.parentMatrix else { return nil }
         if let corner = outline.last, session.selectedSceneClip?.kind == "SHAPE",
@@ -172,7 +227,7 @@ struct SceneCanvasOverlay: View {
         let delta = CGPoint(x: destination.x - origin.x, y: destination.y - origin.y)
         if drag.property.hasPrefix("MASK_") {
             session.sceneEdit(SceneCommand(kind: "sceneDragMaskPoint", nodeId: drag.nodeID, property: drag.property,
-                                           time: MediaTimestamp(seconds: session.projectTime), point: .init(delta)))
+                                           time: MediaTimestamp(seconds: session.projectTime), point: .init(delta), corner: drag.corner))
             return
         }
         do {
@@ -198,7 +253,7 @@ struct SceneCanvasOverlay: View {
 
     private func draw(_ context: GraphicsContext, in rect: CGRect) {
         let highlight = WorkbenchTheme.accent
-        if let geometry, session.sceneTool == .select {
+        if let geometry, isEditTool {
             let offset = target?.property == "POSITION" ? dragOffset : .zero
             let outline = geometry.outline.map { outlinePoint in
                 let point = view(outlinePoint.point, in: rect)
@@ -208,7 +263,10 @@ struct SceneCanvasOverlay: View {
             if let last = outline.last, session.selectedSceneClip?.kind == "SHAPE" {
                 dot(last, radius: 4, color: highlight, context: context)
             }
-            if let mask = geometry.mask { drawMask(mask, context: context, in: rect) }
+            if let mask = geometry.mask { drawMask(previewMask(mask, in: rect), context: context, in: rect) }
+        }
+        for guide in snapGuides {
+            context.stroke(guide, with: .color(.cyan), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
         }
         if session.sceneTool == .rectangleMask, let start = gestureStart, let end = gesturePoint {
             let rect = CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(start.x - end.x), height: abs(start.y - end.y))
@@ -221,50 +279,78 @@ struct SceneCanvasOverlay: View {
         }
     }
 
+    private func displayPath(_ mask: SceneMask, in rect: CGRect) -> Path {
+        let fit = CGAffineTransform(a: rect.width / projectSize.width, b: 0, c: 0,
+                                    d: rect.height / projectSize.height, tx: rect.minX, ty: rect.minY)
+        return mask.path.applying(mask.canvasTransform.concatenating(fit))
+    }
+
+    private func previewMask(_ mask: SceneMask, in rect: CGRect) -> SceneMask {
+        guard let target, target.property.hasPrefix("MASK_"), let from = gestureStart, let to = gesturePoint,
+              let origin = unproject(world(from, in: rect), with: target.matrix),
+              let destination = unproject(world(to.offset(by: target.displayOffset), in: rect), with: target.matrix),
+              to.distance(from: from) > 3 else { return mask }
+        let delta = CGPoint(x: destination.x - origin.x, y: destination.y - origin.y)
+        var result = mask
+        if let corner = target.corner {
+            result.moveCorner(corner, by: delta)
+        } else if target.property == "MASK_POSITION" {
+            result.matrix[2] += delta.x
+            result.matrix[5] += delta.y
+        } else if let ci = mask.contours.firstIndex(where: { row in row.nodes.contains { $0.id == target.nodeID } }),
+                  let ni = mask.contours[ci].nodes.firstIndex(where: { $0.id == target.nodeID }) {
+            var node = mask.contours[ci].nodes[ni]
+            switch target.property {
+            case "MASK_NODE_IN_HANDLE": node.inHandle = .init(node.inHandle.point.offset(by: delta))
+            case "MASK_NODE_OUT_HANDLE": node.outHandle = .init(node.outHandle.point.offset(by: delta))
+            default: node.position = .init(node.position.point.offset(by: delta))
+            }
+            result.contours[ci].nodes[ni] = node
+        }
+        return result
+    }
+
     private func drawMask(_ mask: SceneMask, context: GraphicsContext, in rect: CGRect) {
-        func position(_ point: CGPoint) -> CGPoint? { project(point, with: mask.matrix).map { view($0, in: rect) } }
-        if let first = mask.topLeft?.point, let last = mask.bottomRight?.point {
-            let points = [first, CGPoint(x: last.x, y: first.y), last, CGPoint(x: first.x, y: last.y)].compactMap(position)
-            context.stroke(polygon(points, closed: true), with: .color(.orange), lineWidth: 1.5)
-        }
-        for contour in mask.contours {
-            guard let first = contour.nodes.first, let start = position(first.position.point) else { continue }
-            var path = Path()
-            path.move(to: start)
-            for index in contour.nodes.indices {
-                let node = contour.nodes[index]
-                let next = contour.nodes[(index + 1) % contour.nodes.count]
-                guard let control1 = position(adding(node.position.point, node.outHandle.point)),
-                      let control2 = position(adding(next.position.point, next.inHandle.point)),
-                      let end = position(next.position.point), let nodePoint = position(node.position.point) else { continue }
-                path.addCurve(to: end, control1: control1, control2: control2)
-                context.stroke(polygon([nodePoint, control1], closed: false), with: .color(.orange.opacity(0.65)), lineWidth: 1)
-                context.stroke(polygon([end, control2], closed: false), with: .color(.orange.opacity(0.65)), lineWidth: 1)
+        func position(_ point: CGPoint) -> CGPoint { view(point.applying(mask.canvasTransform), in: rect) }
+        context.stroke(displayPath(mask, in: rect), with: .color(.orange), lineWidth: 1.5)
+        for handle in maskHandles(mask, in: rect) {
+            let point = position(handle.point).offset(by: handle.displayOffset)
+            let selected = handle.nodeID != nil && handle.nodeID == session.maskNodeID
+            if let parent = handle.nodePosition {
+                context.stroke(polygon([position(parent), point], closed: false), with: .color(.orange.opacity(0.7)), lineWidth: 1)
             }
-            path.closeSubpath()
-            context.stroke(path, with: .color(.orange), lineWidth: 1.5)
-        }
-        for handle in maskHandles(mask) {
-            if let point = position(handle.point) {
-                let active = target?.nodeID == handle.nodeID && target?.property == handle.property
-                let adjusted = active ? adding(point, dragOffset) : point
-                dot(adjusted, radius: handle.property.hasSuffix("HANDLE") ? 3 : 4, color: .orange, context: context)
-            }
+            dot(point, radius: handle.nodePosition != nil ? 4 : (selected ? 6 : 4),
+                color: selected ? .cyan : .orange, context: context)
         }
     }
 
-    private func maskHandles(_ mask: SceneMask) -> [DragTarget] {
-        if let first = mask.topLeft, let last = mask.bottomRight {
-            return [DragTarget(property: "MASK_RECTANGLE_TOP_LEFT", point: first.point, matrix: mask.matrix),
-                    DragTarget(property: "MASK_RECTANGLE_BOTTOM_RIGHT", point: last.point, matrix: mask.matrix)]
+    private func maskHandles(_ mask: SceneMask, in rect: CGRect) -> [DragTarget] {
+        if let first = mask.topLeft?.point, let last = mask.bottomRight?.point {
+            let corners = [first, CGPoint(x: last.x, y: first.y), last, CGPoint(x: first.x, y: last.y)]
+            return corners.enumerated().map { index, point in
+                DragTarget(property: "MASK_RECTANGLE", point: point, matrix: mask.matrix, corner: index)
+            }
         }
-        return mask.contours.flatMap(\.nodes).flatMap { node in
-            // Offset unset controls so each handle can be grabbed independently.
-            let inward = node.inHandle.point == .zero ? CGPoint(x: -13, y: -13) : node.inHandle.point
-            let outward = node.outHandle.point == .zero ? CGPoint(x: 13, y: 13) : node.outHandle.point
-            return [DragTarget(property: "MASK_NODE_POSITION", nodeID: node.id, point: node.position.point, matrix: mask.matrix),
-                    DragTarget(property: "MASK_NODE_IN_HANDLE", nodeID: node.id, point: adding(node.position.point, inward), matrix: mask.matrix),
-                    DragTarget(property: "MASK_NODE_OUT_HANDLE", nodeID: node.id, point: adding(node.position.point, outward), matrix: mask.matrix)]
+        return mask.contours.flatMap(\.nodes).flatMap { node -> [DragTarget] in
+            var handles = [DragTarget(property: "MASK_NODE_POSITION", nodeID: node.id, point: node.position.point, matrix: mask.matrix)]
+            if node.id == session.maskNodeID {
+                let center = view(node.position.point.applying(mask.canvasTransform), in: rect)
+                let vectors = [("MASK_NODE_IN_HANDLE", node.inHandle.point), ("MASK_NODE_OUT_HANDLE", node.outHandle.point)]
+                var occupied = vectors.compactMap { _, vector -> CGPoint? in
+                    guard vector != .zero else { return nil }
+                    return view(node.position.point.offset(by: vector).applying(mask.canvasTransform), in: rect)
+                }
+                for (name, vector) in vectors {
+                    var offset = CGPoint.zero
+                    if vector == .zero {
+                        offset = MaskHandlePlacement.offset(at: center, in: rect, incoming: name == "MASK_NODE_IN_HANDLE", avoiding: occupied)
+                        occupied.append(center.offset(by: offset))
+                    }
+                    handles.append(DragTarget(property: name, nodeID: node.id, point: node.position.point.offset(by: vector),
+                                              matrix: mask.matrix, displayOffset: offset, nodePosition: node.position.point))
+                }
+            }
+            return handles
         }
     }
 
@@ -323,4 +409,7 @@ private struct DragTarget {
     var nodeID: String?
     let point: CGPoint
     let matrix: [Double]
+    var corner: Int?
+    var displayOffset = CGPoint.zero
+    var nodePosition: CGPoint?
 }

@@ -17,5 +17,7 @@ struct SubtitleCue: Decodable, Identifiable, Hashable {
     let inactiveKaraoke: [SubtitleKaraokeClip]?
     let karaokeStyleSpans: [SubtitleKaraokeStyleSpan]?
     let karaokeHighlightStyle: SubtitleAppearance?
+    let karaokePresetId: String?
+    let karaokePresetName: String?
     let animationOffset: MediaTimestamp?
 }

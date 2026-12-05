@@ -77,6 +77,15 @@ extension SubtitleCue {
 
     var subtitleDuration: Double { end.seconds - start.seconds }
 
+    func karaokeAuditionRange(for clip: SubtitleKaraokeClip?, mediaOffset: Double, mediaDuration: Double) -> Range<Double>? {
+        let origin = start.seconds - (animationOffset?.seconds ?? 0)
+        let from = max(start.seconds, clip.map { origin + $0.start.seconds } ?? start.seconds)
+        let to = min(end.seconds, clip.map { origin + $0.end.seconds } ?? end.seconds)
+        let lower = max(0, from + mediaOffset)
+        let upper = min(mediaDuration, to + mediaOffset)
+        return lower < upper ? lower..<upper : nil
+    }
+
     func karaokeDefaults(for state: KaraokeEditingState) -> [InlineSubtitleStyle] {
         switch state {
         case .normal, .inactive:

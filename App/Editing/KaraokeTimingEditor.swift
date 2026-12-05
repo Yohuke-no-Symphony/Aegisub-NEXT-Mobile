@@ -3,261 +3,186 @@ import SwiftUI
 struct KaraokeTimingEditor: View {
     let session: WorkbenchSession
     let cue: SubtitleCue
+    @Bindable var workspace: KaraokeEditorWorkspace
+    let onExpand: (() -> Void)?
 
-    @State private var selectedID: String?
-    @State private var start = ""
-    @State private var end = ""
-    @State private var duration = ""
-    @State private var usesDuration = false
-    @State private var delay = ""
-    @State private var linked = false
-    @State private var adding = false
+    @State private var editingID: String?
+    @State private var creationRange: NSRange?
+    @State private var creationText = ""
     @State private var creationStart = ""
     @State private var creationEnd = ""
-
     private var clips: [SubtitleKaraokeClip] { cue.karaoke ?? [] }
-    private var offset: Double { cue.animationOffset?.seconds ?? 0 }
-    private var selected: SubtitleKaraokeClip? { clips.first { $0.id == selectedID } }
+    private var selected: SubtitleKaraokeClip? { clips.first { $0.id == workspace.primary } }
     private var range: NSRange { session.richSelection(for: cue) }
+    private var text: String { session.draftText(for: cue) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
                 Text("卡拉 OK").font(.subheadline.weight(.semibold))
                 Spacer(minLength: 4)
-                Button(clips.isEmpty ? "启用" : "停用", systemImage: clips.isEmpty ? "music.note" : "pause") {
+                Button(clips.isEmpty ? "启用" : "停用", systemImage: "music.note") {
                     var command = EngineCommand(kind: "toggleKaraoke", id: cue.id)
                     command.isEnabled = clips.isEmpty
-                    session.applySubtitleEdit(command, cue: cue)
+                    apply(command)
                 }
-                .disabled(session.draftText(for: cue).isEmpty)
+                .disabled(text.isEmpty)
                 .accessibilityIdentifier("subtitles.karaoke.toggle")
-                Button("选区计时", systemImage: "plus.circle", action: startCreation)
-                    .disabled(range.length == 0)
-                    .accessibilityIdentifier("subtitles.karaoke.add")
-            }
-            .buttonStyle(.borderless)
-            if !clips.isEmpty {
-                strip
-                if let selected { timingFields(selected) }
-                HStack {
-                    timeField("句前留白", text: $delay)
-                    Button("设置", action: commitDelay)
-                        .disabled(delay == leadingDelayText)
+                if let onExpand {
+                    Button("展开卡拉 OK 编辑", systemImage: "arrow.up.left.and.arrow.down.right", action: onExpand)
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 36, minHeight: 44)
+                        .accessibilityIdentifier("subtitles.karaoke.expand")
                 }
-            } else if cue.inactiveKaraoke?.isEmpty == false {
-                Text("已停用 · \(cue.inactiveKaraoke?.count ?? 0) 组计时")
-                    .foregroundStyle(.secondary)
+            }
+            if !clips.isEmpty {
+                toolbar
+                KaraokeTimingAxis(cue: cue, draftText: text, workspace: workspace, expanded: onExpand == nil,
+                                  editingID: $editingID, select: select, apply: apply) { clip in
+                    KaraokeClipInspector(session: session, cue: cue, clip: clip, linked: workspace.linked, close: { editingID = nil })
+                }
+                if onExpand == nil {
+                    Text("长按词块左半边调整起点，右半边调整终点。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Button("选区计时", systemImage: "plus.circle", action: beginCreation)
+                    .disabled(!workspace.canCreate(range, text: text, cue: cue))
+                    .accessibilityIdentifier("subtitles.karaoke.add")
+                if let inactive = cue.inactiveKaraoke, !inactive.isEmpty {
+                    Text("已停用 · \(inactive.count) 组计时").font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
-        .font(.caption)
+        .buttonStyle(.borderless)
+        .font(.subheadline)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("subtitles.karaoke.editor")
-        .onChange(of: clips, initial: true) { _, next in
-            if !next.contains(where: { $0.id == selectedID }) { selectedID = next.first?.id }
-            loadTiming()
+        .onChange(of: cue, initial: true) { _, current in
+            workspace.synchronize(with: current)
+            if let editingID, !clips.contains(where: { $0.id == editingID }) { self.editingID = nil }
         }
-        .alert("添加选区计时", isPresented: $adding) {
+        .onChange(of: workspace.primary) { _, _ in session.media.stopKaraokeAudition() }
+        .onChange(of: workspace.loop) { _, value in session.media.setKaraokeLooping(value) }
+        .alert("添加选区计时", isPresented: Binding(get: { creationRange != nil }, set: { if !$0 { creationRange = nil } }), presenting: creationRange) { selectedRange in
             TextField("相对起点", text: $creationStart).keyboardType(.numbersAndPunctuation)
             TextField("相对终点", text: $creationEnd).keyboardType(.numbersAndPunctuation)
-            Button("新增", action: createClip)
+            Button("新增") { createClip(selectedRange) }
             Button("取消", role: .cancel) {}
-        } message: {
-            Text("输入相对于字幕起点的时间。")
+        } message: { _ in
+            Text(verbatim: creationText)
         }
     }
 
-    private var strip: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 5) {
-                ForEach(clips) { clip in
-                    Button {
-                        selectedID = clip.id
-                        session.setRichSelection(clip.range, for: cue)
-                        loadTiming()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(text(for: clip))
-                                .font(.caption.weight(.medium))
-                                .lineLimit(1)
-                            Text(relative(clip.start))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 5)
-                        .frame(minWidth: 65, maxWidth: 120, alignment: .leading)
-                        .background(.background.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(alignment: .bottom) {
-                            Capsule().fill(selectedID == clip.id ? WorkbenchTheme.accent : StyleColor.color(clip.colorHex))
-                                .frame(height: 2)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selectedID == clip.id ? .isSelected : [])
+    private var toolbar: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 40, maximum: 54), spacing: 2)], alignment: .leading, spacing: 0) {
+            action(session.media.isAuditioningKaraoke ? "停止试听" : "试听", session.media.isAuditioningKaraoke ? "stop.fill" : "play.fill", "play") {
+                if session.media.isAuditioningKaraoke { session.media.stopKaraokeAudition() }
+                else { session.auditionKaraoke(cue: cue, clip: selected, loop: workspace.loop) }
+            }.disabled(!session.canAuditionSubtitle)
+            toggle("循环试听", "repeat", "loop", $workspace.loop)
+            toggle("计时吸附", "arrow.right.to.line", "snap", $workspace.snap)
+            toggle("显示时长", "clock", "durationLabels", $workspace.showDurations)
+            toggle("联动", "link", "linked", $workspace.linked)
+            action("选区计时", "plus.circle", "add", beginCreation)
+                .disabled(!workspace.canCreate(range, text: text, cue: cue))
+            if cue.inactiveKaraoke?.isEmpty == false {
+                action("恢复已停用计时", "arrow.uturn.backward.circle", "restore") {
+                    var command = EngineCommand(kind: "toggleKaraoke", id: cue.id)
+                    command.isEnabled = true
+                    apply(command)
                 }
             }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func timingFields(_ clip: SubtitleKaraokeClip) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                timeField("相对起点", text: intervalField($start))
-                timeField("相对终点", text: intervalField($end))
-                timeField("时长", text: intervalField($duration, editsDuration: true))
-                Button("应用计时", systemImage: "checkmark.circle") { commitTiming(clip) }
-                    .labelStyle(.iconOnly)
-                    .disabled(start == relative(clip.start) &&
-                        (usesDuration ? duration == displayDuration(clip) : end == relative(clip.end)))
-            }
-            HStack {
-                Toggle("联动", isOn: $linked)
-                    .toggleStyle(.button)
-                Menu {
-                    Picker("高亮方式", selection: Binding(
-                        get: { clip.highlightKind },
-                        set: { kind in
-                            var command = EngineCommand(kind: "karaokeHighlightKind", id: cue.id, karaokeClipId: clip.id)
-                            command.highlightKind = kind.rawValue
-                            session.applySubtitleEdit(command, cue: cue)
-                        }
-                    )) {
-                        ForEach(KaraokeHighlightKind.allCases) { option in
-                            Text(option.title).tag(option)
-                        }
-                    }
-                    Divider()
-                    Button("按字符拆分", systemImage: "arrow.triangle.branch") { edit("splitKaraokeClip", clip: clip) }
-                        .disabled(text(for: clip).count < 2)
-                    Button("与下一组合并", systemImage: "arrow.triangle.merge") {
-                        guard let next = nextClip(after: clip) else { return }
-                        var command = EngineCommand(kind: "mergeKaraokeClips", id: cue.id, karaokeClipId: clip.id)
-                        command.secondId = next.id
-                        session.applySubtitleEdit(command, cue: cue)
-                    }
-                    .disabled(nextClip(after: clip) == nil)
-                    Button("删除计时组", systemImage: "trash", role: .destructive) { edit("removeKaraokeClip", clip: clip) }
-                } label: {
-                    Label(clip.highlightKind.title, systemImage: "ellipsis.circle")
-                }
-                Spacer(minLength: 0)
+            action("精确编辑计时", "slider.horizontal.3", "precision") { editingID = selected?.id }
+                .disabled(selected == nil)
+            toggle("多选计时组", "checklist", "multiSelect", $workspace.multiSelect)
+            action("按字符拆分", "arrow.triangle.branch", "split") {
+                if let selected { apply(EngineCommand(kind: "splitKaraokeClip", id: cue.id, karaokeClipId: selected.id)) }
+            }.disabled(selected.flatMap { Range($0.range, in: cue.text) }.map { cue.text[$0].count < 2 } ?? true)
+            action("合并选中计时组", "arrow.triangle.merge", "merge", merge)
+                .disabled(!workspace.canMerge(clips))
+            action("适配整句", "arrow.left.and.right.square", "fit") { workspace.viewport = KaraokeAxisViewport() }
+            action("重新生成逐字计时", "arrow.clockwise", "generate") {
+                apply(EngineCommand(kind: "generateKaraokeTiming", id: cue.id))
             }
         }
     }
 
-    private func timeField(_ label: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label).foregroundStyle(.secondary)
-            TextField(label, text: text)
-                .font(.caption.monospacedDigit())
-                .keyboardType(.numbersAndPunctuation)
-                .textFieldStyle(.roundedBorder)
+    private func action(_ title: LocalizedStringKey, _ image: String, _ id: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: image).labelStyle(.iconOnly)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("subtitles.karaoke.\(id)")
+    }
+
+    private func toggle(_ title: LocalizedStringKey, _ image: String, _ id: String, _ binding: Binding<Bool>) -> some View {
+        action(title, image, id) { binding.wrappedValue.toggle() }
+            .background(binding.wrappedValue ? WorkbenchTheme.accent.opacity(0.16) : .clear, in: .rect(cornerRadius: 5))
+            .accessibilityAddTraits(binding.wrappedValue ? .isSelected : [])
+    }
+
+    private func select(_ clip: SubtitleKaraokeClip?, _ tapped: Bool) {
+        guard session.commitSubtitleDraft(cue), let current = session.cue, current.id == cue.id else { return }
+        let groups = current.karaoke ?? []
+        let target = clip.flatMap { old in groups.first { $0.id == old.id } }
+        let tappedSelected = target != nil && target?.id == workspace.primary
+        let selection = workspace.select(target, among: groups, toggling: workspace.multiSelect && tapped,
+                                         currentTextRange: session.richSelection(for: current))
+        session.setRichSelection(selection, for: current)
+        if tapped && !workspace.multiSelect && tappedSelected { editingID = target?.id }
+    }
+
+    private func apply(_ command: EngineCommand) {
+        guard session.cue == cue else { return }
+        if session.applySubtitleEdit(command, cue: cue) { session.media.stopKaraokeAudition() }
+    }
+
+    private func merge() {
+        guard workspace.canMerge(clips) else { return }
+        let ids = clips.filter { workspace.selection.contains($0.id) }.sorted { $0.startIndex < $1.startIndex }.map(\.id)
+        var command = EngineCommand(kind: "mergeKaraokeClips", id: cue.id)
+        command.ids = ids
+        if session.applySubtitleEdit(command, cue: cue),
+           let updated = session.cue, let merged = updated.karaoke?.first(where: { $0.id == ids.first }) {
+            workspace.selection = [merged.id]
+            workspace.primary = merged.id
+            session.setRichSelection(merged.range, for: updated)
+            session.media.stopKaraokeAudition()
         }
     }
 
-    private func intervalField(_ value: Binding<String>, editsDuration: Bool = false) -> Binding<String> {
-        Binding(get: { value.wrappedValue }, set: {
-            value.wrappedValue = $0
-            usesDuration = editsDuration
-        })
-    }
-
-    private var leadingDelayText: String {
-        clips.min { $0.start.seconds < $1.start.seconds }.map { relative($0.start) } ?? ""
-    }
-
-    private func text(for clip: SubtitleKaraokeClip) -> String {
-        guard let range = Range(clip.range, in: cue.text) else { return "" }
-        let text = String(cue.text[range])
-        return text.allSatisfy(\.isWhitespace) ? "空白" : text
-    }
-
-    private func relative(_ time: MediaTimestamp) -> String {
-        let value = time.seconds - offset
-        let display = MediaTimestamp(seconds: abs(value)).display
-        return value < -0.0005 ? "-" + display : display
-    }
-
-    private func parseRelative(_ input: String) -> MediaTimestamp? {
-        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.hasPrefix("-"), let absolute = MediaTimestamp.parse(String(value.dropFirst())) {
-            return MediaTimestamp(numerator: -absolute.numerator, denominator: absolute.denominator)
-        }
-        return MediaTimestamp.parse(value)
-    }
-
-    private func loadTiming() {
-        start = selected.map { relative($0.start) } ?? ""
-        end = selected.map { relative($0.end) } ?? ""
-        duration = selected.map(displayDuration) ?? ""
-        usesDuration = false
-        delay = leadingDelayText
-    }
-
-    private func displayDuration(_ clip: SubtitleKaraokeClip) -> String {
-        MediaTimestamp(seconds: clip.end.seconds - clip.start.seconds).display
-    }
-
-    private func startCreation() {
-        let cursor = min(cue.subtitleDuration, max(0, session.projectTime - cue.start.seconds))
-        let after = max(cursor + 0.08, cue.subtitleDuration)
+    private func beginCreation() {
+        let selectedRange = range
+        guard session.commitSubtitleDraft(cue), let current = session.cue,
+              workspace.canCreate(selectedRange, text: current.text, cue: current),
+              let selected = Range(selectedRange, in: current.text) else { return }
+        creationRange = selectedRange
+        creationText = String(current.text[selected])
+        let cursor = min(current.subtitleDuration, max(0, session.projectTime - current.start.seconds))
         creationStart = MediaTimestamp(seconds: cursor).display
-        creationEnd = MediaTimestamp(seconds: after).display
-        adding = true
+        creationEnd = MediaTimestamp(seconds: max(cursor + 0.08, current.subtitleDuration)).display
     }
 
-    private func createClip() {
-        guard let begin = parseRelative(creationStart), let finish = parseRelative(creationEnd),
-              begin.seconds < finish.seconds, range.length > 0 else {
-            session.errorMessage = "请输入有效且递增的计时范围，并选择完整字符。"
+    private func createClip(_ selectedRange: NSRange) {
+        guard selectedRange == range,
+              let bounds = Range(selectedRange, in: cue.text), String(cue.text[bounds]) == creationText,
+              workspace.canCreate(selectedRange, text: text, cue: cue),
+              let begin = SceneTransformTime.parse(creationStart), let finish = SceneTransformTime.parse(creationEnd), begin.precedes(finish) else {
+            session.errorMessage = String(localized: "请输入有效且递增的计时范围，并选择完整字符。", locale: MobileSettings.shared.locale)
             return
         }
         var command = EngineCommand(kind: "createKaraokeClip", id: cue.id)
-        command.startIndex = range.location
-        command.length = range.length
+        command.startIndex = selectedRange.location
+        command.length = selectedRange.length
         command.start = begin
         command.end = finish
-        if session.applySubtitleEdit(command, cue: cue) {
-            selectedID = session.cue?.karaoke?.first { $0.range == range }?.id
+        if session.applySubtitleEdit(command, cue: cue), let current = session.cue,
+           let clip = current.karaoke?.first(where: { $0.range == selectedRange }) {
+            workspace.selection = [clip.id]
+            workspace.primary = clip.id
+            session.media.stopKaraokeAudition()
         }
-    }
-
-    private func commitTiming(_ clip: SubtitleKaraokeClip) {
-        let startChanged = start != relative(clip.start)
-        let endChanged = end != relative(clip.end) && !usesDuration
-        let begin = startChanged ? parseRelative(start) : nil
-        let finish = endChanged ? parseRelative(end) : nil
-        let newDuration = usesDuration ? MediaTimestamp.parse(duration) : nil
-        guard (!startChanged || begin != nil), (!endChanged || finish != nil),
-              usesDuration ? (newDuration?.seconds ?? 0) > 0 :
-                  (begin?.seconds ?? clip.start.seconds - offset) < (finish?.seconds ?? clip.end.seconds - offset) else {
-            session.errorMessage = "计时结束须晚于开始。"
-            return
-        }
-        var command = EngineCommand(kind: "updateKaraokeClip", id: cue.id, karaokeClipId: clip.id)
-        command.start = begin
-        command.end = finish
-        command.time = newDuration
-        command.linked = linked
-        session.applySubtitleEdit(command, cue: cue)
-    }
-
-    private func commitDelay() {
-        guard let value = parseRelative(delay) else {
-            session.errorMessage = "请输入有效的句前留白时间。"
-            return
-        }
-        var command = EngineCommand(kind: "karaokeLeadingDelay", id: cue.id)
-        command.start = value
-        session.applySubtitleEdit(command, cue: cue)
-    }
-
-    private func nextClip(after clip: SubtitleKaraokeClip) -> SubtitleKaraokeClip? {
-        clips.first { $0.startIndex == clip.startIndex + clip.length }
-    }
-
-    private func edit(_ kind: String, clip: SubtitleKaraokeClip) {
-        session.applySubtitleEdit(EngineCommand(kind: kind, id: cue.id, karaokeClipId: clip.id), cue: cue)
     }
 }

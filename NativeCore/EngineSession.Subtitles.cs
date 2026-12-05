@@ -54,6 +54,12 @@ internal sealed partial class EngineSession
                     ProjectEditingOperations.SetSubtitleKaraokeEnabled(document, id,
                         request.OptionalBool("isEnabled") ?? false));
                 break;
+            case "generateKaraokeTiming":
+                EditSubtitle(request, "Generate karaoke timing", ProjectEditingOperations.GenerateSubtitleKaraokeClips);
+                break;
+            case "applyKaraokePreset":
+                EditSubtitle(request, "Apply karaoke visual style", (document, id) => ApplyKaraokePreset(document, id, request));
+                break;
             case "createKaraokeClip":
                 EditSubtitle(request, "Create karaoke timing", (document, id) =>
                 {
@@ -86,8 +92,7 @@ internal sealed partial class EngineSession
                 break;
             case "mergeKaraokeClips":
                 EditSubtitle(request, "Merge karaoke timings", (document, id) =>
-                    ProjectEditingOperations.MergeKaraokeClips(document, id, request.RequiredId("karaokeClipId"),
-                        request.RequiredId("secondId")));
+                    MergeKaraokeSelection(document, id, request));
                 break;
             case "removeKaraokeClip":
             case "karaokeHighlightKind":

@@ -42,6 +42,10 @@ final class PlaybackAudioSession {
         if wantsActive { changeActivation(to: false) }
     }
 
+    func releaseIfUnowned() {
+        if owner == nil && wantsActive { changeActivation(to: false) }
+    }
+
     private func changeActivation(to requested: Bool) {
         wantsActive = requested
         let previous = transition

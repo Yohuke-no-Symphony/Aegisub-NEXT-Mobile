@@ -13,6 +13,8 @@ final class WorkbenchSession {
     var cueID: String?
     var sceneLayerID: String?
     var sceneTool: SceneCanvasTool = .inactive
+    var maskContourID: String?
+    var maskNodeID: String?
     var sceneRangeID: String?
     var errorMessage: String?
     var projectDirectoryToAuthorize: URL?
@@ -65,6 +67,11 @@ final class WorkbenchSession {
 
     var availableStyles: [SubtitleStylePreset] {
         projectStyles + (snapshot?.stylePresets ?? [])
+    }
+
+    var availableKaraokeStyles: [SubtitleStylePreset] {
+        guard let snapshot else { return [] }
+        return Self.namedStyles(in: snapshot) + (snapshot.stylePresets ?? [])
     }
 
     var availableEffects: [SubtitleEffectPreset] {
@@ -423,7 +430,7 @@ final class WorkbenchSession {
         self.core = core
         projectURL = url
         setProjectDirectoryGrant(directory)
-        captureProjectStyles(state)
+        projectStyles = Self.namedStyles(in: state)
         refresh(state, resetSelection: true)
     }
 
@@ -901,9 +908,9 @@ final class WorkbenchSession {
         }
     }
 
-    private func captureProjectStyles(_ snapshot: ProjectSnapshot) {
+    private static func namedStyles(in snapshot: ProjectSnapshot) -> [SubtitleStylePreset] {
         var names: Set<String> = []
-        projectStyles = snapshot.tracks.flatMap(\.cues).compactMap { cue in
+        return snapshot.tracks.flatMap(\.cues).compactMap { cue in
             guard let name = cue.styleName, !name.isEmpty, let style = cue.style, names.insert(name).inserted else { return nil }
             return SubtitleStylePreset(id: "project:" + cue.id, name: name, style: style)
         }

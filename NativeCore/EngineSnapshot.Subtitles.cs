@@ -33,6 +33,8 @@ internal static partial class EngineSnapshot
         WriteKaraokeClips(writer, "inactiveKaraoke", cue.InactiveKaraoke);
         if (cue.KaraokeStyle is { } highlight)
         {
+            writer.WriteString("karaokePresetId", highlight.PresetId);
+            writer.WriteString("karaokePresetName", highlight.PresetName);
             WriteKaraokeStyle(writer, "karaokeHighlightStyle", new KaraokeVisualStyleOverride()
             {
                 Fill = highlight.Fill, Stroke = highlight.Stroke, StrokeWidth = highlight.StrokeWidth,

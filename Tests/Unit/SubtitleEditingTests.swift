@@ -126,6 +126,69 @@ final class SubtitleEditingTests: XCTestCase {
         try XCTUnwrap(engine.apply(EngineCommand(kind: "appendTrack", name: "字幕")).tracks.last?.id)
     }
 
+    func testMultipleKaraokeGroupsMergeInTextOrderWithOneUndo() throws {
+        let engine = try EngineSession()
+        let track = try makeTrack(in: engine)
+        let initial = try append("字🧑‍🎨幕", on: track, from: 2, to: 5, in: engine)
+        let generated = try cue(in: engine.apply(EngineCommand(kind: "generateKaraokeTiming", id: initial.id)), on: track)
+        let clips = try XCTUnwrap(generated.karaoke)
+        XCTAssertEqual(clips.count, 3)
+        var merge = EngineCommand(kind: "mergeKaraokeClips", id: initial.id)
+        merge.ids = [clips[0].id, clips[2].id]
+        XCTAssertThrowsError(try engine.apply(merge))
+        merge.ids = clips.reversed().map(\.id)
+        let merged = try cue(in: engine.apply(merge), on: track)
+        XCTAssertEqual(merged.karaoke?.count, 1)
+        XCTAssertEqual(merged.karaoke?.first?.length, initial.text.utf16.count)
+        XCTAssertEqual(merged.karaoke?.first?.id, clips[0].id)
+        let undone = try cue(in: engine.apply(EngineCommand(kind: "undo")), on: track)
+        XCTAssertEqual(undone.karaoke, clips)
+        let ranges = undone.karaoke?.compactMap { undone.karaokeAuditionRange(for: $0, mediaOffset: -2.5, mediaDuration: 2) }
+        XCTAssertEqual(ranges, [0..<0.5, 0.5..<1.5, 1.5..<2])
+    }
+
+    func testKaraokePresetDefaultsAndSelectionOverridesRoundTrip() throws {
+        let engine = try EngineSession()
+        let track = try makeTrack(in: engine)
+        let initial = try append("唱歌", on: track, from: 0, to: 2, in: engine)
+        _ = try engine.apply(EngineCommand(kind: "generateKaraokeTiming", id: initial.id))
+        var apply = EngineCommand(kind: "applyKaraokePreset", id: initial.id, presetId: "project:" + initial.id,
+                                  startIndex: 0, length: 0, karaokeState: "ACTIVE")
+        let styled = try cue(in: engine.apply(apply), on: track)
+        XCTAssertEqual(styled.karaokePresetName, initial.styleName)
+        let presetID = try XCTUnwrap(styled.karaokePresetId)
+        apply.presetId = "current"
+        apply.length = 1
+        apply.karaokeState = "INACTIVE"
+        _ = try engine.apply(apply)
+        let reader = try EngineSession()
+        let reopened = try cue(in: reader.open(engine.save()), on: track)
+        XCTAssertEqual(reopened.karaokePresetId, presetID)
+        XCTAssertEqual(reopened.karaokeStyleSpans?.first?.inactive?.colorHex, initial.style?.colorHex)
+        apply.presetId = nil
+        let cleared = try cue(in: reader.apply(apply), on: track)
+        XCTAssertEqual(cleared.karaokeStyleSpans?.isEmpty, true)
+        XCTAssertEqual(cleared.karaokePresetId, presetID)
+        apply.length = 0
+        apply.karaokeState = "ACTIVE"
+        XCTAssertNil(try cue(in: reader.apply(apply), on: track).karaokePresetId)
+    }
+
+    func testAuditionUsesContentOriginAndCropsToVisibleSubtitle() throws {
+        let engine = try EngineSession()
+        let track = try makeTrack(in: engine)
+        let initial = try append("甲乙丙", on: track, from: 2, to: 5, in: engine)
+        _ = try engine.apply(EngineCommand(kind: "generateKaraokeTiming", id: initial.id))
+        let crop = EngineCommand(kind: "updateLayerTiming", id: initial.layerId, trackId: track,
+                                 start: MediaTimestamp(seconds: 3.5), end: MediaTimestamp(seconds: 5))
+        let trimmed = try cue(in: engine.apply(crop), on: track)
+        XCTAssertEqual(trimmed.animationOffset?.seconds, 1.5)
+        let clips = try XCTUnwrap(trimmed.karaoke)
+        XCTAssertNil(trimmed.karaokeAuditionRange(for: clips[0], mediaOffset: 1, mediaDuration: 8))
+        XCTAssertEqual(trimmed.karaokeAuditionRange(for: clips[1], mediaOffset: 1, mediaDuration: 8), 4.5..<5)
+        XCTAssertEqual(trimmed.karaokeAuditionRange(for: nil, mediaOffset: 1, mediaDuration: 5.5), 4.5..<5.5)
+    }
+
     private func append(_ text: String, on track: String, from start: Double, to end: Double,
                         in engine: EngineSession) throws -> SubtitleCue {
         let state = try engine.apply(EngineCommand(kind: "appendCue", trackId: track, text: text,
