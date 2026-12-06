@@ -229,8 +229,8 @@ internal sealed partial class EngineSession : IDisposable
                 }
                 break;
             case "importAss":
-                editor.ImportSubtitleLines(AssSubtitleFormat.Parse(request.RequiredString("text"),
-                    editor.Snapshot.Width, editor.Snapshot.Height), request.OptionalString("name") ?? "ASS");
+                editor.ImportSubtitleLines(ParseAss(request, request.RequiredString("text"), editor.Snapshot),
+                    request.OptionalString("name") ?? "ASS");
                 break;
             case "importSrt":
                 editor.ImportSubtitleLines(SubtitleTextFormat.ParseSrt(request.RequiredString("text")),
@@ -405,8 +405,13 @@ internal sealed partial class EngineSession : IDisposable
             }
 
             using var reader = new StreamReader(source, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: true);
-            var imported = AssSubtitleFormat.ParseStyles(reader.ReadToEnd()).Styles
-                .Select(style => new SubtitleStylePreset(Guid.NewGuid(), style.Name, style.Style)).ToArray();
+            var text = reader.ReadToEnd();
+#if AEGINEXT_SHARED_RENDERER
+            var styles = SharedOverlayRenderer.ImportAssStyles(text, ReadLibrary().FontFamilies);
+#else
+            var styles = AssSubtitleFormat.ParseStyles(text);
+#endif
+            var imported = styles.Styles.Select(style => new SubtitleStylePreset(Guid.NewGuid(), style.Name, style.Style)).ToArray();
             if (imported.Length == 0)
             {
                 throw new InvalidDataException("The ASS file has no styles.");

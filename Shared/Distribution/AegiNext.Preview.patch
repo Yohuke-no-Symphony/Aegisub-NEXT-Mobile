@@ -7,9 +7,8 @@
          previewScene?.Dispose();
          previewTarget?.Dispose();
          previewWhiteFilter?.Dispose();
-@@ -718,7 +718,7 @@
-             using var data = SKData.Create(stream);
-             return SKTypeface.FromData(data) ?? throw new InvalidDataException("The project font could not be opened.");
+@@ -716,6 +716,6 @@
+             return SystemFontResolver.OpenProjectTypeface(assets, document.Assets.Single(value => value.Id == id));
          }
 -        return SKTypeface.FromFamilyName(style.FontFamily, FontStyle(style));
 +        return SystemFontResolver.ResolveFamily(style);

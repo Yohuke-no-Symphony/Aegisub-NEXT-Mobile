@@ -12,6 +12,17 @@ internal sealed partial class EngineSession
     private const int MAXIMUM_SUBTITLE_IMPORT_BYTES = 16 * 1024 * 1024;
     private PreparedSubtitleImport? preparedSubtitleImport;
 
+    private AssImportResult ParseAss(JsonElement request, string text, ProjectDocument source)
+    {
+#if AEGINEXT_SHARED_RENDERER
+        SetLibraryDirectory(request);
+        return SharedOverlayRenderer.ImportAss(text, source.Width, source.Height,
+            request.OptionalString("projectDirectory"), ReadLibrary().FontFamilies);
+#else
+        return AssSubtitleFormat.Parse(text, source.Width, source.Height);
+#endif
+    }
+
     private byte[] PrepareSubtitleImport(JsonElement request)
     {
         preparedSubtitleImport = null;
@@ -33,15 +44,7 @@ internal sealed partial class EngineSession
         ProjectDocument result;
         if (format == "ass")
         {
-            AssImportResult imported;
-#if AEGINEXT_SHARED_RENDERER
-            SetLibraryDirectory(request);
-            var fonts = ReadLibrary().FontFamilies;
-            imported = SharedOverlayRenderer.ImportAss(text, source.Width, source.Height,
-                request.OptionalString("projectDirectory"), fonts);
-#else
-            imported = AssSubtitleFormat.Parse(text, source.Width, source.Height);
-#endif
+            var imported = ParseAss(request, text, source);
             diagnostics = diagnostics.AddRange(imported.Diagnostics);
             result = ProjectEditingOperations.ImportSubtitleLines(source, SubtitleTimelineExchange.ToProjectTime(imported, mapping ?? default), name);
         }

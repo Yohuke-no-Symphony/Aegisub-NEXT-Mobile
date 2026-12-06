@@ -23,19 +23,31 @@ internal sealed class SharedOverlayRenderer : IDisposable
         ImmutableArray<FontFamilyBundle> privateFonts)
     {
         var directory = projectDirectory ?? AppContext.BaseDirectory;
-        var catalog = privateFonts.IsDefaultOrEmpty ? systemFonts.Value : new SystemFontCatalog(privateFonts, systemFonts.Value);
+        var catalog = ConversionFonts(privateFonts);
         using var measurer = new AssSubtitlePlacementMeasurer(directory, catalog);
+        using var sizes = new AssFontSizeResolver(directory, catalog);
         return AssSubtitleFormat.Parse(text, width, height, new AssFontWeightResolver(catalog.Faces),
-            measurer, new AssMaskGeometryCombiner());
+            measurer, new AssMaskGeometryCombiner(), sizes);
+    }
+
+    internal static AssStyleImportResult ImportAssStyles(string text, ImmutableArray<FontFamilyBundle> privateFonts)
+    {
+        using var sizes = new AssFontSizeResolver(catalog: ConversionFonts(privateFonts));
+        return AssSubtitleFormat.ParseStyles(text, sizes);
     }
 
     internal static SubtitleFormatWriteResult ExportAss(ProjectDocument document, MediaTime offset, string? projectDirectory,
         ImmutableArray<FontFamilyBundle> privateFonts)
     {
-        var catalog = privateFonts.IsDefaultOrEmpty ? systemFonts.Value : new SystemFontCatalog(privateFonts, systemFonts.Value);
-        using var measurer = new AssSubtitlePlacementMeasurer(projectDirectory ?? AppContext.BaseDirectory, catalog);
-        return AssSubtitleFormat.Write(document, offset, measurer);
+        var directory = projectDirectory ?? AppContext.BaseDirectory;
+        var catalog = ConversionFonts(privateFonts);
+        using var measurer = new AssSubtitlePlacementMeasurer(directory, catalog);
+        using var sizes = new AssFontSizeResolver(directory, catalog, document.Assets);
+        return AssSubtitleFormat.Write(document, offset, measurer, sizes);
     }
+
+    private static SystemFontCatalog ConversionFonts(ImmutableArray<FontFamilyBundle> privateFonts) =>
+        privateFonts.IsDefaultOrEmpty ? systemFonts.Value : new SystemFontCatalog(privateFonts, systemFonts.Value);
 
     internal byte[] Render(ProjectDocument document, MediaTime time, string? projectDirectory,
         ImmutableArray<FontFamilyBundle> privateFonts, Guid requestedFontRevision, (int Width, int Height)? previewSize)
