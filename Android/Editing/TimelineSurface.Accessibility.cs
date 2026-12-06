@@ -25,11 +25,20 @@ internal sealed partial class TimelineSurface
                 Invalidate();
             });
 
-        var audioBottom = Math.Min(Height, Ruler + AudioHeight - verticalOffset);
-        if (audioBottom > Ruler)
+        foreach (var kind in audioTrackOrder)
         {
-            var audioLabel = WaveHeight > 0 && SpectrumHeight > 0 ? $"{Ui.L("波形")}，{Ui.L("语谱")}" : Ui.L(WaveHeight > 0 ? "波形" : "语谱");
-            yield return new("audio", audioLabel, new Rect(0, (int)Ruler, Width, (int)Math.Ceiling(audioBottom)));
+            var (rowTop, rowBottom) = AudioTrackBand(kind);
+            var top = Math.Max(rowTop, Ruler);
+            var bottom = Math.Min(rowBottom, Height);
+            if (bottom <= top)
+            {
+                continue;
+            }
+            var id = kind == AudioTrackKind.WAVEFORM ? "waveform" : "spectrogram";
+            var label = $"{Ui.L(AudioTrackHeightPreferences.HeightLabel(kind))} {AudioTrackHeight(kind)} dp";
+            yield return new("audio:" + id, label, new Rect(0, (int)top, (int)Header, (int)Math.Ceiling(bottom)),
+                Adjust: direction => screen.AudioTrackHeights.Set(kind, AudioTrackHeight(kind) + direction * AUDIO_TRACK_ACCESSIBILITY_STEP),
+                ResourceName: "timeline_audio_" + id);
         }
         var enabled = Host.State.At("visibleTrackIds") as System.Text.Json.Nodes.JsonArray;
         for (var index = 0; index < tracks.Length; index++)

@@ -99,6 +99,7 @@ struct TimelinePanel: View {
         view.onCollapse = toggleCollapsed
         view.onEdit = commit
         view.onMoveMarker = moveMarker
+        view.onAudioTrackHeightChanged = { settings.setAudioTrackHeight($0, to: $1) }
         view.shortcuts = ClipHardwareShortcuts()
         view.copyClips = content.selectedLayer != nil && !session.isSavingProject ? { copySelection() } : nil
         view.pasteClips = session.canPasteClips ? { _ = session.pasteClips() } : nil
@@ -143,7 +144,8 @@ struct TimelinePanel: View {
                                       seekGeneration: session.clipTrackState.timelineSeekGeneration,
                                       duration: max(session.timelineDuration, layerEnd),
                                       audioOffset: session.playbackOffset, audio: session.media.audioAnalysis, palette: palette,
-                                      wave: wave, spectrum: spectrum, waveformGain: settings.waveformGain,
+                                      wave: wave, spectrum: spectrum, audioTrackHeights: settings.audioTrackHeights,
+                                      audioTrackLocale: settings.locale, waveformGain: settings.waveformGain,
                                       spectrumBrightness: settings.spectrumBrightness, spectrumContrast: settings.spectrumContrast,
                                       snap: snap, audioSnap: audioSnap,
                                       modelBoundaries: settings.koumoriSnapEnabled ? session.media.koumori.boundaries : nil,
@@ -168,7 +170,9 @@ struct TimelinePanel: View {
                     if settings.koumoriSnapEnabled { session.media.analyzeTiming() }
                 }
                 toggle("显示语谱能量图", icon: "chart.bar.xaxis", active: spectrum) { settings.set("TimelineSpectrumVisible", .bool(!spectrum)) }
+                    .accessibilityIdentifier("timeline.spectrogram.toggle")
                 toggle("显示波形", icon: "waveform", active: wave) { settings.set("TimelineWaveformVisible", .bool(!wave)) }
+                    .accessibilityIdentifier("timeline.waveform.toggle")
                 toggle("选中片段时自动定位", icon: "scope", active: autoSeek) { settings.set("TimelineAutoSeekEnabled", .bool(!autoSeek)) }
                 toggle("时间线跟随播放", icon: "location.viewfinder", active: follow) { follow.toggle() }
                 button("展开所有轨道动画", icon: "chevron.down.2", enabled: !collapsed.isEmpty) { setCollapsed([]) }

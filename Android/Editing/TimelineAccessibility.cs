@@ -43,6 +43,10 @@ internal sealed class TimelineAccessibility(TimelineSurface surface) : ExploreBy
             return;
         }
         node.ContentDescription = item.Label;
+        if (item.ResourceName is { } resourceName)
+        {
+            node.ViewIdResourceName = $"{surface.Context!.PackageName}:id/{resourceName}";
+        }
         SetBoundsInScreenFromBoundsInParent(node, item.Bounds);
         node.Selected = item.Selected;
         if (item.Activate is not null)

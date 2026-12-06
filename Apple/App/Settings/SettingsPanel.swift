@@ -113,6 +113,8 @@ struct SettingsPanel: View {
     private var audioAnalysis: some View {
         Form {
             Section("显示参数") {
+                audioTrackHeight("波形轨道高度", track: .waveform, id: "settings.waveformTrackHeight")
+                audioTrackHeight("语谱轨道高度", track: .spectrogram, id: "settings.spectrogramTrackHeight")
                 slider("波形增益", value: $settings.waveformGain, in: 0.25...8,
                        display: multiplier(settings.waveformGain), id: "settings.waveformGain")
                 slider("语谱亮度", value: $settings.spectrumBrightness, in: -1...1,
@@ -128,6 +130,18 @@ struct SettingsPanel: View {
             }
         }
         .navigationTitle("音频分析")
+    }
+
+    private func audioTrackHeight(_ title: LocalizedStringKey, track: TimelineAudioTrack, id: String) -> some View {
+        Stepper(value: Binding(get: { settings.audioTrackHeights[track] },
+                               set: { settings.setAudioTrackHeight(track, to: $0) }),
+                in: TimelineAudioTrackHeights.range) {
+            LabeledContent(title) {
+                Text(verbatim: settings.audioTrackHeights[track].formatted(.number.locale(locale)) + " pt")
+                    .monospacedDigit()
+            }
+        }
+        .accessibilityIdentifier(id)
     }
 
     private var preview: some View {

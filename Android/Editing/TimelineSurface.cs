@@ -69,8 +69,8 @@ internal sealed partial class TimelineSurface : View
     private float Ruler => Ui.Unit(27);
     private float ClipHeight => Ui.Unit(34);
     private float MarkerHeight => Ui.Unit(21);
-    private float WaveHeight => Show("TimelineWaveformVisible", true) ? Ui.Unit(44) : 0;
-    private float SpectrumHeight => Show("TimelineSpectrumVisible", false) ? Ui.Unit(68) : 0;
+    private float WaveHeight => IsAudioTrackVisible(AudioTrackKind.WAVEFORM) ? Ui.Unit(AudioTrackHeight(AudioTrackKind.WAVEFORM)) : 0;
+    private float SpectrumHeight => IsAudioTrackVisible(AudioTrackKind.SPECTROGRAM) ? Ui.Unit(AudioTrackHeight(AudioTrackKind.SPECTROGRAM)) : 0;
     private float AudioHeight => WaveHeight + SpectrumHeight;
     private float TrackTop => Ruler + AudioHeight;
     private double Scale => Ui.Activity.Resources!.DisplayMetrics!.Density * zoom;
@@ -80,6 +80,7 @@ internal sealed partial class TimelineSurface : View
     {
         this.screen = screen;
         accessibility = new(this);
+        screen.AudioTrackHeights.Changed += OnAudioTrackHeightsChanged;
         AndroidX.Core.View.ViewCompat.SetAccessibilityDelegate(this, accessibility);
         Focusable = true;
         Clickable = true;
@@ -87,6 +88,7 @@ internal sealed partial class TimelineSurface : View
 
     internal void ResetViewport()
     {
+        ResetAudioTrackResize();
         origin = 0;
         verticalOffset = 0;
         zoom = 45;
@@ -99,6 +101,10 @@ internal sealed partial class TimelineSurface : View
 
     internal void RefreshData()
     {
+        if (audioTrackResize is { } resize && !IsAudioTrackVisible(resize.Kind))
+        {
+            FinishAudioTrackResize(false);
+        }
         var state = Host.State;
         tracks = state.Rows("sceneTracks").ToArray();
         subtitleTitles.Clear();
@@ -552,16 +558,8 @@ internal sealed partial class TimelineSurface : View
             canvas.ClipRect(0, Ruler, Header, Ruler + Math.Max(0, AudioHeight - verticalOffset));
             var audioTop = Ruler - verticalOffset;
             Rect(canvas, 0, audioTop, Header, audioTop + AudioHeight, Ui.Inset);
-            if (SpectrumHeight > 0)
-            {
-                Text(canvas, Ui.L("语谱"), Ui.Unit(8), audioTop + Ui.Unit(17), Ui.Secondary, 11);
-                Rect(canvas, 0, audioTop + SpectrumHeight - 1, Header, audioTop + SpectrumHeight, Ui.Line);
-            }
-            if (WaveHeight > 0)
-            {
-                Text(canvas, Ui.L("波形"), Ui.Unit(8), audioTop + SpectrumHeight + Ui.Unit(17), Ui.Secondary, 11);
-                Rect(canvas, 0, audioTop + AudioHeight - 1, Header, audioTop + AudioHeight, Ui.Line);
-            }
+            DrawAudioTrackHeader(canvas, AudioTrackKind.SPECTROGRAM);
+            DrawAudioTrackHeader(canvas, AudioTrackKind.WAVEFORM);
             canvas.Restore();
         }
         for (var i = 0; i < tracks.Length; i++)
@@ -695,6 +693,8 @@ internal sealed partial class TimelineSurface : View
     {
         if (disposing)
         {
+            ResetAudioTrackResize();
+            screen.AudioTrackHeights.Changed -= OnAudioTrackHeightsChanged;
             graphDisposed = true;
             ++graphVersion;
             audioBitmap?.Dispose();
@@ -879,6 +879,10 @@ internal sealed partial class TimelineSurface : View
         if (e == null)
         {
             return false;
+        }
+        if (HandleAudioTrackResize(e))
+        {
+            return true;
         }
         var x = e.GetX();
         var y = e.GetY();

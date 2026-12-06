@@ -13,6 +13,7 @@ final class MobileSettings {
     private(set) var shortcutRows: [SettingsJSON] = []
     private var localPresets: [MobileVideoPreset] = []
     private(set) var transferInProgress = false
+    private(set) var audioTrackHeights = TimelineAudioTrackHeights()
 
     enum Appearance: Int, CaseIterable, Identifiable {
         case system, light, dark
@@ -41,6 +42,12 @@ final class MobileSettings {
         }
         if let data = store.data(forKey: "settings.local-video-presets") {
             localPresets = (try? JSONDecoder().decode([MobileVideoPreset].self, from: data)) ?? []
+        }
+        for track in TimelineAudioTrack.allCases {
+            if let height = store.object(forKey: track.heightPreferenceKey) as? Int,
+               TimelineAudioTrackHeights.range.contains(height) {
+                audioTrackHeights[track] = height
+            }
         }
         if FileManager.default.fileExists(atPath: source.path) { imported = try? SettingsPackage.inspect(source) }
         refreshShortcutRows()
@@ -108,6 +115,15 @@ final class MobileSettings {
         get { bounded("AudioAnalysis.Display.SpectrumContrast", fallback: 1, range: 0.25...4) }
         set { set("AudioAnalysis.Display.SpectrumContrast", .number(newValue)) }
     }
+
+    func setAudioTrackHeight(_ track: TimelineAudioTrack, to height: Int) {
+        var heights = audioTrackHeights
+        heights[track] = height
+        guard heights != audioTrackHeights else { return }
+        audioTrackHeights = heights
+        store.set(heights[track], forKey: track.heightPreferenceKey)
+    }
+
     var auditionMilliseconds: Int {
         get { value("SubtitleAuditionMilliseconds")?.integer ?? 500 }
         set { set("SubtitleAuditionMilliseconds", .number(Double(newValue))) }

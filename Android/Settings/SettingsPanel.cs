@@ -60,6 +60,10 @@ internal sealed class SettingsPanel(WorkbenchScreen screen)
             {
                 Ui.Identify(row, "settings_appearance");
             }
+            else if (page.Title == "音频分析")
+            {
+                Ui.Identify(row, "settings_audio_analysis");
+            }
             form.AddRow(sections, row);
         }
         var transfer = form.Section("导入和导出");
@@ -232,6 +236,8 @@ internal sealed class SettingsPanel(WorkbenchScreen screen)
     {
         var form = new WorkbenchForm(Ui, "音频分析", close: "返回");
         var display = form.Section("显示参数");
+        AddAudioTrackHeight(form, display, AudioTrackKind.WAVEFORM, "settings_audio_waveform_track_height");
+        AddAudioTrackHeight(form, display, AudioTrackKind.SPECTROGRAM, "settings_audio_spectrogram_track_height");
         const string GAIN = "AudioAnalysis.Display.WaveformGain";
         const string BRIGHTNESS = "AudioAnalysis.Display.SpectrumBrightness";
         const string CONTRAST = "AudioAnalysis.Display.SpectrumContrast";
@@ -244,6 +250,28 @@ internal sealed class SettingsPanel(WorkbenchScreen screen)
             "chevronForward", navigation: true));
         AddStepper(form, form.Section("Koumori"), "智能吸附最大距离", "Koumori.MaximumSnapMilliseconds", 250, 1, 1000, 1);
         form.Show(parent);
+    }
+
+    private void AddAudioTrackHeight(WorkbenchForm form, LinearLayout section, AudioTrackKind kind, string identifier)
+    {
+        var heights = screen.AudioTrackHeights;
+        var title = Ui.L(AudioTrackHeightPreferences.HeightLabel(kind));
+        var row = Ui.Stack(true);
+        row.SetGravity(GravityFlags.CenterVertical);
+        var current = Ui.Identify(Ui.Label(""), identifier);
+        void Update() => current.Text = $"{title}  {heights.Get(kind)} dp";
+        void Change(int direction) => heights.Set(kind, heights.Get(kind) + direction);
+        var decrease = Ui.Button("减少", () => Change(-1), symbol: "−");
+        decrease.ContentDescription = $"{Ui.L("减少")} {title}";
+        var increase = Ui.Button("增加", () => Change(1), symbol: "+");
+        increase.ContentDescription = $"{Ui.L("增加")} {title}";
+        row.AddView(current, new LinearLayout.LayoutParams(0, -2, 1));
+        row.AddView(decrease);
+        row.AddView(increase);
+        Update();
+        heights.Changed += Update;
+        form.Closed += () => heights.Changed -= Update;
+        form.AddRow(section, row);
     }
 
     private void Preview(WorkbenchForm parent)

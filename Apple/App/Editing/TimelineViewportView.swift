@@ -66,6 +66,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     var onCollapse: ((String) -> Void)?
     var onEdit: ((TimelineViewportContent.Drag) -> Void)?
     var onMoveMarker: ((SceneTimelineMarker, String, MediaTimestamp) -> Void)?
+    var onAudioTrackHeightChanged: ((TimelineAudioTrack, Int) -> Void)?
     var onTrackMenu: ((String) -> [TimelineMenuAction])?
     var onEmptyClipMenu: ((String, MediaTimestamp) -> [TimelineMenuAction])?
     var onClipMenu: ((TimelineViewportContent.Clip) -> [TimelineMenuAction])?
@@ -95,28 +96,30 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     private var detail: TimelineAudioDetail?
     private var detailTask: Task<Void, Never>?
     private var detailKey: AudioDetailKey?
+    private var audioTrackResize: AudioTrackResize?
+    private var touchOwnsAudioResize = false
+    private var scrollOwnsAudioResize = false
+    private var scrollAudioCandidate: TimelineAudioTrack?
 
     private let rulerHeight: CGFloat = 27
     private let clipHeight: CGFloat = 34
     private let markerHeight: CGFloat = 21
-    private let waveHeight: CGFloat = 44
-    private let spectrumHeight: CGFloat = 68
+    private let audioResizeGripHeight: CGFloat = 20
 
     private var labelWidth: CGFloat { min(112, max(60, bounds.width * 0.16)) }
     private var timeWidth: CGFloat { max(1, bounds.width - labelWidth) }
     private var duration: Double { content?.duration ?? 10 }
 
-    private var audioHeight: CGFloat {
-        guard let content else { return 0 }
-        return (content.wave ? waveHeight : 0) + (content.spectrum ? spectrumHeight : 0)
-    }
+    private var waveHeight: CGFloat { audioTrackHeight(.waveform) }
+    private var spectrumHeight: CGFloat { audioTrackHeight(.spectrogram) }
+    private var audioHeight: CGFloat { waveHeight + spectrumHeight }
 
     private var contentRowsHeight: CGFloat {
         audioHeight + (content?.tracks.reduce(0) { $0 + rowHeight($1) } ?? 0)
     }
 
     private var playheadColor: UIColor { UIColor(WorkbenchTheme.warning) }
-    var hasActiveEditGesture: Bool { clipDrag != nil || markerDrag != nil || pinchTime != nil }
+    var hasActiveEditGesture: Bool { clipDrag != nil || markerDrag != nil || pinchTime != nil || audioTrackResize != nil }
 
     init() {
         super.init(frame: .zero)
@@ -160,6 +163,10 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
+            finishAudioTrackResize(commit: false)
+            touchOwnsAudioResize = false
+            scrollOwnsAudioResize = false
+            scrollAudioCandidate = nil
             pointerLocation = nil
             pointerMarks.isHidden = true
             detailTask?.cancel()
@@ -172,6 +179,15 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     }
 
     func update(_ next: TimelineViewportContent, zoom: TimelineViewport.ZoomRequest, tabState: TimelineTabState?) {
+        let sameTab = self.tabState === tabState
+        if !sameTab || scrollAudioCandidate.map({ !next.isAudioTrackVisible($0) }) == true {
+            scrollAudioCandidate = nil
+        }
+        if let resize = audioTrackResize,
+           !sameTab || !next.isAudioTrackVisible(resize.track) || next.audioTrackHeights[resize.track] != resize.originalHeight {
+            if sameTab { viewport.vertical = resize.originalVerticalOffset }
+            audioTrackResize = nil
+        }
         let restored = restoreViewport(from: tabState)
         let prior = content
         if prior?.revision != next.revision || prior?.tracks.count != next.tracks.count {
@@ -185,6 +201,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             accessibilityGeometryDirty = true
         }
         if prior?.collapsed != next.collapsed || prior?.wave != next.wave || prior?.spectrum != next.spectrum ||
+            prior?.audioTrackHeights != next.audioTrackHeights || prior?.audioTrackLocale != next.audioTrackLocale ||
             prior?.selectedLayer != next.selectedLayer || prior?.selectedTrack != next.selectedTrack ||
             prior?.selectedLayers != next.selectedLayers || prior?.disabledTracks != next.disabledTracks {
             accessibilityGeometryDirty = true
@@ -248,6 +265,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         let x = min(timeWidth, max(0, gesture.location(in: self).x - labelWidth))
         switch gesture.state {
         case .began:
+            finishAudioTrackResize(commit: false)
             userNavigatedUntil = .now.addingTimeInterval(2)
             clipDrag = nil
             markerDrag = nil
@@ -271,12 +289,23 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         let translation = gesture.translation(in: self)
         let location = gesture.location(in: self)
         pointerLocation = gesture.usesPointer && gesture.state != .cancelled && gesture.state != .failed ? location : nil
+        let startPoint = gesture.initialLocation ?? CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+        if gesture.state == .began {
+            touchOwnsAudioResize = false
+            if gesture.numberOfTouches == 1, pinchTime == nil, !scrollOwnsAudioResize,
+               let track = audioTrack(at: startPoint, gripOnly: true) {
+                touchOwnsAudioResize = beginAudioTrackResize(track)
+            }
+        }
+        if touchOwnsAudioResize {
+            handleAudioTrackTouch(gesture, translation: translation.y)
+            return
+        }
+        if scrollOwnsAudioResize { return }
         switch gesture.state {
         case .began:
             lastPan = .zero
             userNavigatedUntil = .now.addingTimeInterval(2)
-            let startPoint = gesture.initialLocation
-                ?? CGPoint(x: location.x - translation.x, y: location.y - translation.y)
             if gesture.numberOfTouches == 1, pinchTime == nil, let hit = marker(at: startPoint) {
                 becomeFirstResponder()
                 onSelect?(hit.clip)
@@ -335,6 +364,35 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     @objc private func scrollPointer(_ gesture: UIPanGestureRecognizer) {
         let delta = gesture.translation(in: self)
         gesture.setTranslation(.zero, in: self)
+        if touchOwnsAudioResize { return }
+        let hasResizeModifier = !gesture.modifierFlags.isDisjoint(with: [.control, .command])
+        if gesture.state == .began {
+            scrollOwnsAudioResize = false
+            scrollAudioCandidate = hasResizeModifier && !hasActiveEditGesture
+                ? audioTrack(at: pointerLocation ?? gesture.location(in: self)) : nil
+        }
+        if let track = scrollAudioCandidate, delta != .zero {
+            scrollAudioCandidate = nil
+            if hasResizeModifier, abs(delta.y) >= abs(delta.x), !hasActiveEditGesture {
+                scrollOwnsAudioResize = beginAudioTrackResize(track)
+            }
+        }
+        if gesture.state == .ended || gesture.state == .cancelled || gesture.state == .failed {
+            scrollAudioCandidate = nil
+        }
+        if scrollOwnsAudioResize {
+            if hasResizeModifier, let resize = audioTrackResize {
+                resizeAudioTrack(to: resize.height + delta.y / 2)
+            }
+            switch gesture.state {
+            case .ended, .cancelled, .failed:
+                finishAudioTrackResize(commit: gesture.state == .ended)
+                scrollOwnsAudioResize = false
+            default:
+                break
+            }
+            return
+        }
         userNavigatedUntil = .now.addingTimeInterval(2)
         if abs(delta.x) > 0 || contentRowsHeight > bounds.height - rulerHeight {
             viewport.horizontal -= delta.x
@@ -343,6 +401,92 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             viewport.horizontal -= delta.y
         }
         updateViewport()
+    }
+
+    private func audioTrackHeight(_ track: TimelineAudioTrack) -> CGFloat {
+        guard let content, content.isAudioTrackVisible(track) else { return 0 }
+        if let resize = audioTrackResize, resize.track == track { return resize.height.rounded() }
+        return CGFloat(content.audioTrackHeights[track])
+    }
+
+    private func audioHeader(_ track: TimelineAudioTrack) -> CGRect {
+        let y = rulerHeight - viewport.vertical + (track == .waveform ? spectrumHeight : 0)
+        return CGRect(x: 0, y: y, width: labelWidth, height: audioTrackHeight(track))
+    }
+
+    private func audioTrack(at point: CGPoint, gripOnly: Bool = false) -> TimelineAudioTrack? {
+        guard bounds.contains(point), point.x < labelWidth, point.y >= rulerHeight else { return nil }
+        return TimelineAudioTrack.allCases.first { track in
+            let header = audioHeader(track)
+            guard header.height > 0, header.contains(point) else { return false }
+            return !gripOnly || (header.maxY <= bounds.maxY && point.y >= header.maxY - audioResizeGripHeight)
+        }
+    }
+
+    private func beginAudioTrackResize(_ track: TimelineAudioTrack) -> Bool {
+        guard audioTrackResize == nil, let content, content.isAudioTrackVisible(track) else { return false }
+        let height = content.audioTrackHeights[track]
+        audioTrackResize = AudioTrackResize(track: track, originalHeight: height,
+                                           originalVerticalOffset: viewport.vertical, height: CGFloat(height))
+        userNavigatedUntil = .now.addingTimeInterval(2)
+        return true
+    }
+
+    private func handleAudioTrackTouch(_ gesture: TimelineTouchPan, translation: CGFloat) {
+        switch gesture.state {
+        case .began, .changed, .ended:
+            if gesture.numberOfTouches > 1 {
+                finishAudioTrackResize(commit: false)
+            } else if let resize = audioTrackResize {
+                resizeAudioTrack(to: CGFloat(resize.originalHeight) + translation)
+            }
+            if gesture.state == .ended {
+                finishAudioTrackResize(commit: true)
+                touchOwnsAudioResize = false
+            }
+        case .cancelled, .failed:
+            finishAudioTrackResize(commit: false)
+            touchOwnsAudioResize = false
+        default:
+            break
+        }
+    }
+
+    private func resizeAudioTrack(to height: CGFloat) {
+        guard let resize = audioTrackResize else { return }
+        userNavigatedUntil = .now.addingTimeInterval(2)
+        let range = TimelineAudioTrackHeights.range
+        let next = min(CGFloat(range.upperBound), max(CGFloat(range.lowerBound), height))
+        audioTrackResize?.height = next
+        if next.rounded() != resize.height.rounded() {
+            refreshAudioTrackLayout(verticalOffset: resize.originalVerticalOffset)
+        }
+    }
+
+    private func finishAudioTrackResize(commit: Bool) {
+        guard let resize = audioTrackResize else { return }
+        audioTrackResize = nil
+        if commit {
+            commitAudioTrackHeight(resize.track, height: Int(resize.height.rounded()))
+        }
+        refreshAudioTrackLayout(verticalOffset: resize.originalVerticalOffset)
+    }
+
+    private func commitAudioTrackHeight(_ track: TimelineAudioTrack, height: Int) {
+        guard let previous = content?.audioTrackHeights[track] else { return }
+        let range = TimelineAudioTrackHeights.range
+        let next = min(range.upperBound, max(range.lowerBound, height))
+        guard next != previous else { return }
+        content?.audioTrackHeights[track] = next
+        onAudioTrackHeightChanged?(track, next)
+    }
+
+    private func refreshAudioTrackLayout(verticalOffset: CGFloat) {
+        let maximum = max(0, contentRowsHeight - max(0, bounds.height - rulerHeight))
+        viewport.vertical = min(maximum, max(0, verticalOffset))
+        tabState?.viewport = viewport
+        accessibilityGeometryDirty = true
+        setNeedsDisplay()
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
@@ -729,22 +873,22 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     }
 
     private func drawLanes(_ content: TimelineViewportContent, context: CGContext) {
-        var y = rulerHeight - viewport.vertical
-        if content.spectrum {
-            drawAudioBand(y: y, height: spectrumHeight, title: "语谱", context: context)
-            if let audio = content.audio, let image = spectrum(for: audio, content: content) {
-                UIImage(cgImage: image).draw(in: CGRect(x: labelWidth, y: y, width: timeWidth, height: spectrumHeight))
+        for track in TimelineAudioTrack.allCases {
+            let header = audioHeader(track)
+            guard header.height > 0, header.minY < bounds.height, header.maxY > rulerHeight else { continue }
+            drawAudioBand(header, title: track.title(locale: content.audioTrackLocale), context: context)
+            guard let audio = content.audio else { continue }
+            switch track {
+            case .spectrogram:
+                if let image = spectrum(for: audio, content: content) {
+                    UIImage(cgImage: image).draw(in: CGRect(x: labelWidth, y: header.minY, width: timeWidth, height: header.height))
+                }
+            case .waveform:
+                drawWaveform(audio, y: header.minY, height: header.height, gain: content.waveformGain,
+                             offset: content.audioOffset, color: UIColor(StyleColor.color(content.palette.wave)), context: context)
             }
-            y += spectrumHeight
         }
-        if content.wave {
-            drawAudioBand(y: y, height: waveHeight, title: "波形", context: context)
-            if let audio = content.audio {
-                drawWaveform(audio, y: y, gain: content.waveformGain, offset: content.audioOffset,
-                             color: UIColor(StyleColor.color(content.palette.wave)), context: context)
-            }
-            y += waveHeight
-        }
+        var y = rulerHeight + audioHeight - viewport.vertical
         for (index, row) in content.tracks.enumerated() {
             let height = rowHeight(row)
             defer { y += height }
@@ -820,16 +964,17 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         shape.fill()
     }
 
-    private func drawAudioBand(y: CGFloat, height: CGFloat, title: String, context: CGContext) {
-        fill(CGRect(x: 0, y: y, width: bounds.width, height: height), UIColor(WorkbenchTheme.inset))
-        drawText(title, at: CGPoint(x: 8, y: y + 6), size: 11, color: .secondaryLabel)
-        horizontalLine(context, y: y + height)
+    private func drawAudioBand(_ header: CGRect, title: String, context: CGContext) {
+        fill(CGRect(x: 0, y: header.minY, width: bounds.width, height: header.height), UIColor(WorkbenchTheme.inset))
+        drawText(title, at: CGPoint(x: 8, y: header.minY + 6), size: 11, color: .secondaryLabel)
+        fill(CGRect(x: header.midX - 12, y: header.maxY - 6, width: 24, height: 2), .tertiaryLabel)
+        horizontalLine(context, y: header.maxY)
     }
 
-    private func drawWaveform(_ audio: TimelineAudioAnalysis, y: CGFloat, gain: Double, offset: Double, color: UIColor, context: CGContext) {
-        guard y < bounds.height, y + waveHeight > rulerHeight else { return }
-        let midpoint = y + waveHeight / 2
-        let half = waveHeight * 0.47
+    private func drawWaveform(_ audio: TimelineAudioAnalysis, y: CGFloat, height: CGFloat, gain: Double,
+                              offset: Double, color: UIColor, context: CGContext) {
+        let midpoint = y + height / 2
+        let half = height * 0.47
         context.setStrokeColor(color.cgColor)
         context.setLineWidth(1)
         for column in 0..<Int(timeWidth) {
@@ -954,17 +1099,24 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         ruler.accessibilityFrameInContainerSpace = CGRect(x: labelWidth, y: 0, width: timeWidth, height: rulerHeight)
         ruler.adjust = { [weak self] delta in self?.onStep?(delta) }
         items.append(ruler)
-        if content.wave || content.spectrum {
-            let audio = UIAccessibilityElement(accessibilityContainer: self)
-            audio.accessibilityLabel = [content.wave ? "波形" : "", content.spectrum ? "语谱" : ""]
-                .filter { !$0.isEmpty }.joined(separator: "，")
-            audio.accessibilityFrameInContainerSpace = CGRect(x: 0, y: rulerHeight - viewport.vertical,
-                                                               width: bounds.width, height: audioHeight)
-                .intersection(bounds)
-            if !audio.accessibilityFrameInContainerSpace.isNull { items.append(audio) }
+        let laneBounds = CGRect(x: 0, y: rulerHeight, width: bounds.width, height: max(0, bounds.height - rulerHeight))
+        for track in TimelineAudioTrack.allCases {
+            let header = audioHeader(track).intersection(laneBounds)
+            guard !header.isEmpty else { continue }
+            let audio = TimelineAccessibilityItem(accessibilityContainer: self)
+            audio.accessibilityIdentifier = track.accessibilityID
+            audio.accessibilityLabel = track.title(locale: content.audioTrackLocale)
+            audio.accessibilityValue = Int(audioTrackHeight(track)).formatted(.number.locale(content.audioTrackLocale))
+            audio.accessibilityTraits = .adjustable
+            audio.accessibilityFrameInContainerSpace = header
+            audio.adjust = { [weak self] delta in
+                guard let self, audioTrackResize == nil, let height = self.content?.audioTrackHeights[track] else { return }
+                commitAudioTrackHeight(track, height: height + delta)
+                refreshAudioTrackLayout(verticalOffset: viewport.vertical)
+            }
+            items.append(audio)
         }
         var y = rulerHeight + audioHeight - viewport.vertical
-        let laneBounds = CGRect(x: 0, y: rulerHeight, width: bounds.width, height: max(0, bounds.height - rulerHeight))
         let clipBounds = CGRect(x: labelWidth, y: rulerHeight, width: timeWidth, height: max(0, bounds.height - rulerHeight))
         for row in content.tracks {
             let height = rowHeight(row)
@@ -1075,6 +1227,13 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         let id: UUID
         let range: Range<Int>
         let includesSpectrum: Bool
+    }
+
+    private struct AudioTrackResize {
+        let track: TimelineAudioTrack
+        let originalHeight: Int
+        let originalVerticalOffset: CGFloat
+        var height: CGFloat
     }
 }
 

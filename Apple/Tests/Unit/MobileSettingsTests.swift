@@ -3,6 +3,30 @@ import XCTest
 
 @MainActor
 final class MobileSettingsTests: XCTestCase {
+    func testAudioTrackHeightsAreLocalAndSurviveSettingsImportAndReopen() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "DesktopSettingsV4", withExtension: "aegisettings"))
+        let suite = "settings-tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = MobileSettings(store: defaults, directory: directory)
+        XCTAssertEqual(settings.audioTrackHeights, TimelineAudioTrackHeights(spectrogram: 68, waveform: 44))
+        settings.setAudioTrackHeight(.waveform, to: 103)
+        settings.setAudioTrackHeight(.spectrogram, to: 999)
+        try await settings.importFrom(fixture)
+        XCTAssertEqual(settings.audioTrackHeights, TimelineAudioTrackHeights(spectrogram: 240, waveform: 103))
+        let exported = try await settings.exportData()
+        XCTAssertEqual(exported, try Data(contentsOf: fixture))
+
+        let reopened = MobileSettings(store: defaults, directory: directory)
+        XCTAssertEqual(reopened.audioTrackHeights, settings.audioTrackHeights)
+        reopened.setAudioTrackHeight(.waveform, to: 0)
+        XCTAssertEqual(reopened.audioTrackHeights, TimelineAudioTrackHeights(spectrogram: 240, waveform: 32))
+    }
+
     func testDesktopBundleRoundTripPreservesDesktopKeysAndAddsPortablePreset() async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -42,6 +42,50 @@ final class TimelineEditingTests: XCTestCase {
     }
 
     @MainActor
+    func testAudioTrackGeometryFollowsSettingsVisibilityAndAccessibilityAdjustment() throws {
+        let view = TimelineViewportView()
+        view.frame = CGRect(x: 0, y: 0, width: 320, height: 225)
+        let tab = TimelineTabState()
+        let zoom = TimelineViewport.ZoomRequest()
+        let palette = TimelineViewportContent.Palette(wave: "", start: "", end: "", selected: "", inactive: "",
+                                                     low: "", middle: "", high: "")
+        let tracks = (0..<6).map {
+            TimelineViewportContent.Track(id: String($0), name: "Track \($0)", clips: [])
+        }
+        var content = TimelineViewportContent(revision: 1, tracks: tracks, collapsed: [], playhead: 0, duration: 30,
+                                              audioOffset: 0, palette: palette, wave: true, spectrum: true,
+                                              audioTrackHeights: .init(spectrogram: 85, waveform: 55), waveformGain: 1,
+                                              spectrumBrightness: 1, spectrumContrast: 1, snap: true, audioSnap: false,
+                                              follow: false, step: false, isPlaying: false, classic: false)
+        func element(_ track: TimelineAudioTrack) -> UIAccessibilityElement? {
+            _ = UIGraphicsImageRenderer(size: view.bounds.size).image { _ in view.draw(view.bounds) }
+            return (view.accessibilityElements as? [UIAccessibilityElement])?.first {
+                $0.accessibilityIdentifier == track.accessibilityID
+            }
+        }
+
+        view.update(content, zoom: zoom, tabState: tab)
+        let spectrum = try XCTUnwrap(element(.spectrogram))
+        let waveform = try XCTUnwrap(element(.waveform))
+        XCTAssertEqual(spectrum.accessibilityFrameInContainerSpace.height, 85)
+        XCTAssertEqual(waveform.accessibilityFrameInContainerSpace.height, 55)
+        XCTAssertEqual(waveform.accessibilityFrameInContainerSpace.minY, spectrum.accessibilityFrameInContainerSpace.maxY)
+        var adjustedTrack: TimelineAudioTrack?
+        var adjustedHeight: Int?
+        view.onAudioTrackHeightChanged = { adjustedTrack = $0; adjustedHeight = $1 }
+        waveform.accessibilityIncrement()
+        XCTAssertEqual(adjustedTrack, .waveform)
+        XCTAssertEqual(adjustedHeight, 56)
+        XCTAssertEqual(element(.waveform)?.accessibilityFrameInContainerSpace.height, 56)
+
+        content.audioTrackHeights[.waveform] = 56
+        content.spectrum = false
+        view.update(content, zoom: zoom, tabState: tab)
+        XCTAssertNil(element(.spectrogram))
+        XCTAssertEqual(element(.waveform)?.accessibilityFrameInContainerSpace.minY, spectrum.accessibilityFrameInContainerSpace.minY)
+    }
+
+    @MainActor
     func testPhoneTimelineReopensAtItsPreviousViewportUnlessSubtitleSelectionNeedsCentering() throws {
         let tabState = TimelineTabState()
         tabState.viewport = TimelineViewportState(scale: 60, horizontal: 800, vertical: 38)

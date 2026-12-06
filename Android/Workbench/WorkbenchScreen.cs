@@ -80,6 +80,7 @@ internal sealed class WorkbenchScreen : IDisposable
     internal JsonObject? Cue => Host.State.Rows("tracks").SelectMany(t => t.Rows("cues")).FirstOrDefault(r => r.Text("id") == SelectedCue);
     internal JsonObject? Clip => Host.State.Rows("sceneTracks").SelectMany(t => t.Rows("clips")).FirstOrDefault(r => r.Text("id") == SelectedLayer);
     internal ISharedPreferences Preferences => preferences;
+    internal AudioTrackHeightPreferences AudioTrackHeights { get; }
     internal SettingsPanel Settings => settings;
 
     internal WorkbenchScreen(Activity activity, IWorkbenchHost host)
@@ -87,6 +88,7 @@ internal sealed class WorkbenchScreen : IDisposable
         Ui = new(activity, host);
         Root = new(activity);
         preferences = activity.GetSharedPreferences("workbench-layouts", FileCreationMode.Private)!;
+        AudioTrackHeights = new(activity);
         var legacyPrefix = "window." + activity.TaskId + ".";
         prefix = "window." + host.State.Text("windowId", activity.TaskId.ToString()) + ".";
         var savedTab = preferences.GetString(prefix + "tab", null) ?? preferences.GetString(legacyPrefix + "tab", null);
@@ -926,5 +928,6 @@ internal sealed class WorkbenchScreen : IDisposable
         settings.Close();
         Host.Changed -= RequestRender;
         timeline.Dispose();
+        AudioTrackHeights.Dispose();
     }
 }

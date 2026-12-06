@@ -46,6 +46,34 @@ final class WorkbenchUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["tasks.sheet"].firstMatch.waitForExistence(timeout: 5))
     }
 
+    func testAudioTrackGripResizesOnlyItsTrackAndSurvivesHidingIt() {
+        let app = createProjectFromWelcome()
+        let timelineTab = app.buttons["phone.timeline"]
+        if timelineTab.exists { timelineTab.tap() }
+        let waveform = app.descendants(matching: .any)["timeline.audio.waveform"].firstMatch
+        let spectrogram = app.descendants(matching: .any)["timeline.audio.spectrogram"].firstMatch
+        let spectrumToggle = app.buttons["timeline.spectrogram.toggle"]
+        XCTAssertTrue(waveform.waitForExistence(timeout: 5))
+        if !spectrogram.exists { spectrumToggle.tap() }
+        XCTAssertTrue(spectrogram.waitForExistence(timeout: 5))
+
+        let initialWaveform = waveform.value as? String
+        let initialSpectrogram = spectrogram.value as? String
+        let grip = spectrogram.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -5))
+        grip.press(forDuration: 0.03, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: 28)))
+        let adjusted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", initialSpectrogram ?? ""), object: spectrogram)
+        wait(for: [adjusted], timeout: 5)
+        let resizedSpectrogram = spectrogram.value as? String
+        XCTAssertNotEqual(resizedSpectrogram, initialSpectrogram)
+        XCTAssertEqual(waveform.value as? String, initialWaveform)
+
+        spectrumToggle.tap()
+        XCTAssertFalse(spectrogram.exists)
+        spectrumToggle.tap()
+        XCTAssertTrue(spectrogram.waitForExistence(timeout: 5))
+        XCTAssertEqual(spectrogram.value as? String, resizedSpectrogram)
+    }
+
     private func createProjectFromWelcome() -> XCUIApplication {
         let app = XCUIApplication()
         app.launch()

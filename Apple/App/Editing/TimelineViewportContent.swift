@@ -16,6 +16,8 @@ struct TimelineViewportContent {
     var palette: Palette
     var wave: Bool
     var spectrum: Bool
+    var audioTrackHeights = TimelineAudioTrackHeights()
+    var audioTrackLocale = Locale.current
     var waveformGain: Double
     var spectrumBrightness: Double
     var spectrumContrast: Double
@@ -28,6 +30,13 @@ struct TimelineViewportContent {
     var isPlaying: Bool
     var classic: Bool
     var classicStart: Double?
+
+    func isAudioTrackVisible(_ track: TimelineAudioTrack) -> Bool {
+        switch track {
+        case .spectrogram: spectrum
+        case .waveform: wave
+        }
+    }
 
     func trimBoundary(for clip: Clip, edge: Drag.Edge) -> MediaTimestamp? {
         guard edge != .move, let clips = tracks.first(where: { $0.id == clip.trackID })?.clips,

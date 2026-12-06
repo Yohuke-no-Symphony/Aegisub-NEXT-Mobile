@@ -297,6 +297,7 @@
 "没有符合筛选条件的字幕" = "No matching subtitles";
 "波形" = "Waveform";
 "波形增益" = "Waveform gain";
+"波形轨道高度" = "Waveform track height";
 "流畅" = "Fast";
 "浅色" = "Light";
 "深色" = "Dark";
@@ -413,6 +414,7 @@
 "语谱" = "Spectrogram";
 "语谱中能量" = "Medium spectrogram energy";
 "语谱亮度" = "Spectrogram brightness";
+"语谱轨道高度" = "Spectrogram track height";
 "语谱低能量" = "Low spectrogram energy";
 "语谱对比度" = "Spectrogram contrast";
 "语谱高能量" = "High spectrogram energy";

@@ -34,6 +34,11 @@
     <item type="id" name="settings_close" />
     <item type="id" name="settings_back" />
     <item type="id" name="settings_appearance" />
+    <item type="id" name="settings_audio_analysis" />
+    <item type="id" name="settings_audio_waveform_track_height" />
+    <item type="id" name="settings_audio_spectrogram_track_height" />
+    <item type="id" name="timeline_audio_waveform" />
+    <item type="id" name="timeline_audio_spectrogram" />
     <item type="id" name="settings_appearance_language" />
     <item type="id" name="welcome_title" />
     <item type="id" name="welcome_search_container" />
