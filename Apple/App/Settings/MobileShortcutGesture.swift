@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 
 struct MobileShortcutGesture {
+    static let enterInputs = ["\r", "\n", "\u{03}"]
+
     let name: String
     let key: KeyEquivalent
     let modifiers: EventModifiers
@@ -59,7 +61,7 @@ struct MobileShortcutGesture {
     init?(characters: String, code: UIKeyboardHIDUsage, flags: UIKeyModifierFlags) {
         let base: String
         if let named = Self.special.first(where: { $0.code == code }) { base = named.name }
-        else if code == .keypadEnter { base = "Enter" }
+        else if code == .keypadEnter || Self.enterInputs.contains(characters) { base = "Enter" }
         else if (UIKeyboardHIDUsage.keyboardF1.rawValue...UIKeyboardHIDUsage.keyboardF12.rawValue).contains(code.rawValue) {
             base = "F\(code.rawValue - UIKeyboardHIDUsage.keyboardF1.rawValue + 1)"
         } else { base = characters }

@@ -561,6 +561,8 @@
 "其他属性" = "Other Properties";
 "返回播放头编辑" = "Edit at Playhead";
 "插值与时间" = "Interpolation and Timing";
+"目标时间必须在片段内。" = "The target time must be within the clip.";
+"请输入有效的数值。" = "Enter a valid number.";
 "删除关键帧" = "Delete keyframe";
 "工程素材" = "Project Assets";
 "合并工程" = "Merge Projects";

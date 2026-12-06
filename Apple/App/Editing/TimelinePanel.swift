@@ -66,6 +66,7 @@ struct TimelinePanel: View {
         }
         .modifier(ToolbarToolTipOverlay(placement: compact || UIDevice.current.userInterfaceIdiom == .phone ? .above : .trailing))
         .accessibilityIdentifier("workbench.timeline")
+        .parityBounds("parity.timeline")
         .onDisappear { session.clipTrackState.timelineHasKeyboardFocus = false }
         .onChange(of: session.previewRevision, initial: true) {
             trackProjection = (session.previewRevision, projectTracks())

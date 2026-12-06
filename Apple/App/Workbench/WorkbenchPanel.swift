@@ -3,7 +3,10 @@ import SwiftUI
 enum WorkbenchPanel: String, Codable, CaseIterable, Identifiable {
     case preview, timeline, subtitles, styles, effects, assets, more
 
-    static let phonePanels: [Self] = [.timeline, .subtitles, .styles, .effects, .more]
+    static let phonePanels: [Self] = WorkbenchDesign.shared.phonePanels.map { panel in
+        guard let entry = Self(rawValue: panel) else { preconditionFailure("Unknown workbench panel: \(panel)") }
+        return entry
+    }
 
     var id: Self { self }
 

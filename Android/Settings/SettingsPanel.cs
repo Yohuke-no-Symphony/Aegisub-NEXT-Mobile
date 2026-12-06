@@ -1,5 +1,7 @@
 using Android.Views;
+using Android.Widget;
 using System.Globalization;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace AegiNext.Mobile.AndroidApp;
@@ -18,225 +20,466 @@ internal sealed class SettingsPanel(WorkbenchScreen screen)
         (41,"试听入点前","Q"),(42,"试听出点后","W"),(43,"试听字幕开头","E"),(44,"试听当前字幕","R"),(48,"合并工程",""),
         (49,"定位到片段起点","Shift+Q"),(50,"定位到片段终点","Shift+W"),(64,"试听字幕结尾",""),(65,"上一帧","Left"),(66,"下一帧","Right")
     ];
-    private static readonly (string Key, string Name, string Value)[] timing =
-    [
-        ("LeadInEnabled", "启用入点延伸", "true"), ("LeadInMilliseconds", "入点延伸毫秒", "100"), ("LeadOutEnabled", "启用出点延伸", "true"),
-        ("LeadOutMilliseconds", "出点延伸毫秒", "350"), ("AdjacencyEnabled", "相邻字幕处理", "true"), ("MaximumGapMilliseconds", "最大间隙", "300"),
-        ("MaximumOverlapMilliseconds", "最大重叠", "50"), ("BiasPercent", "偏移百分比", "90"), ("KeyframeSnapEnabled", "关键帧吸附", "true"),
-        ("StartBeforeMilliseconds", "入点前", "200"), ("StartAfterMilliseconds", "入点后", "150"), ("EndBeforeMilliseconds", "出点前", "200"), ("EndAfterMilliseconds", "出点后", "250")
-    ];
-
     internal void Show()
     {
-        Ui.Choose("设置", [
-            ("快捷键", Shortcuts), ("配色", Colors), ("外观和语言", Appearance), ("事件后续处理器", () => TimingSettings(false)),
-            ("音频分析", Audio), ("预览", () => Ui.Choose("预览", [
-                ("预览质量", () => Choice("PreviewQuality", "预览质量", ["低清 · 320p", "流畅 · 540p", "标准 · 720p", "高清 · 1080p"], [3, 0, 1, 2])),
-                ("音量", () => Number("Volume", "音量", 1, 0, 1)),
-                ("试听时长", () => Number("SubtitleAuditionMilliseconds", "试听时长", 500, 1, 60000, true))
-            ])), ("压制预设", Presets), ("导入设置", () => Host.Perform("importSettings")), ("导出设置", () => Host.Perform("exportSettings"))
-        ]);
+        var form = new WorkbenchForm(Ui, "设置", "settings");
+        var sections = form.Section();
+        Navigate("快捷键", Shortcuts);
+        Navigate("配色", Colors);
+        Navigate("外观和语言", Appearance);
+        Navigate("事件后续处理器", () => TimingSettings(false));
+        Navigate("音频分析", Audio);
+        Navigate("预览", Preview);
+        Navigate("压制预设", Presets);
+        var transfer = form.Section("导入和导出");
+        form.AddRow(transfer, form.LabeledAction("导入设置", () => Host.Perform("importSettings"), "save"));
+        form.AddRow(transfer, form.LabeledAction("导出设置", () => Host.Perform("exportSettings"), "export"));
+        if (Host.Settings["importedVersion"] is { } version)
+        {
+            form.AddRow(transfer, Ui.Label(Ui.L("桌面设置包版本") + "  v" + version));
+        }
+        form.Show();
+
+        void Navigate(string label, Action action) => form.AddRow(sections, form.LabeledAction(label, action, "chevronForward", navigation: true));
     }
 
     private void Set(string key, JsonNode value) => Host.Perform("setSetting", new() { ["key"] = key, ["value"] = value });
 
-    private void Choice(string key, string title, string[] titles, int[] values)
+    private void Add(WorkbenchForm form, LinearLayout section, string label, Action action)
     {
-        Ui.Choose(title, titles.Select((label, index) => (label, (Action)(() => Set(key, JsonValue.Create(values[index])!)))));
+        form.AddRow(section, form.ActionRow(label, action));
     }
 
-    private void Number(string key, string title, double initial, double min, double max, bool integer = false)
+    private void Choice(WorkbenchForm form, LinearLayout section, string key, string title, string[] titles, JsonNode[] values, int fallback = 0)
     {
-        Ui.Prompt(title, Host.Settings.At(key)?.ToString() ?? initial.ToString(CultureInfo.InvariantCulture), text =>
+        var picker = BurnInOptionsForm.AddPicker(Ui, form, section, title, titles);
+        var selected = Array.FindIndex(values, value => JsonNode.DeepEquals(value, Host.Settings.At(key)));
+        if (selected < 0)
         {
-            var value = double.Parse(text, CultureInfo.InvariantCulture);
-            if (!double.IsFinite(value) || value < min || value > max || integer && Math.Truncate(value) != value)
+            selected = fallback;
+        }
+        picker.SetSelection(selected);
+        picker.ItemSelected += (_, args) =>
+        {
+            if (args.Position != selected)
             {
-                throw new ArgumentOutOfRangeException(title, $"{min} – {max}");
+                selected = args.Position;
+                Set(key, values[selected]);
             }
-            Set(key, integer ? JsonValue.Create(checked((int)value))! : JsonValue.Create(value)!);
-        });
+        };
     }
 
     private void Appearance()
     {
-        Ui.Choose("外观和语言", [
-            ("外观", () => Choice("Theme", "外观", ["跟随系统", "浅色", "深色"], [0, 1, 2])),
-            ("语言", () => Ui.Choose("语言", [("跟随系统", () => Set("Language", "system")), ("简体中文", () => Set("Language", "zh-CN")), ("English", () => Set("Language", "en-US"))]))
-        ]);
+        var form = new WorkbenchForm(Ui, "外观和语言", close: "返回");
+        var rows = form.Section();
+        Choice(form, rows, "Theme", "外观", ["跟随系统", "浅色", "深色"], [0, 1, 2]);
+        var language = Host.Settings.Text("Language", "system");
+        string[] labels = ["跟随系统", "简体中文", "English"];
+        JsonNode[] values = ["system", "zh-CN", "en-US"];
+        if (language is not ("system" or "zh-CN" or "en-US"))
+        {
+            labels = [.. labels, language];
+            values = [.. values, JsonValue.Create(language)!];
+        }
+        Choice(form, rows, "Language", "语言", labels, values);
+        form.Show();
     }
 
     private void Colors()
     {
-        var rows = new[]
+        var form = new WorkbenchForm(Ui, "配色", close: "返回");
+        var workbench = form.Section("工作台");
+        var color = WorkbenchDesign.Color("defaultAccent", Ui.Dark);
+        AddColor(workbench, "AccentColor", "强调色", $"#{color.R:X2}{color.G:X2}{color.B:X2}", false);
+        var audio = form.Section("音频分析");
+        AddColor(audio, "AudioGraph.Waveform", "波形", "#79D5DBB0");
+        AddColor(audio, "AudioGraph.Low", "语谱低能量", "#121C16", false);
+        AddColor(audio, "AudioGraph.Mid", "语谱中能量", "#2F53AC", false);
+        AddColor(audio, "AudioGraph.High", "语谱高能量", "#FFF816", false);
+        var timeline = form.Section("时间线");
+        AddColor(timeline, "TimelineClips.SelectedClip", "选中的片段", "#4568DCB8");
+        AddColor(timeline, "TimelineClips.InactiveClip", "未选中的片段", "#8490A033");
+        AddColor(timeline, "TimelineClips.StartLine", "入点", "#75D4A4");
+        AddColor(timeline, "TimelineClips.EndLine", "出点", "#EB8795");
+        form.Show();
+
+        void AddColor(LinearLayout section, string key, string label, string fallback, bool alpha = true)
         {
-            ("AccentColor","强调色","#52B6B4"),("AudioGraph.Waveform","波形","#79D5DBB0"),("AudioGraph.Low","语谱低能量","#212537"),
-            ("AudioGraph.Mid","语谱中能量","#3F7EBA"),("AudioGraph.High","语谱高能量","#FFBB68"),("TimelineClips.SelectedClip","选中的片段","#397D8B"),
-            ("TimelineClips.InactiveClip","未选中的片段","#445168"),("TimelineClips.StartLine","入点","#79D5DB"),("TimelineClips.EndLine","出点","#F2B873")
-        };
-        Ui.Choose("配色", rows.Select(r => (r.Item2, (Action)(() => Ui.Prompt(r.Item2, Host.Settings.At(r.Item1)?.ToString() ?? r.Item3, v =>
+            var row = Ui.Stack(true);
+            row.SetGravity(GravityFlags.CenterVertical);
+            var swatch = new View(Ui.Activity);
+            void Update() => swatch.Background = Ui.Background(WorkbenchUi.FromCss(Host.Settings.At(key)?.ToString() ?? fallback, fallback), 12);
+            Update();
+            var picker = form.ActionRow(label, () => ColorPicker(key, label, fallback, alpha, Update));
+            row.AddView(picker, new LinearLayout.LayoutParams(0, -2, 1));
+            row.AddView(swatch, new LinearLayout.LayoutParams(Ui.Unit(24), Ui.Unit(24)) { RightMargin = Ui.Unit(12) });
+            form.AddRow(section, row);
+        }
+    }
+
+    private void ColorPicker(string key, string label, string fallback, bool alpha, Action changed)
+    {
+        var color = WorkbenchUi.FromCss(Host.Settings.At(key)?.ToString() ?? fallback, fallback);
+        var form = new WorkbenchForm(Ui, label, close: "取消");
+        var channels = form.Section();
+        int[] values = [color.R, color.G, color.B, color.A];
+        var names = new[] { "红色", "绿色", "蓝色", "不透明度" };
+        var swatch = new View(Ui.Activity);
+        form.Rows.AddView(swatch, -1, Ui.Unit(40));
+        void Update() => swatch.Background = Ui.Background(new Android.Graphics.Color(values[0], values[1], values[2], alpha ? values[3] : 255), 10);
+        for (var index = 0; index < (alpha ? 4 : 3); index++)
         {
-            if (!System.Text.RegularExpressions.Regex.IsMatch(v, "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"))
+            var channel = index;
+            AddSlider(form, channels, names[index], values[index], 0, 255, 255, value => value.ToString("F0"), value =>
             {
-                throw new FormatException("#RRGGBB / #RRGGBBAA");
-            }
-            Set(r.Item1, v);
-        })))));
+                values[channel] = (int)value;
+                Update();
+            });
+        }
+        var button = Ui.Button("保存", () =>
+        {
+            Set(key, $"#{values[0]:X2}{values[1]:X2}{values[2]:X2}" + (alpha ? $"{values[3]:X2}" : ""));
+            changed();
+            form.Dismiss();
+        });
+        form.Header.AddView(button, new FrameLayout.LayoutParams(-2, -1, GravityFlags.End));
+        Update();
+        form.Show();
     }
 
     private void Audio()
     {
-        Ui.Choose("音频分析", [
-            ("波形增益", () => Number("AudioAnalysis.Display.WaveformGain", "波形增益", 1, 0.25, 8)),
-            ("语谱亮度", () => Number("AudioAnalysis.Display.SpectrumBrightness", "语谱亮度", 1, 0.5, 2)),
-            ("语谱对比度", () => Number("AudioAnalysis.Display.SpectrumContrast", "语谱对比度", 1, 0.25, 4)),
-            ("最大吸附距离", () => Number("Koumori.MaximumSnapMilliseconds", "最大吸附距离", 250, 1, 1000, true)),
-            ("分析参数", () => new AudioRecipePanel(Ui).Show())
-        ]);
+        var form = new WorkbenchForm(Ui, "音频分析", close: "返回");
+        var display = form.Section("显示参数");
+        const string GAIN = "AudioAnalysis.Display.WaveformGain";
+        const string BRIGHTNESS = "AudioAnalysis.Display.SpectrumBrightness";
+        const string CONTRAST = "AudioAnalysis.Display.SpectrumContrast";
+        static string Multiplier(double value) => value.ToString("0.##", CultureInfo.CurrentCulture) + "×";
+        AddSlider(form, display, "波形增益", Read(GAIN, 1), .25, 8, 775, Multiplier, value => Set(GAIN, value));
+        AddSlider(form, display, "语谱亮度", Math.Log2(Math.Clamp(Read(BRIGHTNESS, 1), .5, 2)), -1, 1, 200,
+            value => Multiplier(Math.Pow(2, value)), value => Set(BRIGHTNESS, Math.Pow(2, value)));
+        AddSlider(form, display, "语谱对比度", Read(CONTRAST, 1), .25, 4, 375, Multiplier, value => Set(CONTRAST, value));
+        Add(form, form.Section(), "分析参数", () => new AudioRecipePanel(Ui).Show());
+        AddStepper(form, form.Section("Koumori"), "智能吸附最大距离", "Koumori.MaximumSnapMilliseconds", 250, 1, 1000, 1);
+        form.Show();
+    }
+
+    private void Preview()
+    {
+        var form = new WorkbenchForm(Ui, "预览", close: "返回");
+        var rows = form.Section();
+        AddSlider(form, rows, "播放音量", Read("Volume", 1), 0, 1, 100,
+            value => value.ToString("P0", CultureInfo.CurrentCulture), value => Set("Volume", value));
+        Choice(form, rows, "PreviewQuality", "预览质量", ["低清 · 320p", "流畅 · 540p", "标准 · 720p", "高清 · 1080p"], [3, 0, 1, 2], 1);
+        AddStepper(form, rows, "字幕前后试听", "SubtitleAuditionMilliseconds", 500, 100, 5000, 100);
+        form.Show();
+    }
+
+    private double Read(string key, double fallback) => double.TryParse(Host.Settings.At(key)?.ToString(), NumberStyles.Float,
+        CultureInfo.InvariantCulture, out var value) && double.IsFinite(value) ? value : fallback;
+
+    private void AddStepper(WorkbenchForm form, LinearLayout section, string label, string key, int fallback, int minimum, int maximum, int increment)
+    {
+        var value = (int)Math.Clamp(Read(key, fallback), minimum, maximum);
+        var row = Ui.Stack(true);
+        row.SetGravity(GravityFlags.CenterVertical);
+        var current = Ui.Label("");
+        void Update() => current.Text = Ui.L(label) + $"  {value} ms";
+        void Change(int amount)
+        {
+            var next = Math.Clamp(value + amount, minimum, maximum);
+            if (next != value)
+            {
+                value = next;
+                Set(key, value);
+                Update();
+            }
+        }
+        row.AddView(current, new LinearLayout.LayoutParams(0, -2, 1));
+        row.AddView(Ui.Button("减少", () => Change(-increment), symbol: "−"));
+        row.AddView(Ui.Button("增加", () => Change(increment), symbol: "+"));
+        Update();
+        form.AddRow(section, row);
+    }
+
+    private void AddSlider(WorkbenchForm form, LinearLayout section, string label, double initial, double minimum, double maximum,
+        int steps, Func<double, string> format, Action<double> commit)
+    {
+        var row = Ui.Stack();
+        var description = Ui.Label("");
+        var slider = new SeekBar(Ui.Activity) { Max = steps, ContentDescription = Ui.L(label) };
+        double Value() => minimum + (maximum - minimum) * slider.Progress / steps;
+        void Update() => description.Text = Ui.L(label) + "  " + format(Value());
+        slider.Progress = (int)Math.Round((Math.Clamp(initial, minimum, maximum) - minimum) / (maximum - minimum) * steps);
+        slider.ProgressChanged += (_, _) => Update();
+        slider.StopTrackingTouch += (_, _) => commit(Value());
+        slider.KeyPress += (_, args) =>
+        {
+            if (args.Event?.Action == KeyEventActions.Up && args.KeyCode is Keycode.DpadLeft or Keycode.DpadRight)
+            {
+                commit(Value());
+            }
+        };
+        Update();
+        row.AddView(description);
+        row.AddView(slider);
+        form.AddRow(section, row);
     }
 
     internal void PostProcess() => TimingSettings(true);
-    private void TimingSettings(bool run)
-    {
-        var choices = timing.Select(row =>
-        {
-            var path = "TimingPostProcessor.Options." + row.Key;
-            var current = Host.Settings.At(path)?.ToString() ?? row.Value;
-            return (Ui.L(row.Name) + "   " + current, (Action)(() =>
-            {
-                if (bool.TryParse(current, out var enabled))
-                {
-                    Set(path, !enabled);
-                }
-                else
-                {
-                    Number(path, row.Name, int.Parse(row.Value), 0, row.Key == "BiasPercent" ? 100 : 60000, true);
-                }
-            }));
-        }).ToList();
-        if (run)
-        {
-            choices.Add(("应用", () =>
-            {
-                var map = new JsonObject();
-                foreach (var row in timing)
-                {
-                    var value = Host.Settings.At("TimingPostProcessor.Options." + row.Key)?.DeepClone() ?? JsonNode.Parse(row.Value);
-                    map[char.ToLowerInvariant(row.Key[0]) + row.Key[1..]] = value;
-                }
-                Ui.Command("applyTimingPostProcessor", new()
-                {
-                    ["parameters"] = map
-                });
-            }
-            ));
-        }
-        Ui.Choose("事件后续处理器", choices);
-    }
+
+    private void TimingSettings(bool run) => new TimingPostProcessorPanel(screen).Show(run);
 
     private string Gesture(int id, string fallback) =>
         Host.Settings.Rows("ShortcutBindings").FirstOrDefault(r => (int)r.Number("Command", -1) == id).Text("Gesture", fallback);
 
     private void Shortcuts()
     {
-        Ui.Choose("快捷键", shortcuts.Select(s =>
+        var form = new WorkbenchForm(Ui, "快捷键", close: "返回");
+        var section = form.Section();
+        foreach (var shortcut in shortcuts)
         {
-            var current = Gesture(s.Id, s.Gesture);
-            return (Ui.L(s.Title) + "    " + current, (Action)(() => Ui.Prompt(s.Title, current, written =>
+            TextView row = null!;
+            row = form.ActionRow("", () => EditShortcut(shortcut, Refresh));
+            void Refresh()
             {
-                var gesture = written.Trim();
-                if (gesture.Length > 0 && shortcuts.Any(t => t.Id != s.Id && string.Equals(Gesture(t.Id, t.Gesture), gesture, StringComparison.OrdinalIgnoreCase)))
+                var binding = Gesture(shortcut.Id, shortcut.Gesture);
+                row.Text = Ui.L(shortcut.Title) + "     " + binding;
+                row.ContentDescription = row.Text;
+            }
+            Refresh();
+            form.AddRow(section, row);
+        }
+        form.Show();
+    }
+
+    private void EditShortcut((int Id, string Title, string Default) shortcut, Action changed)
+    {
+        var form = new WorkbenchForm(Ui, shortcut.Title, close: "取消");
+        var edit = form.Section();
+        var preview = Ui.Label(Gesture(shortcut.Id, shortcut.Default), 16, true);
+        var text = new EditText(Ui.Activity) { Visibility = ViewStates.Gone, Hint = Ui.L("快捷键") };
+        text.SetTextColor(Ui.Foreground);
+        text.SetSingleLine();
+        var failure = Ui.Label("");
+        failure.SetTextColor(WorkbenchDesign.Color("warning", Ui.Dark));
+        var recording = true;
+        var manual = false;
+        TextView capture = null!;
+        capture = form.ActionRow("按下要使用的组合键", () =>
+        {
+            recording = !recording;
+            manual = false;
+            Render();
+        });
+        void Render()
+        {
+            preview.Visibility = manual ? ViewStates.Gone : ViewStates.Visible;
+            text.Visibility = manual ? ViewStates.Visible : ViewStates.Gone;
+            capture.Text = Ui.L(recording ? "按下要使用的组合键" : "录制快捷键");
+            capture.ContentDescription = capture.Text;
+            failure.Text = "";
+        }
+        void Use(string value)
+        {
+            preview.Text = value;
+            manual = recording = false;
+            Render();
+        }
+        form.AddRow(edit, preview);
+        edit.AddView(text);
+        form.AddRow(edit, capture);
+        Add(form, edit, "手动输入", () =>
+        {
+            text.Text = preview.Text;
+            recording = false;
+            manual = true;
+            Render();
+            text.RequestFocus();
+        });
+        edit.AddView(failure);
+        var defaults = form.Section();
+        Add(form, defaults, "清除快捷键", () => Use(""));
+        Add(form, defaults, "使用默认值", () => Use(shortcut.Default));
+        var save = Ui.Button("保存", () =>
+        {
+            var gesture = ShortcutGesture.Normalize((manual ? text.Text : preview.Text) ?? "");
+            if (gesture is null)
+            {
+                failure.Text = Ui.L("快捷键格式无效，请输入如 cmd+shift+A、Space 或 F8。");
+                return;
+            }
+            if (gesture.Length > 0 && shortcuts.Any(item => item.Id != shortcut.Id &&
+                ShortcutGesture.Normalize(Gesture(item.Id, item.Gesture)) == gesture))
+            {
+                failure.Text = Ui.L("该快捷键已分配给其他命令。");
+                return;
+            }
+            var rows = Host.Settings["ShortcutBindings"]?.DeepClone() as JsonArray ?? [];
+            var row = rows.OfType<JsonObject>().FirstOrDefault(item => item.Number("Command") == shortcut.Id);
+            if (row is null)
+            {
+                row = new() { ["Command"] = shortcut.Id };
+                rows.Add(row);
+            }
+            row["Gesture"] = gesture;
+            Set("ShortcutBindings", rows);
+            changed();
+            form.Dismiss();
+        });
+        form.Header.AddView(save, new FrameLayout.LayoutParams(-2, -1, GravityFlags.End));
+        form.CaptureKeys(key =>
+        {
+            if (!recording || key.KeyCode == Keycode.Back)
+            {
+                return false;
+            }
+            if (key.Action == KeyEventActions.Down && key.RepeatCount == 0 && !KeyEvent.IsModifierKey(key.KeyCode))
+            {
+                if (key.KeyCode == Keycode.Escape)
                 {
-                    throw new InvalidOperationException(Ui.L("快捷键冲突"));
+                    Use(preview.Text ?? "");
                 }
-                var rows = Host.Settings["ShortcutBindings"]?.DeepClone() as JsonArray ?? new();
-                var row = rows.OfType<JsonObject>().FirstOrDefault(r => r.Number("Command") == s.Id);
-                if (row == null)
+                else if (ShortcutGesture.FromKey(key) is { } gesture)
                 {
-                    row = new()
-                    {
-                        ["Command"] = s.Id
-                    };
-                    rows.Add(row);
+                    Use(gesture);
                 }
-                row["Gesture"] = gesture;
-                Set("ShortcutBindings", rows);
-            })));
-        }));
+                else { failure.Text = Ui.L("此按键无法用作快捷键。"); }
+            }
+            return true;
+        });
+        form.Show();
     }
 
     internal int? KeyCommand(KeyEvent key)
     {
-        var name = key.KeyCode switch
-        {
-            Keycode.DpadLeft => "Left",
-            Keycode.DpadRight => "Right",
-            Keycode.DpadUp => "Up",
-            Keycode.DpadDown => "Down",
-            Keycode.Space => "Space",
-            Keycode.Enter or Keycode.NumpadEnter => "Enter",
-            Keycode.Del or Keycode.ForwardDel => "Delete",
-            Keycode.Comma => "OemComma",
-            Keycode.Period => "OemPeriod",
-            Keycode.Escape => "Escape",
-            _ => key.KeyCode.ToString()
-        };
-        var gesture = (key.IsCtrlPressed || key.IsMetaPressed ? "CmdOrCtrl+" : "") + (key.IsAltPressed ? "Alt+" : "") +
-            (key.IsShiftPressed ? "Shift+" : "") + name;
-        var parts = gesture.Split('+').Order(StringComparer.OrdinalIgnoreCase);
+        var explicitControl = key.IsCtrlPressed && !key.IsMetaPressed ? ShortcutGesture.FromKey(key, false) : null;
+        var gesture = ShortcutGesture.FromKey(key);
+        int? compatible = null;
         foreach (var shortcut in shortcuts)
         {
-            var candidate = Gesture(shortcut.Id, shortcut.Gesture).Split('+').Select(p => p.Trim().ToUpperInvariant() switch
+            var candidate = ShortcutGesture.Normalize(Gesture(shortcut.Id, shortcut.Gesture));
+            if (candidate is null || candidate.Length == 0)
             {
-                "CTRL" or "CMD" or "CONTROL" or "COMMAND" or "CMDORCTRL" => "CmdOrCtrl",
-                _ => p.Trim()
-            });
-            if (candidate.Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(parts, StringComparer.OrdinalIgnoreCase))
+                continue;
+            }
+            if (candidate == explicitControl)
             {
                 return shortcut.Id;
             }
+            if (candidate == gesture)
+            {
+                compatible ??= shortcut.Id;
+            }
         }
-        return null;
+        if (compatible is null && explicitControl == "Control+Y" &&
+            ShortcutGesture.Normalize(Gesture(8, "CmdOrCtrl+Shift+Z")) == "CmdOrCtrl+Shift+Z")
+        {
+            return 8;
+        }
+        if (compatible is null && gesture == "Back" && ShortcutGesture.Normalize(Gesture(16, "Delete")) == "Delete")
+        {
+            return 16;
+        }
+        return compatible;
     }
+
+    private HashSet<string> SavedPresetIds() => (Host.Settings["savedVideoPresetIds"]?.AsArray() ?? [])
+        .Select(value => value?.ToString() ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private void Presets()
     {
-        var presets = Host.Settings["exportPresets"] as JsonArray ?? [];
-        var rows = presets.OfType<JsonObject>().Select(p => (p.Text("name"), (Action)(() =>
-            Ui.Choose(p.Text("name"), [("编辑", () => EditPreset(p)), ("删除", () =>
+        var form = new WorkbenchForm(Ui, "压制预设", close: "返回");
+        void Render()
+        {
+            form.Rows.RemoveAllViews();
+            var presets = Host.Settings.Rows("exportPresets").ToArray();
+            var local = SavedPresetIds();
+            var saved = form.Section();
+            Add(form, saved, "新建压制预设", () => EditPreset(null));
+            foreach (var preset in presets.Where(row => local.Contains(row.Text("id"))))
             {
-                var copy = new JsonArray(presets.OfType<JsonObject>().Where(v => v.Text("id") != p.Text("id")).Select(v => v.DeepClone()).ToArray());
-                Set("exportPresets", copy);
-            })])))).ToList();
-        rows.Add(("新建预设", () => EditPreset(null)));
-        Ui.Choose("压制预设", rows);
+                var id = preset.Text("id");
+                var entry = form.ActionRow(preset.Text("name"), () => EditPreset(preset));
+                entry.SetBackgroundColor(Ui.Panel);
+                var remove = Ui.Button("删除", () =>
+                {
+                    local.Remove(id);
+                    var remaining = Host.Settings.Rows("exportPresets").Where(row => row.Text("id") != id);
+                    StorePresets(new(remaining.Select(row => row.DeepClone()).ToArray()), local);
+                });
+                form.AddRow(saved, new WorkbenchSwipeRow(Ui, entry, remove));
+            }
+            if (presets.Where(row => !local.Contains(row.Text("id"))).ToArray() is { Length: > 0 } imported)
+            {
+                var desktop = form.Section("PC 压制预设");
+                foreach (var preset in imported)
+                {
+                    form.AddRow(desktop, Ui.Label(preset.Text("name")));
+                }
+            }
+        }
+        form.Closed += () => Host.Changed -= Render;
+        Host.Changed += Render;
+        Render();
+        form.Show();
     }
 
     private void EditPreset(JsonObject? preset)
     {
-        Ui.Fields("压制预设", [("名称", preset.Text("name")), ("输出高度", preset.Text("height")), ("视频码率", preset.Text("videoBitrate","7000000")),
-            ("音频码率", preset.Text("audioBitrate","160000"))], v =>
+        var id = preset.Text("id", Guid.NewGuid().ToString());
+        var form = new WorkbenchForm(Ui, "压制预设", close: "取消");
+        var fields = form.Section();
+        var name = new EditText(Ui.Activity) { Text = preset.Text("name"), Hint = Ui.L("名称") };
+        name.SetTextColor(Ui.Foreground);
+        name.SetSingleLine();
+        form.AddRow(fields, name);
+        var options = new BurnInOptionsForm(Ui, form, fields);
+        options.Load(preset);
+        var mute = new Switch(Ui.Activity) { Text = Ui.L("移除音频"), Checked = preset.Flag("muteAudio") };
+        mute.SetTextColor(Ui.Foreground);
+        form.AddRow(fields, mute);
+        var save = Ui.Button("保存", () =>
         {
-            if (string.IsNullOrWhiteSpace(v[0]))
+            if (options.Read() is not { } row)
             {
-                throw new ArgumentException(Ui.L("名称"));
+                return;
             }
-            var list = Host.Settings["exportPresets"]?.DeepClone() as JsonArray ?? new();
-            var row = list.OfType<JsonObject>().FirstOrDefault(r => r.Text("id") == preset.Text("id"));
-            if (row == null)
+            row["id"] = id;
+            row["name"] = CleanName();
+            row["muteAudio"] = mute.Checked;
+            var list = Host.Settings["exportPresets"]?.DeepClone().AsArray() ?? [];
+            var old = list.OfType<JsonObject>().FirstOrDefault(value => value.Text("id") == id);
+            if (old is null)
             {
-                row = new()
-                {
-                    ["id"] = Guid.NewGuid().ToString(),
-                    ["quality"] = "balanced"
-                };
                 list.Add(row);
             }
-            row["name"] = v[0];
-            row["height"] = string.IsNullOrWhiteSpace(v[1]) ? null : int.Parse(v[1]);
-            row["videoBitrate"] = int.Parse(v[2]);
-            row["audioBitrate"] = int.Parse(v[3]);
-            Set("exportPresets", list);
+            else
+            {
+                list[list.IndexOf(old)] = row;
+            }
+            var ids = SavedPresetIds();
+            ids.Add(id);
+            StorePresets(list, ids);
+            form.Dismiss();
         });
+        string CleanName() => string.Concat((name.Text ?? "").Trim().Normalize().EnumerateRunes().Take(80));
+        void Update()
+        {
+            var label = CleanName();
+            save.Enabled = label.Length > 0 && options.Read() is not null && !Host.Settings.Rows("exportPresets")
+                .Any(row => row.Text("id") != id && string.Equals(row.Text("name"), label, StringComparison.OrdinalIgnoreCase));
+        }
+        name.TextChanged += (_, _) => Update();
+        options.Changed += Update;
+        form.Header.AddView(save, new FrameLayout.LayoutParams(-2, -1, GravityFlags.End));
+        Update();
+        form.Show();
     }
+
+    private void StorePresets(JsonArray values, IEnumerable<string> saved) => Host.Perform("setVideoPresets", new()
+    {
+        ["value"] = values, ["savedIds"] = WorkbenchData.List(saved)
+    });
 }

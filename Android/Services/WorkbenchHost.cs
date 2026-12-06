@@ -36,6 +36,12 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     private string? pcmFile;
     private int? videoIndex;
     private int? audioIndex;
+    private int mediaStreamCount;
+    private double mediaFrameRate;
+    private string? mediaIssue;
+    private bool projectAccessNeedsRenewal;
+    private bool projectRecovered;
+    private bool projectBusy;
     private CancellationTokenSource audioWork = new();
     private CancellationTokenSource? timingWork;
     private int mediaGeneration;
@@ -45,6 +51,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     private bool disposed;
     private string? pendingAction;
     private JsonObject pendingOptions = new();
+    private ProjectMergePanel? mergePanel;
     private readonly Handler main = new(Looper.MainLooper!);
 
     internal WorkbenchHost(Activity activity, Bundle? savedInstanceState)
@@ -64,7 +71,8 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
             pendingAction = action;
             pendingOptions = JsonNode.Parse(savedInstanceState.GetString("picker.options") ?? "{}")!.AsObject();
         }
-        media = new(activity, () => (core, projectDirectory, visible?.DeepClone().AsArray(), Origin, CanvasAspect, (int?)preferences["PreviewQuality"] ?? 0), ShowError);
+        media = new(activity, () => (core, projectDirectory, visible?.DeepClone().AsArray(), mediaFile is null ? 0 : Origin, CanvasAspect,
+            (int?)preferences["PreviewQuality"] ?? 0), ShowError);
         media.SetVolume((double?)preferences["Volume"] ?? 1);
         state = EngineJson.Object(core.Query(EngineJson.Bytes(new JsonObject { ["kind"] = "state", ["directory"] = library })));
         welcome = true;
@@ -103,14 +111,14 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     public JsonObject State => state;
     public JsonObject Settings => preferences;
     public JsonArray Tasks => new(timingTasks.Concat(VideoJobStore.List(activity)).Select(n => n?.DeepClone()).ToArray());
-    public double PositionSeconds => media.Position + Origin;
-    public double DurationSeconds => Math.Max(media.Duration + Origin, (state["sceneTracks"]?.AsArray() ?? [])
+    public double PositionSeconds => mediaFile is null ? media.Position : media.Position - Origin;
+    public double DurationSeconds => Math.Max(Math.Max(10, media.Duration - Origin), (state["sceneTracks"]?.AsArray() ?? [])
         .SelectMany(track => track?["clips"]?.AsArray() ?? []).Select(clip => EngineJson.Seconds(clip?["end"])).DefaultIfEmpty(0).Max());
     public bool IsPlaying => media.Playing;
     public View Preview => media.View;
     public event Action? Changed;
 
-    public void Seek(double seconds) => media.Seek(seconds - Origin);
+    public void Seek(double seconds) => media.Seek(mediaFile is null ? Math.Clamp(seconds, 0, DurationSeconds) : seconds + Origin);
     public void TogglePlayback() => media.Toggle();
 
     private void OnJobChanged()
@@ -126,9 +134,30 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
 
     private void Decorate()
     {
+        state["windowId"] = window;
         state["welcome"] = welcome;
         state["hasRecovery"] = File.Exists(DraftFile) && (bool?)session["dirty"] == true;
         state["recentProjects"] = recent.DeepClone();
+        state["projectFileAttached"] = projectUri is not null;
+        state["projectDisplayName"] = projectUri is null ? null : Path.GetFileNameWithoutExtension(
+            recent.OfType<JsonObject>().FirstOrDefault(row => row.Text("uri") == projectUri)?.Text("name"));
+        state["projectAccessNeedsRenewal"] = projectAccessNeedsRenewal;
+        state["projectRecovered"] = projectRecovered;
+        state["projectBusy"] = projectBusy;
+        state["mediaAttached"] = mediaFile is not null;
+        state["mediaDisplayName"] = Path.GetFileName(mediaFile);
+        state["mediaDuration"] = media.Duration;
+        state["mediaFrameRate"] = mediaFrameRate;
+        state["canExportVideo"] = mediaFile is not null && videoIndex.HasValue;
+        state["exportResource"] = projectUri ?? DraftFile;
+        state["exportRecoveryResource"] = DraftFile;
+        state["canSelectMediaStreams"] = mediaFile is not null && mediaStreamCount > 1;
+        state["canAuditionSubtitle"] = mediaFile is not null && audioIndex.HasValue;
+        state["mediaIssue"] = mediaIssue is null ? null : new JsonObject
+        {
+            ["message"] = mediaIssue,
+            ["kind"] = treeUri is null && projectUri is not null ? "projectFolder" : "relink"
+        };
         state["visibleTrackIds"] = visible?.DeepClone();
         state["timingCandidates"] = candidates.DeepClone();
         state["snapBoundaries"] = snapBoundaries.DeepClone();
@@ -164,6 +193,10 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
 
     public JsonObject Query(JsonObject request)
     {
+        if ((string?)request["kind"] == "karaokePlayback")
+        {
+            return new JsonObject { ["active"] = media.AuditioningKaraoke };
+        }
         if ((string?)request["kind"] == "assetLocalPath")
         {
             var id = (string?)request["assetId"];
@@ -196,6 +229,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         session["mediaFile"] = mediaFile;
         session["visible"] = visible?.DeepClone();
         session["dirty"] = dirty;
+        session["projectAccessNeedsRenewal"] = projectAccessNeedsRenewal;
         var bytes = core.Save();
         DocumentStore.AtomicWrite(DraftFile, stream => stream.Write(bytes));
         DocumentStore.AtomicWrite(SessionFile, stream => stream.Write(EngineJson.Bytes(session)));
@@ -251,15 +285,40 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         }
     }
 
-    private void SwitchProject(Func<Task> action)
+    private void SwitchProject(Func<Task> action, bool resume = false)
     {
-        if (!dirty || welcome)
+        if (projectBusy)
         {
-            Guard(action);
             return;
         }
-        new AlertDialog.Builder(activity).SetTitle(L("切换工程"))!.SetMessage(L("放弃当前未保存的修改？"))!
-            .SetNegativeButton(L("取消"), (_, _) => { })!.SetPositiveButton(L("放弃修改"), (_, _) => Guard(action))!.Show();
+        if (resume || !(welcome ? session.Flag("dirty") && session["projectUri"] is null : dirty))
+        {
+            Guard(Run);
+        }
+        else
+        {
+            new AlertDialog.Builder(activity).SetTitle(L("放弃当前工程的未保存修改？"))!
+                .SetNegativeButton(L("取消"), (_, _) => { })!.SetPositiveButton(L("放弃修改"), (_, _) => Guard(Run))!.Show();
+        }
+
+        async Task Run()
+        {
+            if (projectBusy || disposed)
+            {
+                return;
+            }
+            projectBusy = true;
+            Refresh();
+            try
+            {
+                await action();
+            }
+            finally
+            {
+                projectBusy = false;
+                if (!disposed) { Refresh(); }
+            }
+        }
     }
 
     public void Dispose()

@@ -10,17 +10,25 @@ AegiNext 的离线字幕工作台，支持 iOS／iPadOS 26 及以上和 Android 
 
 ```bash
 git submodule update --init Shared/Vendor/AegiNext
+dotnet workload install android
+./build-core.sh
+
 ./Apple/Distribution/build.sh
 ./Apple/Distribution/build.sh --test unit
 ./Apple/Distribution/build.sh --test ui --destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.0'
 
-dotnet workload install android
 dotnet build Android/AegiNext.Mobile.Android.csproj
 ```
 
-在 Xcode 中开发前，运行 `./Apple/Distribution/build-core.sh --configuration Debug`，然后打开 `Apple/AegiNextMobile.xcodeproj`。Apple 测试结果位于 `Apple/build/TestResults/`。发布构建将 Git 锁定的桌面核心导出至隔离目录。开发联调可通过 Apple 脚本的 `--core-source` 指定桌面源码。
+根目录的 `./build-core.sh` 默认准备两端的 Debug 构建依赖。只开发一端时，可传 `--platform android` 或 `--platform ios`，使用 `--configuration Release` 可选择 Release。Android 准备共享构建输入、OpenH264 编码器和 NuGet 依赖。iOS 生成真机与模拟器的 XCFramework，完成后可打开 `Apple/AegiNextMobile.xcodeproj` 进行开发。
+
+Apple 测试结果位于 `Apple/build/TestResults/`。发布构建将 Git 锁定的桌面核心导出至隔离目录。开发联调可通过 `./Apple/Distribution/build-core.sh --core-source PATH` 指定桌面源码。
 
 两端随包分发 Koumori `2026.10.25.14` 模型及许可。构建脚本从子模块的 `Models/koumori` 或相邻训练仓库的 `aegi-next-koumori/artifacts/model` 读取八个文件，也可通过 `AEGINEXT_KOUMORI_MODEL_DIR` 指定目录。模型按固定清单校验 SHA-256。
+
+## 双端验收
+
+用户可见的功能、交互、设计或布局在同一个合并请求中完成双端更新。维护者按当前提交核对两端测试、配对截图和受影响的人工场景。运行 `python3 Shared/Tests/run-parity.py --check` 可检查场景清单，设备配置与验收命令见 [双端验收](Shared/Tests/Parity/README.md)。
 
 ## 发布与签名
 

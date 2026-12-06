@@ -56,8 +56,15 @@ internal static class WorkbenchData
 
     internal static string Clock(double value)
     {
-        var time = TimeSpan.FromMilliseconds(Math.Round(Math.Max(0, value) * 1000));
-        return time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss\.fff") : time.ToString(@"mm\:ss\.fff");
+        var seconds = double.IsFinite(value) ? Math.Clamp(value, 0, long.MaxValue / 2d / 1000) : 0;
+        var milliseconds = (long)Math.Round(seconds * 1000, MidpointRounding.AwayFromZero);
+        var hours = milliseconds / 3_600_000;
+        var minutes = milliseconds / 60_000 % 60;
+        var wholeSeconds = milliseconds / 1000 % 60;
+        var fraction = milliseconds % 1000;
+        return hours > 0
+            ? FormattableString.Invariant($"{hours:D2}:{minutes:D2}:{wholeSeconds:D2}.{fraction:D3}")
+            : FormattableString.Invariant($"{minutes:D2}:{wholeSeconds:D2}.{fraction:D3}");
     }
 
     internal static double ParseTime(string text)

@@ -24,6 +24,11 @@ internal sealed partial class WorkbenchHost
                 intent.PutExtra(Intent.ExtraTitle, create);
             }
         }
+        else if (action == "authorizeDirectory" && projectUri is { } currentProject
+            && Uri.Parse(currentProject) is { } projectDocument && DocumentsContract.IsDocumentUri(activity, projectDocument))
+        {
+            intent.PutExtra(DocumentsContract.ExtraInitialUri, projectDocument);
+        }
         intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission | ActivityFlags.GrantPersistableUriPermission);
         pendingAction = action;
         pendingOptions = options;
@@ -41,6 +46,10 @@ internal sealed partial class WorkbenchHost
         pendingOptions = new();
         if (resultCode != Result.Ok || intent is null)
         {
+            if (action == "exportSubtitles")
+            {
+                File.Delete(Path.Combine(Path.GetDirectoryName(SessionFile)!, "subtitle-export.txt"));
+            }
             return;
         }
         var uris = new List<Uri>();
@@ -78,14 +87,55 @@ internal sealed partial class WorkbenchHost
                 case "openMedia": await ChooseMedia(first); break;
                 case "importSubtitles": await ImportSubtitles(first, options); break;
                 case "importStyles": Execute(new() { ["kind"] = "importStyles", ["path"] = await Task.Run(() => documents.LocalCopy(first)) }); break;
-                case "mergeProjects": case "importImages": case "relinkImage": await ResourceEdit(action, uris, options); break;
-                case "exportSubtitles": documents.Write(first, destination => destination.Write(Encoding.UTF8.GetBytes((string)options["text"]!))); break;
+                case "mergeProjects": await ReviewProjectMerge(uris, options); break;
+                case "mergeAuthorizeFolder": mergePanel?.AddFolder?.Invoke(first); break;
+                case "importImages": case "relinkImage": await ResourceEdit(action, uris, options); break;
+                case "exportSubtitles":
+                    var exportFile = Path.Combine(Path.GetDirectoryName(SessionFile)!, "subtitle-export.txt");
+                    if (options["text"]?.GetValue<string>() is { } legacyText)
+                    {
+                        documents.Write(first, destination => destination.Write(Encoding.UTF8.GetBytes(legacyText)));
+                        break;
+                    }
+                    using (var input = File.OpenRead(exportFile))
+                    {
+                        documents.Write(first, input.CopyTo);
+                    }
+                    File.Delete(exportFile);
+                    break;
                 case "importSettings": await ImportSettings(first); break;
                 case "exportSettings": ExportSettings(first); break;
                 case "taskSave": await SaveVideo(first, options); break;
                 case "taskRelink": await RelinkJob(first, options); break;
             }
         });
+    }
+
+    private async Task ReviewProjectMerge(IReadOnlyList<Uri> uris, JsonObject options)
+    {
+        var generation = documentGeneration;
+        var panel = new ProjectMergePanel(new(activity, this));
+        mergePanel = panel;
+        try
+        {
+            var names = uris.Select(documents.Name).ToArray();
+            await panel.Show(names, folder => documents.Name(DocumentStore.TreeRoot(folder)),
+                () => Pick("mergeAuthorizeFolder", new(), folder: true), async () =>
+                {
+                    if (generation != documentGeneration || disposed)
+                    {
+                        throw new IOException("目标工程已切换。");
+                    }
+                    await ResourceEdit("mergeProjects", uris, options);
+                });
+        }
+        finally
+        {
+            if (ReferenceEquals(mergePanel, panel))
+            {
+                mergePanel = null;
+            }
+        }
     }
 
     private void ChangeDocument(MobileEngineSession next, string directory, string? uri, string? tree, bool unsaved)
@@ -106,6 +156,11 @@ internal sealed partial class WorkbenchHost
         pcmFile = null;
         videoIndex = null;
         audioIndex = null;
+        mediaStreamCount = 0;
+        mediaFrameRate = 0;
+        mediaIssue = null;
+        projectAccessNeedsRenewal = false;
+        projectRecovered = false;
         visible = null;
         candidates = [];
         snapBoundaries = new();
@@ -124,7 +179,7 @@ internal sealed partial class WorkbenchHost
         Refresh();
     }
 
-    private async Task OpenDocument(Uri uri, bool useCachedCopy = false)
+    private async Task OpenDocument(Uri uri, bool useCachedCopy = false, double restorePosition = 0)
     {
         var previous = recent.FirstOrDefault(row => (string?)row?["uri"] == uri.ToString());
         var previousName = (string?)previous?["name"];
@@ -147,7 +202,8 @@ internal sealed partial class WorkbenchHost
         {
             var bytes = await File.ReadAllBytesAsync(path);
             next.Open(bytes);
-            var savedTree = cached ? null : (string?)previous?["tree"] ?? documents.ParentGrant(uri, Path.GetFileName(path))?.ToString();
+            var savedTree = cached ? null : (string?)previous?["tree"]
+                ?? await Task.Run(() => documents.ParentGrant(uri, Path.GetFileName(path))?.ToString());
             if (savedTree is not null)
             {
                 try
@@ -169,10 +225,11 @@ internal sealed partial class WorkbenchHost
             }
             throw;
         }
+        projectAccessNeedsRenewal = cached;
         AddRecent(uri, Path.GetFileName(path));
         SaveDraft();
         Refresh();
-        await RestoreMedia(null, 0);
+        await RestoreMedia(null, restorePosition);
         if (cached)
         {
             if (await Confirm("重新授权工程", "已打开上次保存的工程副本。现在选择原文件以恢复写入权限？"))
@@ -195,6 +252,8 @@ internal sealed partial class WorkbenchHost
         var lastTime = (double?)session["position"] ?? 0;
         ChangeDocument(next, (string?)session["directory"] ?? projectDirectory, (string?)session["projectUri"], (string?)session["treeUri"], (bool?)session["dirty"] ?? true);
         visible = session["visible"]?.DeepClone().AsArray();
+        projectAccessNeedsRenewal = (bool?)session["projectAccessNeedsRenewal"] == true;
+        projectRecovered = dirty;
         Refresh();
         Guard(() => RestoreMedia(lastMedia, lastTime));
     }
@@ -202,8 +261,23 @@ internal sealed partial class WorkbenchHost
     private void AddRecent(Uri uri, string? name = null)
     {
         var uriText = uri.ToString();
+        var previous = recent.FirstOrDefault(row => (string?)row?["uri"] == uriText);
+        var directoryName = (string?)previous?["directoryName"];
+        if (treeUri is not null)
+        {
+            try
+            {
+                directoryName = documents.Name(DocumentStore.TreeRoot(Uri.Parse(treeUri)!));
+            }
+            catch (Exception error) when (error is Java.Lang.SecurityException or Java.IO.FileNotFoundException or IOException)
+            {
+            }
+        }
         RemoveRecent(uriText!, false);
-        recent.Insert(0, new JsonObject { ["name"] = name ?? documents.Name(uri), ["uri"] = uriText, ["tree"] = treeUri });
+        recent.Insert(0, new JsonObject
+        {
+            ["name"] = name ?? documents.Name(uri), ["uri"] = uriText, ["tree"] = treeUri, ["directoryName"] = directoryName
+        });
         while (recent.Count > 20)
         {
             recent.RemoveAt(recent.Count - 1);
@@ -237,6 +311,7 @@ internal sealed partial class WorkbenchHost
             throw new IOException("请选择当前工程的原文件。");
         }
         projectUri = document.ToString();
+        projectAccessNeedsRenewal = false;
         AddRecent(document);
         SaveDraft();
         Refresh();
@@ -249,14 +324,21 @@ internal sealed partial class WorkbenchHost
             throw new IOException("请先保存或打开工程文件。");
         }
         var document = Uri.Parse(projectUri)!;
-        var child = documents.Child(folder, DocumentStore.TreeRoot(folder), documents.Name(document));
-        if (child is null || child.Authority != document.Authority ||
-            DocumentsContract.IsDocumentUri(activity, document) && DocumentsContract.GetDocumentId(child) != DocumentsContract.GetDocumentId(document))
-        {
-            throw new IOException("请选择当前工程文件所在的目录。");
-        }
+        var generation = documentGeneration;
+        var directory = projectDirectory;
         var bytes = core.Save();
-        await Task.Run(() => documents.PullResources(folder, projectDirectory, bytes));
+        await Task.Run(() =>
+        {
+            if (documents.ProjectInFolder(folder, document, documents.Name(document)) is null)
+            {
+                throw new IOException("请选择当前工程文件所在的文件夹。");
+            }
+            documents.PullResources(folder, directory, bytes);
+        });
+        if (generation != documentGeneration || disposed)
+        {
+            return;
+        }
         treeUri = folder.ToString();
         AddRecent(document);
         SaveDraft();
@@ -271,7 +353,21 @@ internal sealed partial class WorkbenchHost
             Pick("saveProjectAs", new(), folder: true);
             return;
         }
+        if (projectAccessNeedsRenewal)
+        {
+            Pick("reauthorizeProject", new());
+            return;
+        }
         var uri = Uri.Parse(projectUri)!;
+        if (activity.CheckUriPermission(uri, Android.OS.Process.MyPid(), Android.OS.Process.MyUid(), ActivityFlags.GrantWriteUriPermission)
+            != global::Android.Content.PM.Permission.Granted)
+        {
+            projectAccessNeedsRenewal = true;
+            SaveDraft();
+            Refresh();
+            Pick("reauthorizeProject", new());
+            return;
+        }
         var path = Path.Combine(projectDirectory, documents.Name(uri));
         var updated = core.OverwriteDocument(path, bytes =>
         {
@@ -290,6 +386,7 @@ internal sealed partial class WorkbenchHost
         });
         state = EngineJson.Object(updated);
         dirty = false;
+        projectRecovered = false;
         SaveDraft();
         Refresh();
     }
@@ -321,8 +418,9 @@ internal sealed partial class WorkbenchHost
 
     private async Task SaveAs(Uri tree)
     {
+        var generation = documentGeneration;
         var name = await Prompt("另存为", "工程文件名", projectUri is null ? L("字幕工程") + ".aeginext" : documents.Name(Uri.Parse(projectUri)!));
-        if (string.IsNullOrWhiteSpace(name))
+        if (string.IsNullOrWhiteSpace(name) || generation != documentGeneration || disposed)
         {
             return;
         }
@@ -365,6 +463,8 @@ internal sealed partial class WorkbenchHost
         projectUri = target.ToString();
         treeUri = tree.ToString();
         dirty = false;
+        projectRecovered = false;
+        projectAccessNeedsRenewal = false;
         AddRecent(target);
         SaveDraft();
         Refresh();

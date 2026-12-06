@@ -84,6 +84,21 @@ enum MobileShortcut: Int, CaseIterable, Identifiable {
         }
     }
 
+    var defaultCompatibilityGestures: [String] {
+        switch self {
+        case .undo: ["Control+Z"]
+        case .redo: ["Control+Y", "Control+Shift+Z"]
+        default: []
+        }
+    }
+
+    var isSubtitlePanelAction: Bool {
+        switch self {
+        case .addSubtitle, .deleteSubtitle, .splitSubtitle, .mergeSubtitle, .subtitleDetails: true
+        default: false
+        }
+    }
+
     static func parse(_ gesture: String) -> (key: KeyEquivalent, modifiers: EventModifiers)? {
         guard let binding = MobileShortcutGesture(gesture) else { return nil }
         return (binding.key, binding.modifiers)
@@ -119,11 +134,29 @@ extension MobileSettings {
         set("ShortcutBindings", .array(rows))
     }
 
-    var hasBackspaceShortcut: Bool {
-        shortcutRows.contains {
-            let key = $0["Gesture"]?.text?.trimmingCharacters(in: .whitespaces).lowercased()
-            return key == "back" || key == "backspace"
-        }
+    func workbenchShortcutBindings(for commands: [MobileShortcut]) -> [MobileShortcut: [MobileShortcutKey]] {
+        let configured = Dictionary(uniqueKeysWithValues: MobileShortcut.allCases.compactMap { command in
+            MobileShortcutKey(shortcut(command)).map { (command, $0) }
+        })
+        return Dictionary(uniqueKeysWithValues: commands.compactMap { command in
+            guard let primary = configured[command] else { return nil }
+            var keys = [primary]
+            if primary == MobileShortcutKey(command.defaultGesture) {
+                keys += command.defaultCompatibilityGestures.compactMap(MobileShortcutKey.init)
+                    .filter { !configured.values.contains($0) }
+            }
+            if command == .deleteSubtitle, let backspace = alternateClipBackspace {
+                keys.append(backspace)
+            }
+            return (command, keys)
+        })
+    }
+
+    var alternateClipBackspace: MobileShortcutKey? {
+        guard MobileShortcutKey(shortcut(.deleteSubtitle)) == MobileShortcutKey("Delete"),
+              let backspace = MobileShortcutKey("Back"),
+              !MobileShortcut.allCases.contains(where: { MobileShortcutKey(shortcut($0)) == backspace }) else { return nil }
+        return backspace
     }
 
     static let defaultShortcutRows: [SettingsJSON] = {
@@ -133,15 +166,4 @@ extension MobileSettings {
         }
         return MobileShortcut.allCases.map { .object(["Command": .number(Double($0.rawValue)), "Gesture": .string($0.defaultGesture)]) }
     }()
-}
-
-extension View {
-    @ViewBuilder
-    func mobileShortcut(_ command: MobileShortcut, enabled: Bool = true) -> some View {
-        if enabled, let binding = MobileShortcut.parse(MobileSettings.shared.shortcut(command)) {
-            keyboardShortcut(binding.key, modifiers: binding.modifiers)
-        } else {
-            self
-        }
-    }
 }

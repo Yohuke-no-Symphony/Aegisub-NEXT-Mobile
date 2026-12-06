@@ -38,5 +38,6 @@ internal interface IWorkbenchHost
     void TogglePlayback();
     JsonObject Execute(JsonObject command);
     JsonObject Query(JsonObject request);
+    Task<string> ReadVideoTimingIndex(CancellationToken token);
     void Perform(string action, JsonObject? options = null);
 }

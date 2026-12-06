@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="export_video_start" />
+    <item type="id" name="media_relink_confirm" />
+    <item type="id" name="merge_sheet" />
+    <item type="id" name="merge_close" />
+    <item type="id" name="merge_confirm" />
+    <item type="id" name="subtitle_import_sheet" />
+    <item type="id" name="subtitle_import_close" />
+    <item type="id" name="subtitle_import_commit" />
+</resources>

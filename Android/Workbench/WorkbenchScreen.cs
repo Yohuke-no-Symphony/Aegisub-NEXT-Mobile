@@ -9,7 +9,6 @@ namespace AegiNext.Mobile.AndroidApp;
 
 internal sealed class WorkbenchScreen : IDisposable
 {
-    private static readonly string[] compactTabs = ["timeline", "subtitles", "styles", "effects", "more"];
     internal static readonly IReadOnlyDictionary<string, string> Names = new Dictionary<string, string>
     {
         ["preview"] = "视频预览",
@@ -38,6 +37,8 @@ internal sealed class WorkbenchScreen : IDisposable
     private bool disposed;
     private int lastWidth;
     private int lastHeight;
+    private View? welcomePage;
+    private string welcomeAppearance = "";
     internal WorkbenchUi Ui
     {
         get;
@@ -49,6 +50,8 @@ internal sealed class WorkbenchScreen : IDisposable
     }
     private readonly FrameLayout content;
     private readonly FrameLayout mediaSurface;
+    private readonly FrameLayout previewMessages;
+    private readonly FrameLayout busyOverlay;
     private View? previewAnchor;
     internal string? SelectedLayer
     {
@@ -74,32 +77,66 @@ internal sealed class WorkbenchScreen : IDisposable
         Ui = new(activity, host);
         Root = new(activity);
         preferences = activity.GetSharedPreferences("workbench-layouts", FileCreationMode.Private)!;
-        prefix = "window." + activity.TaskId + ".";
-        tab = preferences.GetString(prefix + "tab", "timeline") ?? "timeline";
-        dock = LoadDock(preferences.GetString(prefix + "dock", null));
+        var legacyPrefix = "window." + activity.TaskId + ".";
+        prefix = "window." + host.State.Text("windowId", activity.TaskId.ToString()) + ".";
+        var savedTab = preferences.GetString(prefix + "tab", null) ?? preferences.GetString(legacyPrefix + "tab", null);
+        tab = savedTab is not null && WorkbenchDesign.PhonePanels.Contains(savedTab) ? savedTab : "timeline";
+        var savedDock = preferences.GetString(prefix + "dock", null) ?? preferences.GetString(legacyPrefix + "dock", null);
+        dock = LoadDock(savedDock);
+        if (prefix != legacyPrefix && (savedTab is not null || savedDock is not null))
+        {
+            preferences.Edit()!.PutString(prefix + "tab", tab)!.PutString(prefix + "dock", dock.Save().ToJsonString())!.Apply();
+        }
         editors = new(this);
         settings = new(this);
         toolbar = new(this);
         timeline = new(this);
         SceneSurface = new(this);
-        content = new FrameLayout(activity);
-        mediaSurface = new FrameLayout(activity) { Visibility = ViewStates.Invisible };
+        content = Ui.Identify(new FrameLayout(activity)
+        {
+            ImportantForAccessibility = ImportantForAccessibility.Yes
+        }, "workbench_screen");
+        mediaSurface = Ui.Identify(new FrameLayout(activity)
+        {
+            Visibility = ViewStates.Invisible,
+            ContentDescription = Ui.L("视频预览"),
+            ImportantForAccessibility = ImportantForAccessibility.Yes
+        }, "workbench_preview");
         mediaSurface.AddView(host.Preview, -1, -1);
         mediaSurface.AddView(SceneSurface, -1, -1);
+        previewMessages = new FrameLayout(activity);
+        mediaSurface.AddView(previewMessages, -1, -1);
         Root.AddView(content, -1, -1);
         Root.AddView(mediaSurface, new FrameLayout.LayoutParams(1, 1));
+        busyOverlay = new FrameLayout(activity)
+        {
+            Clickable = true,
+            Focusable = true,
+            Visibility = ViewStates.Gone
+        };
+        var progress = new ProgressBar(activity) { Indeterminate = true };
+        busyOverlay.AddView(progress, new FrameLayout.LayoutParams(Ui.Unit(36), Ui.Unit(36), GravityFlags.Center));
+        Root.AddView(busyOverlay, -1, -1);
         Root.LayoutChange += (_, e) =>
         {
             var width = e.Right - e.Left;
             var height = e.Bottom - e.Top;
             if (width > 0 && height > 0 && (width != lastWidth || height != lastHeight))
             {
+                var widthChanged = width != lastWidth;
                 lastWidth = width;
                 lastHeight = height;
-                RequestRender();
+                if (widthChanged)
+                {
+                    RequestRender();
+                }
+                else
+                {
+                    RequestViewportRender();
+                }
             }
         };
-        Root.SetOnApplyWindowInsetsListener(new WorkbenchInsets());
+        Root.SetOnApplyWindowInsetsListener(new WorkbenchInsets(RequestViewportRender));
         host.Changed += RequestRender;
     }
 
@@ -121,10 +158,16 @@ internal sealed class WorkbenchScreen : IDisposable
 
     internal void SetTab(string value)
     {
+        if (tab == "subtitles" && value != tab)
+        {
+            FlushSubtitleDrafts();
+        }
         tab = value;
         preferences.Edit()!.PutString(prefix + "tab", tab)!.Apply();
         Render();
     }
+
+    internal void FlushSubtitleDrafts() => editors.FlushSubtitleDrafts();
 
     internal void Select(JsonObject clip, bool move = false)
     {
@@ -160,6 +203,15 @@ internal sealed class WorkbenchScreen : IDisposable
         });
     }
 
+    private void RequestViewportRender()
+    {
+        if (Root.FindFocus() is EditText)
+        {
+            return;
+        }
+        RequestRender();
+    }
+
     internal void Render()
     {
         if (disposed)
@@ -167,6 +219,12 @@ internal sealed class WorkbenchScreen : IDisposable
             return;
         }
         var state = Host.State;
+        var busy = state.Flag("projectBusy");
+        busyOverlay.Visibility = busy ? ViewStates.Visible : ViewStates.Gone;
+        busyOverlay.SetBackgroundColor(WorkbenchUi.WithOpacity(Ui.Canvas, 0.26f));
+        busyOverlay.ContentDescription = Ui.L("正在准备工程");
+        content.ImportantForAccessibility = busy ? ImportantForAccessibility.NoHideDescendants : ImportantForAccessibility.Yes;
+        mediaSurface.ImportantForAccessibility = busy ? ImportantForAccessibility.NoHideDescendants : ImportantForAccessibility.Yes;
         if (projectId != state.Text("id"))
         {
             projectId = state.Text("id");
@@ -177,42 +235,59 @@ internal sealed class WorkbenchScreen : IDisposable
             timeline.ResetViewport();
         }
         SelectedTrack ??= state.Rows("tracks").FirstOrDefault()?.Text("id");
-        content.RemoveAllViews();
-        previewAnchor = null;
         Root.SetBackgroundColor(Ui.Canvas);
         if (state.Flag("welcome"))
         {
             mediaSurface.Visibility = ViewStates.Invisible;
-            content.AddView(toolbar.Welcome());
+            previewAnchor = null;
+            var landscapePhone = Ui.Activity.Resources?.Configuration is
+                { SmallestScreenWidthDp: < 600, Orientation: Android.Content.Res.Orientation.Landscape };
+            var appearance = $"{Ui.Dark}:{Ui.Accent.ToArgb()}:{Host.Settings.Text("Language", "system")}:{landscapePhone}";
+            if (welcomePage is null || welcomeAppearance != appearance)
+            {
+                content.RemoveAllViews();
+                welcomePage = toolbar.Welcome(landscapePhone);
+                content.AddView(welcomePage);
+                welcomeAppearance = appearance;
+            }
+            toolbar.RefreshWelcome();
             return;
         }
+        welcomePage = null;
+        toolbar.CloseWelcome();
+        content.RemoveAllViews();
+        previewAnchor = null;
         var column = Ui.Stack();
         content.AddView(column);
         var density = Ui.Activity.Resources!.DisplayMetrics!.Density;
         var width = (Root.Width - Root.PaddingLeft - Root.PaddingRight) / density;
         var height = (Root.Height - Root.PaddingTop - Root.PaddingBottom) / density;
-        compact = Ui.Activity.Resources.Configuration!.SmallestScreenWidthDp < 600 || width < 670 || height < 390;
-        column.AddView(toolbar.Header(compact), new LinearLayout.LayoutParams(-1, Ui.Unit(55)));
+        compact = Ui.Activity.Resources.Configuration!.SmallestScreenWidthDp < 600 ||
+            width < WorkbenchDesign.Metric("compactWidth") || height < WorkbenchDesign.Metric("compactHeight");
+        column.AddView(toolbar.Header(compact), -1, -2);
+        column.AddView(Ui.Separator(), -1, 1);
         if (compact)
         {
-            var previewHeight = Math.Max(112, Math.Min(width * 0.58 + 43, height * 0.38));
-            column.AddView(Panel("preview"), -1, Ui.Unit((float)previewHeight));
-            column.AddView(Panel(tab), WorkbenchUi.Grow());
-            var tabs = Ui.Stack(true);
-            tabs.SetBackgroundColor(Ui.Inset);
-            foreach (var item in compactTabs)
-            {
-                var button = Ui.Button(Names[item], () => SetTab(item), tab == item);
-                button.TextSize = 12;
-                button.SetPadding(0, 0, 0, 0);
-                tabs.AddView(button, WorkbenchUi.Grow(true));
-            }
-            column.AddView(tabs, -1, Ui.Unit(48));
+            var previewHeight = Math.Max(WorkbenchDesign.Metric("previewMinimumHeight"),
+                Math.Min(width * WorkbenchDesign.Metric("previewWidthRatio") + WorkbenchDesign.Metric("previewWidthOffset"),
+                    height * WorkbenchDesign.Metric("previewHeightRatio")));
+            column.AddView(toolbar.Preview(true), -1, Ui.Unit(previewHeight));
+            column.AddView(Ui.Separator(), -1, 1);
+            var inset = Ui.Unit(WorkbenchDesign.Metric("phonePanelInset"));
+            var panel = new FrameLayout(Ui.Activity);
+            panel.SetPadding(inset, inset, inset, inset);
+            panel.SetBackgroundColor(Ui.Panel);
+            panel.AddView(Panel(tab), -1, -1);
+            column.AddView(panel, WorkbenchUi.Grow());
+            column.AddView(Ui.Separator(), -1, 1);
+            column.AddView(PhoneTabs(), -1, -2);
         }
         else
         {
-            var area = RenderDock(dock);
-            area.SetPadding(Ui.Unit(6), Ui.Unit(6), Ui.Unit(6), Ui.Unit(6));
+            var outer = Ui.Unit(WorkbenchDesign.Metric("dockOuterInset"));
+            var area = new FrameLayout(Ui.Activity);
+            area.SetPadding(outer, outer, outer, outer);
+            area.AddView(RenderDock(dock), -1, -1);
             column.AddView(area, WorkbenchUi.Grow());
         }
         if (previewAnchor == null)
@@ -221,9 +296,61 @@ internal sealed class WorkbenchScreen : IDisposable
         }
     }
 
-    internal View PreviewAnchor()
+    private View PhoneTabs()
     {
+        var tabs = Ui.Stack(true);
+        tabs.SetBackgroundColor(Ui.Inset);
+        var side = Ui.Unit(WorkbenchDesign.Metric("phoneTabInset"));
+        var vertical = Ui.Unit(WorkbenchDesign.Metric("phoneTabVerticalInset"));
+        var spacing = Ui.Unit(WorkbenchDesign.Metric("phoneTabSpacing"));
+        tabs.SetPadding(side, vertical, side, vertical);
+        foreach (var item in WorkbenchDesign.PhonePanels)
+        {
+            var isSelected = tab == item;
+            var foreground = isSelected ? Ui.Accent : Ui.Secondary;
+            var title = Ui.L(Names[item]);
+            var button = Ui.Identify(Ui.Stack(), "phone_" + item);
+            button.SetGravity(GravityFlags.Center);
+            button.Focusable = true;
+            button.Selected = isSelected;
+            button.ContentDescription = title;
+            button.Click += (_, _) => SetTab(item);
+            if (isSelected)
+            {
+                button.Background = Ui.Background(WorkbenchUi.WithOpacity(Ui.Accent,
+                    WorkbenchDesign.Metric("phoneTabSelectedOpacity")), WorkbenchDesign.Metric("phoneTabRadius"));
+            }
+            var icon = Ui.Icon(item, foreground, WorkbenchDesign.Metric("phoneTabIconSize"));
+            var iconHeight = Ui.Unit(WorkbenchDesign.Metric("phoneTabIconHeight"));
+            button.AddView(icon, iconHeight, iconHeight);
+            var caption = Ui.Label(title, 11);
+            caption.SetPadding(0, 0, 0, 0);
+            caption.SetIncludeFontPadding(false);
+            caption.SetSingleLine();
+            caption.SetTextColor(foreground);
+            caption.ImportantForAccessibility = ImportantForAccessibility.No;
+            button.AddView(caption, new LinearLayout.LayoutParams(-2, -2) { TopMargin = spacing });
+            tabs.AddView(button, new LinearLayout.LayoutParams(0, Ui.Unit(WorkbenchDesign.Metric("phoneTabMinimumHeight")), 1)
+            {
+                LeftMargin = item == WorkbenchDesign.PhonePanels[0] ? 0 : spacing
+            });
+        }
+        return tabs;
+    }
+
+    internal View PreviewAnchor(View? empty, View? issue)
+    {
+        previewMessages.RemoveAllViews();
+        if (empty is not null)
+        {
+            previewMessages.AddView(empty, new FrameLayout.LayoutParams(-1, -2, GravityFlags.Center));
+        }
+        if (issue is not null)
+        {
+            previewMessages.AddView(issue, new FrameLayout.LayoutParams(-1, -2, GravityFlags.Bottom));
+        }
         var anchor = new View(Ui.Activity);
+        anchor.SetBackgroundColor(Color.Black);
         previewAnchor = anchor;
         void Position()
         {
@@ -257,40 +384,29 @@ internal sealed class WorkbenchScreen : IDisposable
         if (node.IsGroup)
         {
             var area = Ui.Stack();
-            area.Background = Ui.Background(Ui.Panel);
-            var tabs = Ui.Stack(true);
-            foreach (var panel in node.Panels)
+            var radius = WorkbenchDesign.Metric("dockCornerRadius");
+            area.Background = Ui.Background(Ui.Panel, radius);
+            area.Foreground = Ui.Background(Color.Transparent, radius, true);
+            area.ClipToOutline = true;
+            if (node.Panels.Count > 1)
             {
-                var button = Ui.Button(Names[panel], () =>
+                var tabs = Ui.Stack(true);
+                foreach (var panel in node.Panels)
                 {
-                    node.Active = panel;
-                    SaveDock();
-                    Render();
-                }, node.Active == panel);
-                button.LongClick += (_, _) => DockOptions(panel, node);
-                var startX = 0f;
-                var startY = 0f;
-                button.Touch += (_, e) =>
-                {
-                    var motion = e.Event!;
-                    if (motion.ActionMasked == MotionEventActions.Down)
-                    {
-                        startX = motion.RawX;
-                        startY = motion.RawY;
-                    }
-                    if (motion.ActionMasked == MotionEventActions.Move &&
-                        (Math.Abs(motion.RawX - startX) > Ui.Unit(12) || Math.Abs(motion.RawY - startY) > Ui.Unit(12)))
-                    {
-                        var data = ClipData.NewPlainText("AegiNext dock panel", panel);
-                        e.Handled = button.StartDragAndDrop(data, new View.DragShadowBuilder(button), new Java.Lang.String(panel), 0);
-                        return;
-                    }
-                    e.Handled = false;
-                };
-                tabs.AddView(button);
+                    tabs.AddView(DockTab(node, panel), -2, -1);
+                }
+                var strip = Ui.Strip(tabs);
+                strip.SetBackgroundColor(Ui.Inset);
+                area.AddView(strip, -1, Ui.Unit(WorkbenchDesign.Metric("dockTabHeight")));
+                area.AddView(Ui.Separator(), -1, 1);
             }
-            area.AddView(Ui.Strip(tabs), -1, Ui.Unit(38));
-            area.AddView(Panel(node.Active), WorkbenchUi.Grow());
+            var panelView = Panel(node.Active);
+            panelView.LongClick += (_, e) =>
+            {
+                e.Handled = true;
+                DockOptions(node.Active, node);
+            };
+            area.AddView(panelView, WorkbenchUi.Grow());
             area.Drag += (_, e) =>
             {
                 var drag = e.Event!;
@@ -304,17 +420,79 @@ internal sealed class WorkbenchScreen : IDisposable
                 {
                     return;
                 }
-                var x = drag.GetX() / Math.Max(1, area.Width);
-                var y = drag.GetY() / Math.Max(1, area.Height);
-                var edge = Math.Min(x, 1 - x) < Math.Min(y, 1 - y) ?
-                    (x < 0.22 ? "left" : x > 0.78 ? "right" : "tab") :
-                    (y < 0.22 ? "top" : y > 0.78 ? "bottom" : "tab");
-                dock = dock.Dock(data.ToString(), node, edge);
+                dock = dock.Dock(data.ToString(), node, "tab");
                 SaveDock();
                 RequestRender();
             };
             return area;
         }
+        return RenderSplit(node);
+    }
+
+    private View DockTab(DockLayout node, string panel)
+    {
+        var selected = node.Active == panel;
+        var foreground = selected ? Ui.Accent : Ui.Secondary;
+        var button = Ui.Identify(new FrameLayout(Ui.Activity), "dock_" + panel);
+        var row = Ui.Stack(true);
+        row.SetGravity(GravityFlags.Center);
+        row.SetPadding(Ui.Unit(13), 0, Ui.Unit(13), 0);
+        row.AddView(Ui.Icon(panel, foreground, 16), Ui.Unit(17), -1);
+        var title = Ui.Label(Ui.L(Names[panel]), 15, true);
+        title.SetPadding(Ui.Unit(6), 0, 0, 0);
+        title.SetTextColor(foreground);
+        title.SetSingleLine();
+        title.ImportantForAccessibility = ImportantForAccessibility.No;
+        row.AddView(title, -2, -1);
+        button.AddView(row, -2, -1);
+        if (selected)
+        {
+            var underline = new View(Ui.Activity);
+            underline.SetBackgroundColor(Ui.Accent);
+            button.AddView(underline, new FrameLayout.LayoutParams(-1,
+                Ui.Unit(WorkbenchDesign.Metric("dockTabUnderlineHeight")), GravityFlags.Bottom));
+        }
+        button.ContentDescription = Ui.L(Names[panel]);
+        button.Focusable = true;
+        button.Selected = selected;
+        button.Click += (_, _) =>
+        {
+            if (node.Active == "subtitles" && panel != node.Active)
+            {
+                FlushSubtitleDrafts();
+            }
+            node.Active = panel;
+            SaveDock();
+            Render();
+        };
+        button.LongClick += (_, e) =>
+        {
+            e.Handled = true;
+            DockOptions(panel, node);
+        };
+        var startX = 0f;
+        var startY = 0f;
+        button.Touch += (_, e) =>
+        {
+            e.Handled = false;
+            var motion = e.Event!;
+            if (motion.ActionMasked == MotionEventActions.Down)
+            {
+                startX = motion.RawX;
+                startY = motion.RawY;
+            }
+            if (motion.ActionMasked == MotionEventActions.Move &&
+                (Math.Abs(motion.RawX - startX) > Ui.Unit(12) || Math.Abs(motion.RawY - startY) > Ui.Unit(12)))
+            {
+                var data = ClipData.NewPlainText("AegiNext dock panel", panel);
+                e.Handled = button.StartDragAndDrop(data, new View.DragShadowBuilder(button), new Java.Lang.String(panel), 0);
+            }
+        };
+        return button;
+    }
+
+    private View RenderSplit(DockLayout node)
+    {
         var split = Ui.Stack(node.Horizontal);
         var first = WorkbenchUi.Grow(node.Horizontal);
         var second = WorkbenchUi.Grow(node.Horizontal);
@@ -323,35 +501,89 @@ internal sealed class WorkbenchScreen : IDisposable
         var a = RenderDock(node.First!);
         var b = RenderDock(node.Second!);
         split.AddView(a, first);
-        var divider = new View(Ui.Activity);
-        divider.SetBackgroundColor(Ui.Line);
-        split.AddView(divider, node.Horizontal ? Ui.Unit(8) : -1, node.Horizontal ? -1 : Ui.Unit(8));
+        var dividerSize = Ui.Unit(WorkbenchDesign.Metric("dockDividerSize"));
+        var divider = new FrameLayout(Ui.Activity)
+        {
+            ContentDescription = Ui.L("调整分隔条"),
+            Focusable = true
+        };
+        var grip = new View(Ui.Activity) { Background = Ui.Background(Ui.Line, 2) };
+        divider.AddView(grip, new FrameLayout.LayoutParams(
+            Ui.Unit(node.Horizontal ? 3 : 34), Ui.Unit(node.Horizontal ? 34 : 3), GravityFlags.Center));
+        split.AddView(divider, node.Horizontal ? dividerSize : -1, node.Horizontal ? -1 : dividerSize);
         split.AddView(b, second);
         var origin = 0f;
-        var ratio = 0f;
+        var initialPosition = 0f;
+        var displayedRatio = node.Ratio;
+        var available = 0f;
+        var minimum = 0f;
+        void Show(float position)
+        {
+            if (available <= 0)
+            {
+                return;
+            }
+            displayedRatio = Math.Clamp(position, minimum, available - minimum) / available;
+            if (Math.Abs(first.Weight - displayedRatio) > 0.0001f)
+            {
+                first.Weight = displayedRatio;
+                second.Weight = 1 - displayedRatio;
+                a.LayoutParameters = first;
+                b.LayoutParameters = second;
+            }
+        }
+        void Commit()
+        {
+            node.Ratio = Math.Clamp(displayedRatio, 0.15f, 0.85f);
+            SaveDock();
+        }
+        split.LayoutChange += (_, _) =>
+        {
+            var next = Math.Max(0, (node.Horizontal ? split.Width : split.Height) - dividerSize);
+            if (available != next)
+            {
+                available = next;
+                minimum = Math.Min(Ui.Unit(WorkbenchDesign.Metric(node.Horizontal ? "dockMinimumWidth" : "dockMinimumHeight")),
+                    available * WorkbenchDesign.Metric("dockMinimumRatio"));
+                Show(available * node.Ratio);
+            }
+        };
         divider.Touch += (_, e) =>
         {
             var ev = e.Event!;
             var xy = node.Horizontal ? ev.RawX : ev.RawY;
-            if (ev.ActionMasked == MotionEventActions.Down)
+            switch (ev.ActionMasked)
             {
-                origin = xy;
-                ratio = node.Ratio;
-            }
-            if (ev.ActionMasked == MotionEventActions.Move)
-            {
-                var dimension = node.Horizontal ? split.Width : split.Height;
-                node.Ratio = Math.Clamp(ratio + (xy - origin) / Math.Max(1, dimension), 0.15f, 0.85f);
-                first.Weight = node.Ratio;
-                second.Weight = 1 - node.Ratio;
-                a.LayoutParameters = first;
-                b.LayoutParameters = second;
-            }
-            if (ev.ActionMasked == MotionEventActions.Up)
-            {
-                SaveDock();
+                case MotionEventActions.Down:
+                    origin = xy;
+                    initialPosition = displayedRatio * available;
+                    grip.Background = Ui.Background(Ui.Accent, 2);
+                    break;
+                case MotionEventActions.Move:
+                    Show(initialPosition + xy - origin);
+                    break;
+                case MotionEventActions.Up:
+                    Show(initialPosition + xy - origin);
+                    Commit();
+                    grip.Background = Ui.Background(Ui.Line, 2);
+                    break;
+                case MotionEventActions.Cancel:
+                    Show(available * node.Ratio);
+                    grip.Background = Ui.Background(Ui.Line, 2);
+                    break;
             }
             e.Handled = true;
+        };
+        divider.KeyPress += (_, e) =>
+        {
+            var increase = node.Horizontal ? Keycode.DpadRight : Keycode.DpadDown;
+            var decrease = node.Horizontal ? Keycode.DpadLeft : Keycode.DpadUp;
+            if (e.Event?.Action == KeyEventActions.Down && (e.KeyCode == increase || e.KeyCode == decrease))
+            {
+                Show((displayedRatio + (e.KeyCode == increase ? 0.05f : -0.05f)) * available);
+                Commit();
+                e.Handled = true;
+            }
         };
         return split;
     }
@@ -359,15 +591,9 @@ internal sealed class WorkbenchScreen : IDisposable
     private void DockOptions(string panel, DockLayout source)
     {
         var choices = new List<(string, Action)>();
-        foreach (var group in dock.Groups().Where(group => group != source || group.Panels.Count > 1))
+        foreach (var group in dock.Groups().Where(group => group != source))
         {
-            choices.Add((Ui.L(Names[group.Active]), () => Ui.Choose("布局", new[] { ("标签", "tab"), ("左侧", "left"), ("右侧", "right"), ("上方", "top"), ("下方", "bottom") }
-                .Select(pair => (pair.Item1, (Action)(() =>
-                {
-                    dock = dock.Dock(panel, group, pair.Item2);
-                    SaveDock();
-                    Render();
-                }))))));
+            choices.Add((Names[group.Active], () => Ui.Choose(Names[group.Active], Positions(panel, group))));
         }
         if (dock.Groups().Sum(group => group.Panels.Count) > 1)
         {
@@ -384,49 +610,133 @@ internal sealed class WorkbenchScreen : IDisposable
 
     internal void Layouts()
     {
-        var choices = new List<(string, Action)>
+        var form = new WorkbenchForm(Ui, "工作台布局", "layouts", "完成");
+        form.Header.RemoveView(form.CloseButton);
+        form.Header.AddView(form.CloseButton, new FrameLayout.LayoutParams(-2, -1, GravityFlags.End));
+
+        var builtIn = form.Section("内置布局");
+        form.AddRow(builtIn, toolbar.ActionRow("标准", "layouts", () => Apply(DockLayout.Standard())));
+        form.AddRow(builtIn, toolbar.ActionRow("打轴", "timeline", () => Apply(DockLayout.Timing())));
+        form.AddRow(builtIn, toolbar.ActionRow("特效", "effects", () => Apply(DockLayout.Effects())));
+
+        var personal = form.Section("个人布局");
+        var input = new EditText(Ui.Activity) { Hint = Ui.L("布局名称"), TextSize = 15 };
+        input.SetSingleLine();
+        input.SetPadding(Ui.Unit(12), 0, Ui.Unit(4), 0);
+        input.SetBackgroundColor(Color.Transparent);
+        var saveRow = Ui.Stack(true);
+        saveRow.SetGravity(GravityFlags.CenterVertical);
+        saveRow.AddView(input, WorkbenchUi.Grow(true));
+        var save = Ui.Button("保存当前布局", () =>
         {
-            ("标准布局", () =>
+            var name = input.Text?.Trim();
+            if (!string.IsNullOrEmpty(name))
             {
-                dock = DockLayout.Standard();
-                SaveDock();
-                Render();
-            }),
-            ("保存布局", () => Ui.Prompt("布局名称", "", name =>
-            {
-                if (string.IsNullOrWhiteSpace(name))
+                var order = SavedLayouts();
+                if (!order.Contains(name))
                 {
-                    return;
+                    order.Add(name);
                 }
-                preferences.Edit()!.PutString("preset." + name.Trim(), dock.Save().ToJsonString())!.Apply();
-            }))
-        };
-        var visible = dock.Groups().SelectMany(group => group.Panels).ToHashSet();
-        foreach (var panel in Names.Keys.Where(p => p != "more" && !visible.Contains(p)))
-        {
-            choices.Add((Ui.L("显示") + " " + Ui.L(Names[panel]), () =>
-            {
-                var group = dock.Groups().First();
-                group.Panels.Add(panel);
-                group.Active = panel;
-                SaveDock();
-                Render();
+                preferences.Edit()!.PutString("preset." + name, dock.Save().ToJsonString())!
+                    .PutString("presets.order", WorkbenchData.List(order).ToJsonString())!.Apply();
+                input.Text = "";
+                UpdatePresets();
             }
-            ));
-        }
-        foreach (var name in preferences.All!.Keys.Where(key => key.StartsWith("preset.")))
+        });
+        save.SetTextColor(Ui.Accent);
+        saveRow.AddView(save, -2, -2);
+        input.TextChanged += (_, _) => UpdateSave();
+        UpdateSave();
+        UpdatePresets();
+
+        var hidden = form.Section("恢复隐藏的面板");
+        UpdateHidden();
+        form.Show();
+
+        void Apply(DockLayout layout)
         {
-            choices.Add((name[7..], () => Ui.Choose(name[7..], [
-                ("应用", () =>
-                {
-                    dock = LoadDock(preferences.GetString(name, null));
-                    SaveDock();
-                    Render();
-                }),
-                ("删除", () => preferences.Edit()!.Remove(name)!.Apply())
-            ])));
+            dock = layout;
+            SaveDock();
+            Render();
+            form.Dismiss();
         }
-        Ui.Choose("布局", choices);
+
+        void UpdateSave()
+        {
+            save.Enabled = !string.IsNullOrWhiteSpace(input.Text);
+            save.Alpha = save.Enabled ? 1f : 0.4f;
+        }
+
+        void UpdatePresets()
+        {
+            personal.RemoveAllViews();
+            foreach (var name in SavedLayouts())
+            {
+                var key = "preset." + name;
+                var entry = toolbar.ActionRow(name, "layouts",
+                    () => Apply(LoadDock(preferences.GetString(key, null))), verbatim: true);
+                entry.SetBackgroundColor(Ui.Panel);
+                var remove = Ui.Button("删除", () =>
+                {
+                    var order = SavedLayouts();
+                    order.Remove(name);
+                    preferences.Edit()!.Remove(key)!.PutString("presets.order", WorkbenchData.List(order).ToJsonString())!.Apply();
+                    UpdatePresets();
+                });
+                remove.SetBackgroundColor(Color.ParseColor(Ui.Dark ? "#B73638" : "#CB2930"));
+                remove.SetTextColor(Color.White);
+                form.AddRow(personal, new WorkbenchSwipeRow(Ui, entry, remove));
+            }
+            form.AddRow(personal, saveRow);
+        }
+
+        void UpdateHidden()
+        {
+            hidden.RemoveAllViews();
+            var visible = dock.Groups().SelectMany(group => group.Panels).ToHashSet();
+            foreach (var panel in Names.Keys.Where(panel => !visible.Contains(panel)))
+            {
+                form.AddRow(hidden, toolbar.ActionRow(Names[panel], panel, () => SelectDestination(panel)));
+            }
+        }
+
+        void SelectDestination(string panel)
+        {
+            var destinations = dock.Groups().Select(target => (Names[target.Active],
+                (Action)(() => Ui.Choose(Names[target.Active], Positions(panel, target, UpdateHidden)))));
+            Ui.Choose(Names[panel], destinations);
+        }
+    }
+
+    private List<string> SavedLayouts()
+    {
+        var saved = preferences.All!.Keys.Where(key => key.StartsWith("preset.", StringComparison.Ordinal))
+            .Select(key => key[7..]).ToHashSet(StringComparer.Ordinal);
+        var order = new List<string>();
+        try
+        {
+            if (JsonNode.Parse(preferences.GetString("presets.order", "[]")!) is JsonArray names)
+            {
+                order.AddRange(names.Select(name => name?.ToString()).OfType<string>().Where(saved.Remove));
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+        }
+        order.AddRange(saved.Order(StringComparer.CurrentCulture));
+        return order;
+    }
+
+    private IEnumerable<(string Label, Action Select)> Positions(string panel, DockLayout target, Action? after = null)
+    {
+        var positions = new[] { ("放入标签组", "tab"), ("停靠左侧", "left"), ("停靠右侧", "right"), ("停靠上方", "top"), ("停靠下方", "bottom") };
+        return positions.Select(position => (position.Item1, (Action)(() =>
+        {
+            dock = dock.Dock(panel, target, position.Item2);
+            SaveDock();
+            Render();
+            after?.Invoke();
+        })));
     }
 
     private void SaveDock() => preferences.Edit()!.PutString(prefix + "dock", dock.Save().ToJsonString())!.Apply();
@@ -435,14 +745,26 @@ internal sealed class WorkbenchScreen : IDisposable
     {
         if (name == "preview")
         {
-            return toolbar.Preview();
+            return toolbar.Preview(false);
         }
         if (name == "timeline")
         {
-            var column = Ui.Stack();
-            column.AddView(timeline.Tools(), -1, Ui.Unit(38));
+            var column = Ui.Identify(Ui.Stack(), "workbench_timeline");
+            column.ImportantForAccessibility = ImportantForAccessibility.Yes;
+            column.AddView(timeline.HeaderView(), -1, Ui.Unit(42));
             (timeline.Parent as ViewGroup)?.RemoveView(timeline);
-            column.AddView(timeline, WorkbenchUi.Grow());
+            if (compact)
+            {
+                column.AddView(timeline.Tools(), -1, Ui.Unit(38));
+                column.AddView(timeline, WorkbenchUi.Grow());
+            }
+            else
+            {
+                var layout = Ui.Stack(true);
+                layout.AddView(timeline.Tools(true), Ui.Unit(38), -1);
+                layout.AddView(timeline, WorkbenchUi.Grow(true));
+                column.AddView(layout, WorkbenchUi.Grow());
+            }
             timeline.RefreshData();
             return column;
         }
@@ -458,10 +780,10 @@ internal sealed class WorkbenchScreen : IDisposable
 
     internal void ShowAssets()
     {
-        var panel = editors.Assets();
-        new AlertDialog.Builder(Ui.Activity).SetTitle(Ui.L("工程素材"))!.SetView(panel)!.SetNegativeButton(Ui.L("关闭"), (_, _) =>
-        {
-        })!.Show();
+        var form = new WorkbenchForm(Ui, "工程素材", "assets", scroll: false);
+        form.Rows.SetPadding(0, 0, 0, 0);
+        form.Rows.AddView(editors.Assets(), WorkbenchUi.Grow());
+        form.Show();
     }
 
     internal bool HandleKey(KeyEvent key) => toolbar.Key(key);

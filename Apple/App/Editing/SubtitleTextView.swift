@@ -3,7 +3,7 @@ import UIKit
 final class SubtitleTextView: UITextView {
     var onAdvance: (() -> Void)?
     var requestsEditingFocus = false {
-        didSet { if requestsEditingFocus { scheduleEditingFocus() } }
+        didSet { if requestsEditingFocus && !oldValue { scheduleEditingFocus() } }
     }
     private var focusScheduled = false
 
@@ -23,8 +23,10 @@ final class SubtitleTextView: UITextView {
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.count == 1, let press = presses.first, let key = MobileShortcutKey(press: press),
+           window?.handleWorkbenchShortcut(key) == true { return }
         if let onAdvance, markedTextRange == nil,
-           let key = presses.first?.key, key.keyCode == .keyboardReturnOrEnter,
+           let key = presses.first?.key, key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter,
            key.modifierFlags.isDisjoint(with: [.shift, .control, .alternate, .command]) {
             onAdvance()
             return

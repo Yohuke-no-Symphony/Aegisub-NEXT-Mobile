@@ -29,14 +29,22 @@ internal sealed class WorkbenchUi
         2 => true,
         _ => (Activity.Resources!.Configuration!.UiMode & UiMode.NightMask) == UiMode.NightYes
     };
-    internal Color Canvas => Color.ParseColor(Dark ? "#111417" : "#E8EDF2");
-    internal Color Panel => Color.ParseColor(Dark ? "#1B1D22" : "#F8FAFC");
-    internal Color Inset => Color.ParseColor(Dark ? "#15171C" : "#EDF2F5");
-    internal Color Line => Color.ParseColor(Dark ? "#303840" : "#BCC7D1");
+    internal Color Canvas => WorkbenchDesign.Color("canvas", Dark);
+    internal Color Panel => WorkbenchDesign.Color("panel", Dark);
+    internal Color Inset => WorkbenchDesign.Color("inset", Dark);
+    internal Color Line => WorkbenchDesign.Color("separator", Dark);
     internal Color Foreground => Color.ParseColor(Dark ? "#EEF1F5" : "#192630");
     internal Color Secondary => Color.ParseColor(Dark ? "#AAB4C0" : "#596876");
-    internal Color Accent => FromCss(Host.Settings.Text("AccentColor", Dark ? "#13856B" : "#0B6852"), Dark ? "#13856B" : "#0B6852");
+    internal Color Accent => Host.Settings["AccentColor"]?.ToString() is { Length: > 0 } custom
+        ? FromCss(custom, WorkbenchDesign.Color("defaultAccent", Dark))
+        : WorkbenchDesign.Color("defaultAccent", Dark);
+
     internal static Color FromCss(string color, string fallback)
+    {
+        return FromCss(color, Color.ParseColor(fallback));
+    }
+
+    private static Color FromCss(string color, Color fallback)
     {
         try
         {
@@ -48,7 +56,7 @@ internal sealed class WorkbenchUi
         }
         catch (Exception)
         {
-            return Color.ParseColor(fallback);
+            return fallback;
         }
     }
 
@@ -79,12 +87,30 @@ internal sealed class WorkbenchUi
     }
 
     internal string L(string key) => Translate(key, Host.Settings);
+    internal bool IsChinese => UsesChinese(Host.Settings);
+
+    internal T Identify<T>(T view, string resourceName) where T : View
+    {
+        var id = Activity.Resources!.GetIdentifier(resourceName, "id", Activity.PackageName);
+        if (id != 0)
+        {
+            view.Id = id;
+        }
+        return view;
+    }
 
     internal static string Translate(string key, JsonObject settings)
     {
+        return UsesChinese(settings) ? key : translations.Value.GetValueOrDefault(key, key);
+    }
+
+    private static bool UsesChinese(JsonObject settings)
+    {
         var language = settings.Text("Language", "system");
-        var locale = language == "system" ? CultureInfo.CurrentUICulture.Name : language;
-        return locale.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? key : translations.Value.GetValueOrDefault(key, key);
+        var locale = language == "system"
+            ? global::Android.App.Application.Context.Resources?.Configuration?.Locales?.Get(0)?.ToLanguageTag() ?? CultureInfo.CurrentUICulture.Name
+            : language;
+        return locale.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
     }
 
     internal void Run(Action action)
@@ -148,6 +174,39 @@ internal sealed class WorkbenchUi
         return button;
     }
 
+    internal WorkbenchIcon Icon(string name, Color color, float size = 19)
+    {
+        return new(Activity, name, color, Unit(size))
+        {
+            ImportantForAccessibility = ImportantForAccessibility.No
+        };
+    }
+
+    internal FrameLayout IconButton(string title, string icon, Action action, Color color)
+    {
+        var button = new FrameLayout(Activity)
+        {
+            ContentDescription = L(title),
+            TooltipText = L(title),
+            Focusable = true
+        };
+        button.Click += (_, _) => Run(action);
+        button.AddView(Icon(icon, color), new FrameLayout.LayoutParams(Unit(22), Unit(22), GravityFlags.Center));
+        return button;
+    }
+
+    internal View Separator()
+    {
+        var separator = new View(Activity);
+        separator.SetBackgroundColor(Line);
+        return separator;
+    }
+
+    internal static Color WithOpacity(Color color, float opacity)
+    {
+        return new Color(color.R, color.G, color.B, (int)Math.Round(opacity * color.A));
+    }
+
     internal static LinearLayout.LayoutParams Grow(bool horizontal = false)
     {
         return horizontal ? new(0, -1, 1) : new(-1, 0, 1);
@@ -169,9 +228,14 @@ internal sealed class WorkbenchUi
 
     internal GradientDrawable Background(Color color, bool border = true)
     {
+        return Background(color, 9, border);
+    }
+
+    internal GradientDrawable Background(Color color, float radius, bool border = false)
+    {
         var shape = new GradientDrawable();
         shape.SetColor(color);
-        shape.SetCornerRadius(Unit(9));
+        shape.SetCornerRadius(Unit(radius));
         if (border)
         {
             shape.SetStroke(Unit(1), Line);

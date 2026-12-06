@@ -4,7 +4,10 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-  <application android:label="AegiNext" android:icon="@drawable/aeginext" android:allowBackup="false" android:theme="@style/Workbench" android:supportsRtl="true">
+  <application android:label="AegiNext" android:icon="@drawable/aeginext" android:allowBackup="false" android:theme="@style/Workbench" android:supportsRtl="true" android:localeConfig="@xml/app_locales">
     <service android:name="com.yosymph.aeginext.mobile.ExportService" android:exported="false" android:foregroundServiceType="dataSync|mediaProcessing" />
+    <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.exports" android:exported="false" android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/export_share_paths" />
+    </provider>
   </application>
 </manifest>

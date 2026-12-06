@@ -7,6 +7,54 @@
          previewScene?.Dispose();
          previewTarget?.Dispose();
          previewWhiteFilter?.Dispose();
+@@ -718,7 +718,7 @@
+             using var data = SKData.Create(stream);
+             return SKTypeface.FromData(data) ?? throw new InvalidDataException("The project font could not be opened.");
+         }
+-        return SKTypeface.FromFamilyName(style.FontFamily, FontStyle(style));
++        return SystemFontResolver.ResolveFamily(style);
+     }
+
+     private static SKColorFilter CreatePreviewWhiteFilter(float scale)
+--- a/src/AegiNext.Rendering/Fonts/SystemFontResolver.cs
++++ b/src/AegiNext.Rendering/Fonts/SystemFontResolver.cs
+@@ -25,8 +25,7 @@
+             {
+                 return TryOpen(application)!.Value with { IsExactMatch = true };
+             }
+-            using var fontStyle = FontStyle(style);
+-            return new(SKTypeface.FromFamilyName(style.FontFamily, fontStyle), null, false);
++            return new(ResolveFamily(style), null, false);
+         }
+         var exact = Match(style.FontFamily, variant);
+         if (exact is not null && TryOpen(exact) is { } resolved)
+@@ -49,9 +48,7 @@
+             }
+         }
+         using var requestedStyle = FontStyle(style);
+-        var typeface = manager.MatchFamily(style.FontFamily, requestedStyle)
+-            ?? SKTypeface.FromFamilyName(style.FontFamily, requestedStyle)
+-            ?? SKTypeface.CreateDefault();
++        var typeface = manager.MatchFamily(style.FontFamily, requestedStyle) ?? ResolveFamily(style);
+         return new(typeface, Describe(typeface), false);
+     }
+
+@@ -117,6 +114,15 @@
+             .ThenBy(face => Math.Abs(face.Variant.Weight - (style.FontVariant?.Weight ?? (style.Bold ? 700 : 400))))
+             .ThenBy(face => face.IsVariable).ThenBy(face => face.FamilyName, StringComparer.OrdinalIgnoreCase)
+             .ThenBy(face => face.Variant.Name, StringComparer.OrdinalIgnoreCase);
++    }
++
++    internal static SKTypeface ResolveFamily(SubtitleStyle style)
++    {
++        using var fontStyle = FontStyle(style);
++        return SKTypeface.FromFamilyName(style.FontFamily, fontStyle)
++            ?? SKTypeface.FromFamilyName("sans-serif", fontStyle)
++            ?? SKFontManager.Default.MatchFamily(null, fontStyle)
++            ?? throw new InvalidDataException("No system typeface could be opened.");
+     }
+
+     internal static SKFontStyle FontStyle(SubtitleStyle style)
 --- a/src/AegiNext.Rendering/LinearRenderSurface.cs
 +++ b/src/AegiNext.Rendering/LinearRenderSurface.cs
 @@ -84,42 +84,46 @@

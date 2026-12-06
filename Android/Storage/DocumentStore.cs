@@ -1,5 +1,6 @@
 using Android.Content;
 using Android.Provider;
+using Android.Systems;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -114,21 +115,16 @@ internal sealed class DocumentStore(Context context)
 
     internal Uri? ParentGrant(Uri document, string name)
     {
-        if (!DocumentsContract.IsDocumentUri(context, document))
-        {
-            return null;
-        }
         foreach (var grant in resolver.PersistedUriPermissions ?? [])
         {
             var tree = grant.Uri;
-            if (tree is null || !grant.IsReadPermission || tree.Authority != document.Authority || !DocumentsContract.IsTreeUri(tree))
+            if (tree is null || !grant.IsReadPermission || !DocumentsContract.IsTreeUri(tree))
             {
                 continue;
             }
             try
             {
-                var child = Child(tree, TreeRoot(tree), name);
-                if (child is not null && DocumentsContract.GetDocumentId(child) == DocumentsContract.GetDocumentId(document))
+                if (ProjectInFolder(tree, document, name) is not null)
                 {
                     return tree;
                 }
@@ -138,6 +134,65 @@ internal sealed class DocumentStore(Context context)
             }
         }
         return null;
+    }
+
+    internal Uri? ProjectInFolder(Uri tree, Uri document, string name)
+    {
+        var child = Child(tree, TreeRoot(tree), name);
+        if (child is null)
+        {
+            return null;
+        }
+        if (child.Equals(document) || (child.Authority == document.Authority
+            && DocumentsContract.IsDocumentUri(context, document)
+            && DocumentsContract.GetDocumentId(child) == DocumentsContract.GetDocumentId(document)))
+        {
+            return child;
+        }
+        return SameLocalFile(document, child) ? child : null;
+    }
+
+    private bool SameLocalFile(Uri document, Uri child)
+    {
+        try
+        {
+            using var original = resolver.OpenFileDescriptor(document, "r");
+            if (original?.FileDescriptor is not { } originalDescriptor)
+            {
+                original?.Close();
+                return false;
+            }
+            try
+            {
+                using var selected = resolver.OpenFileDescriptor(child, "r");
+                try
+                {
+                    if (selected?.FileDescriptor is not { } selectedDescriptor)
+                    {
+                        return false;
+                    }
+                    using var originalStat = Os.Fstat(originalDescriptor);
+                    using var selectedStat = Os.Fstat(selectedDescriptor);
+                    return originalStat is not null && selectedStat is not null
+                        && OsConstants.S_ISREG(originalStat.StMode) && OsConstants.S_ISREG(selectedStat.StMode)
+                        && originalStat.StIno != 0 && originalStat.StDev == selectedStat.StDev
+                        && originalStat.StIno == selectedStat.StIno;
+                }
+                finally
+                {
+                    selected?.Close();
+                }
+            }
+            finally
+            {
+                original.Close();
+            }
+        }
+        catch (Exception error) when (error is Java.IO.IOException or Java.Lang.SecurityException
+            or Java.Lang.UnsupportedOperationException or Java.Lang.IllegalArgumentException or ErrnoException)
+        {
+            return false;
+        }
     }
 
     internal Uri? Child(Uri tree, Uri parent, string name)

@@ -5,14 +5,16 @@ struct DockSurface: View {
     @Binding var root: DockNode
     let content: (WorkbenchPanel) -> AnyView
     @State private var dragOffset: CGFloat?
+    private let design = WorkbenchDesign.shared
 
     var body: some View {
         switch node {
         case .split(let id, let axis, let ratio, let first, let second):
             GeometryReader { geometry in
                 let horizontal = axis == .horizontal
-                let available = max(0, (horizontal ? geometry.size.width : geometry.size.height) - 12)
-                let minimum = min(horizontal ? 240 : 136, available * 0.46)
+                let available = max(0, (horizontal ? geometry.size.width : geometry.size.height) - design.metric("dockDividerSize"))
+                let minimum = min(design.metric(horizontal ? "dockMinimumWidth" : "dockMinimumHeight"),
+                                  available * design.metric("dockMinimumRatio"))
                 let baseline = min(available - minimum, max(minimum, available * ratio))
                 let leading = min(available - minimum, max(minimum, baseline + (dragOffset ?? 0)))
                 let stack = horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
@@ -54,8 +56,8 @@ struct DockSurface: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(WorkbenchTheme.panel)
-            .clipShape(.rect(cornerRadius: 11))
-            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(WorkbenchTheme.separator))
+            .clipShape(.rect(cornerRadius: design.metric("dockCornerRadius")))
+            .overlay(RoundedRectangle(cornerRadius: design.metric("dockCornerRadius")).strokeBorder(WorkbenchTheme.separator))
             .dropDestination(for: String.self) { items, _ in
                 guard let raw = items.first, let panel = WorkbenchPanel(rawValue: raw) else { return false }
                 root = root.docking(panel, at: id, placement: .tab)
@@ -76,9 +78,11 @@ struct DockSurface: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(panel == active ? WorkbenchTheme.accent : Color.secondary)
                 .padding(.horizontal, 13)
-                .frame(minHeight: 43)
+                .frame(minHeight: design.metric("dockTabHeight"))
                 .overlay(alignment: .bottom) {
-                    if panel == active { Rectangle().fill(WorkbenchTheme.accent).frame(height: 2) }
+                    if panel == active {
+                        Rectangle().fill(WorkbenchTheme.accent).frame(height: design.metric("dockTabUnderlineHeight"))
+                    }
                 }
         }
         .buttonStyle(.plain)

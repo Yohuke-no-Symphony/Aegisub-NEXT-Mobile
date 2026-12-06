@@ -9,14 +9,20 @@ using System.Text.Json.Nodes;
 
 namespace AegiNext.Mobile.AndroidApp;
 
-internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial)
+internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, Func<string?>? existingDraft = null,
+    Action<string>? updateDraft = null)
 {
     private WorkbenchUi Ui => screen.Ui;
     private readonly string id = initial.Text("id");
-    private JsonObject Cue => screen.Host.State.Rows("tracks").SelectMany(t => t.Rows("cues")).FirstOrDefault(c => c.Text("id") == id) ?? initial;
-    private EditText text = null!;
+    private readonly string projectId = screen.Host.State.Text("id");
+    private JsonObject Cue => screen.Host.State.Rows("tracks").SelectMany(t => t.Rows("cues")).FirstOrDefault(c => c.Text("id") == id)
+        ?? throw new InvalidOperationException("请选择字幕");
+    private SubtitleSelectionEditText text = null!;
+    private KaraokeTimingEditor karaoke = null!;
+    private LinearLayout visualStates = null!;
+    private bool formatting;
     private string? visual;
-    private JsonObject CurrentTime(double seconds) => WorkbenchData.Time(seconds);
+
     private (int Start, int Length) Range()
     {
         var a = Math.Max(0, text.SelectionStart);
@@ -26,6 +32,10 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial)
 
     private void Apply(string kind, JsonObject? options = null)
     {
+        if (screen.Host.State.Text("id") != projectId)
+        {
+            throw new InvalidOperationException("请选择字幕");
+        }
         options ??= new();
         options["id"] = id;
         if (text.Text != Cue.Text("text"))
@@ -34,13 +44,46 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial)
         }
         Ui.Command(kind, options);
         FormatText();
+        RefreshVisualModes();
+        updateDraft?.Invoke(Cue.Text("text"));
+    }
+
+    private void SaveDraft()
+    {
+        if (Cue.Text("text") == text.Text)
+        {
+            return;
+        }
+        Apply("replaceText", new() { ["text"] = text.Text ?? "" });
+        karaoke.Refresh();
     }
 
     internal void Show()
     {
+        WorkbenchForm? form = null;
+        form = new(Ui, "字幕详情", "subtitle_details", close: "完成", onClose: () =>
+        {
+            SaveDraft();
+            form!.Dismiss();
+        });
+        form.Rows.SetPadding(0, 0, 0, 0);
+        form.Rows.AddView(Content());
+        form.Closed += () => karaoke.Stop();
+        form.Show();
+    }
+
+    internal View Content()
+    {
         var body = Ui.Stack();
-        body.SetPadding(Ui.Unit(12), Ui.Unit(4), Ui.Unit(12), 0);
-        text = new EditText(Ui.Activity)
+        body.SetPadding(Ui.Unit(12), Ui.Unit(6), Ui.Unit(12), Ui.Unit(10));
+        visualStates = Ui.Stack();
+        body.AddView(visualStates);
+        var tools = Ui.Stack(true);
+        tools.AddView(Ui.Button("文字格式", FormatSelection));
+        tools.AddView(Ui.Button("清除格式", () => Span(null)));
+        tools.AddView(Ui.Button("动画", screen.InspectScene));
+        body.AddView(Ui.Strip(tools));
+        text = new SubtitleSelectionEditText(Ui.Activity)
         {
             Text = Cue.Text("text"),
             TextSize = 19,
@@ -50,41 +93,128 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial)
         text.SetMinLines(3);
         body.AddView(text);
         FormatText();
-        var tools = Ui.Stack(true);
-        tools.AddView(Ui.Button("文字格式", () => FormatSelection()));
-        tools.AddView(Ui.Button("清除格式", () => Span(null)));
-        tools.AddView(Ui.Button("卡拉 OK", Karaoke));
-        tools.AddView(Ui.Button("动画", screen.InspectScene));
-        body.AddView(Ui.Strip(tools));
+        var selection = Ui.Stack(true);
+        var selectionLabel = Ui.Label(Ui.L("选择文字后可调整格式或新增计时。"), 11);
+        var save = Ui.Button("保存正文", SaveDraft);
+        selection.AddView(selectionLabel, WorkbenchUi.Grow(true));
+        selection.AddView(Ui.Button("全选", () => text.SetSelection(0, text.Length())));
+        selection.AddView(save);
+        body.AddView(selection, -1, Ui.Unit(44));
         var timing = Ui.Stack(true);
         timing.AddView(Ui.Button("起止时间", () => Ui.Fields("起止时间",
-            [("开始", WorkbenchData.Clock(Cue["start"].Seconds())), ("结束", WorkbenchData.Clock(Cue["end"].Seconds()))], v =>
-            Ui.Command("updateTiming", new()
+            [("开始", EditingTimestamp.From(Cue["start"]).Display()), ("结束", EditingTimestamp.From(Cue["end"]).Display())], v =>
             {
-                ["id"] = id,
-                ["start"] = CurrentTime(WorkbenchData.ParseTime(v[0])),
-                ["end"] = CurrentTime(WorkbenchData.ParseTime(v[1]))
-            }))));
-        timing.AddView(Ui.Button("在播放头拆分字幕", () => Apply("splitSubtitle", new() { ["time"] = CurrentTime(screen.Host.PositionSeconds) })));
-        timing.AddView(Ui.Button("试听", () => screen.Host.Perform("audition", new() { ["start"] = Cue["start"].Seconds(), ["end"] = Cue["end"].Seconds() })));
-        body.AddView(Ui.Strip(timing));
-        var dialog = new AlertDialog.Builder(Ui.Activity).SetTitle(Ui.L("字幕详情"))!.SetView(Ui.Scroll(body))!
-            .SetNegativeButton(Ui.L("关闭"), (_, _) =>
-            {
-            })!.SetPositiveButton(Ui.L("应用"), (_, _) =>
-            {
-            })!.Show()!;
-        dialog.GetButton((int)Android.Content.DialogButtonType.Positive)!.Click += (_, _) => Ui.Run(() =>
-        {
-            if (Cue.Text("text") != text.Text)
-            {
-                Ui.Command("replaceText", new()
+                SaveDraft();
+                Ui.Command("updateTiming", new()
                 {
                     ["id"] = id,
-                    ["text"] = text.Text ?? ""
+                    ["start"] = EditingTimestamp.Parse(v[0]).Write(),
+                    ["end"] = EditingTimestamp.Parse(v[1]).Write()
                 });
+                karaoke.Refresh();
+            })));
+        timing.AddView(Ui.Button("在播放头拆分字幕", () => Apply("splitSubtitle", new() { ["time"] = EditingTimestamp.FromSeconds(screen.Host.PositionSeconds).Write() })));
+        timing.AddView(Ui.Button("试听", () => screen.Host.Perform("audition", new() { ["start"] = Cue["start"].Seconds(), ["end"] = Cue["end"].Seconds() })));
+        body.AddView(Ui.Strip(timing));
+        karaoke = new(Ui, () => Cue, () => text.Text ?? "", Range, SelectText, SaveDraft, Apply);
+        body.AddView(karaoke.Inline());
+        RefreshVisualModes();
+        void UpdateSelection()
+        {
+            if (formatting)
+            {
+                return;
             }
-            dialog.Dismiss();
+            var range = Range();
+            var source = text.Text ?? "";
+            selectionLabel.Text = range.Length == 0 || range.Start > source.Length - range.Length
+                ? Ui.L("选择文字后可调整格式或新增计时。")
+                : string.Format(CultureInfo.CurrentCulture, Ui.L("已选 %lld 个字符").Replace("%lld", "{0}", StringComparison.Ordinal),
+                    StringInfo.ParseCombiningCharacters(source.Substring(range.Start, range.Length)).Length);
+            save.Visibility = source == Cue.Text("text") ? ViewStates.Gone : ViewStates.Visible;
+            karaoke.FollowText();
+        }
+        text.SelectionChanged += UpdateSelection;
+        text.TextChanged += (_, _) =>
+        {
+            if (!formatting)
+            {
+                updateDraft?.Invoke(text.Text ?? "");
+                UpdateSelection();
+            }
+        };
+        if (existingDraft?.Invoke() is { } draft && draft != Cue.Text("text"))
+        {
+            text.Text = draft;
+        }
+        body.ViewDetachedFromWindow += (_, _) => karaoke.Stop();
+        UpdateSelection();
+        return body;
+    }
+
+    private void SelectText(int start, int length)
+    {
+        var size = text.Length();
+        text.SetSelection(Math.Clamp(start, 0, size), Math.Clamp(start + length, 0, size));
+    }
+
+    private void RefreshVisualModes()
+    {
+        visualStates.RemoveAllViews();
+        if (!Cue.Rows("karaoke").Any())
+        {
+            if (visual != null)
+            {
+                visual = null;
+                FormatText();
+            }
+            return;
+        }
+        var states = Ui.Stack(true);
+        foreach (var (label, mode) in new (string, string?)[] { ("正文", null), ("演唱前", "INACTIVE"), ("高亮后", "ACTIVE") })
+        {
+            var button = Ui.Button(label, () =>
+            {
+                SaveDraft();
+                visual = mode;
+                FormatText();
+                RefreshVisualModes();
+            }, visual == mode);
+            button.Background = Ui.Background(mode == visual ? Ui.Inset : Ui.Panel, false);
+            states.AddView(button, WorkbenchUi.Grow(true));
+        }
+        visualStates.AddView(states, -1, Ui.Unit(42));
+        if (visual != null)
+        {
+            visualStates.AddView(Ui.Button("高亮样式预设", PickVisualPreset));
+        }
+    }
+
+    private void PickVisualPreset()
+    {
+        var presets = screen.Host.State.Rows("stylePresets")
+            .Select(style => (style.Text("name"), (Action)(() => ApplyVisualPreset(style.Text("id"))))).ToList();
+        if (Cue["karaokePresetId"] != null)
+        {
+            presets.Insert(0, (Cue.Text("karaokePresetName"), () => ApplyVisualPreset("current")));
+        }
+        presets.Add(("清除格式", () => ApplyVisualPreset(null)));
+        Ui.Choose("高亮样式预设", presets);
+    }
+
+    private void ApplyVisualPreset(string? preset)
+    {
+        var (start, length) = Range();
+        if (length == 0 && (visual != "ACTIVE" || preset == null))
+        {
+            (start, length) = (0, text.Length());
+        }
+        Apply("applyKaraokePreset", new()
+        {
+            ["startIndex"] = start,
+            ["length"] = length,
+            ["karaokeState"] = visual,
+            ["presetId"] = preset
         });
     }
 
@@ -99,13 +229,26 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial)
         }
         if (visual != null)
         {
+            if (visual == "ACTIVE")
+            {
+                RenderSpan(styled, new() { ["startIndex"] = 0, ["length"] = content.Length },
+                    Cue["karaokeHighlightStyle"] as JsonObject);
+            }
             foreach (var span in Cue.Rows("karaokeStyleSpans"))
             {
                 RenderSpan(styled, span, span[visual.ToLowerInvariant()] as JsonObject);
             }
         }
-        text.SetText(styled, TextView.BufferType.Editable);
-        text.SetSelection(Math.Min(content.Length, bounds.Start), Math.Min(content.Length, bounds.Start + bounds.Length));
+        formatting = true;
+        try
+        {
+            text.SetText(styled, TextView.BufferType.Editable);
+            SelectText(bounds.Start, bounds.Length);
+        }
+        finally
+        {
+            formatting = false;
+        }
     }
 
     private void RenderSpan(SpannableStringBuilder styled, JsonObject span, JsonObject? style)
@@ -217,69 +360,4 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial)
         }))));
     }
 
-    private void Karaoke()
-    {
-        var parts = Cue.Rows("karaoke").ToArray();
-        var options = new List<(string, Action)>
-        {
-            ("卡拉 OK", () => Apply("toggleKaraoke", new() { ["isEnabled"] = parts.Length == 0 })),
-            ("自动分组", () => Apply("generateKaraokeTiming")),
-            ("添加计时组", () =>
-            {
-                var range = Range();
-                Ui.Fields("添加计时组", [("开始", "0"), ("结束", "0.5")], v => Apply("createKaraokeClip", new() { ["startIndex"] = range.Start, ["length"] = range.Length, ["start"] = CurrentTime(WorkbenchData.ParseTime(v[0])), ["end"] = CurrentTime(WorkbenchData.ParseTime(v[1])) }));
-            }),
-            ("延迟开始", () => Ui.Prompt("延迟开始", "0", v => Apply("karaokeLeadingDelay", new() { ["start"] = CurrentTime(WorkbenchData.ParseTime(v)) }))),
-            ("正文", () => visual = null), ("演唱前", () => visual = "INACTIVE"), ("高亮后", () => visual = "ACTIVE")
-        };
-        if (visual != null)
-        {
-            options.Add(("高亮样式预设", () => Ui.Choose("高亮样式预设", screen.Host.State.Rows("stylePresets").Select(s =>
-                (s.Text("name"), (Action)(() =>
-                {
-                    var r = Range();
-                    Apply("applyKaraokePreset", new()
-                    {
-                        ["presetId"] = s.Text("id"),
-                        ["karaokeState"] = visual,
-                        ["startIndex"] = r.Start,
-                        ["length"] = r.Length
-                    });
-                }))))));
-        }
-        foreach (var (part, i) in parts.Select((p, i) => (p, i)))
-        {
-            var source = text.Text ?? "";
-            var start = (int)Math.Clamp(part.Number("startIndex"), 0, source.Length);
-            var length = (int)Math.Clamp(part.Number("length"), 0, source.Length - start);
-            options.Add((WorkbenchData.Clock(part["start"].Seconds()) + "  " + source.Substring(start, length), () => KaraokePart(parts, i)));
-        }
-        Ui.Choose("卡拉 OK", options);
-    }
-
-    private void KaraokePart(JsonObject[] parts, int index)
-    {
-        var part = parts[index];
-        var partId = part.Text("id");
-        var offset = Cue["animationOffset"].Seconds();
-        var start = Math.Max(0, part["start"].Seconds() - offset);
-        var end = Math.Max(start, part["end"].Seconds() - offset);
-        var options = new List<(string, Action)>
-        {
-            ("起止时间", () => Ui.Fields("起止时间", [("开始", WorkbenchData.Clock(start)), ("结束", WorkbenchData.Clock(end))], v =>
-                Apply("updateKaraokeClip", new() { ["karaokeClipId"] = partId, ["start"] = CurrentTime(WorkbenchData.ParseTime(v[0])), ["end"] = CurrentTime(WorkbenchData.ParseTime(v[1])) }))),
-            ("试听", () => screen.Host.Perform("audition", new() { ["start"] = Cue["start"].Seconds() + start, ["end"] = Cue["start"].Seconds() + end })),
-            ("拆分", () => Apply("splitKaraokeClip", new() { ["karaokeClipId"] = partId })),
-            ("删除", () => Apply("removeKaraokeClip", new() { ["karaokeClipId"] = partId }))
-        };
-        if (index + 1 < parts.Length)
-        {
-            options.Add(("与下一组合并", () => Apply("mergeKaraokeClips", new() { ["karaokeClipId"] = partId, ["secondId"] = parts[index + 1].Text("id") })));
-        }
-        foreach (var (title, kind) in new[] { ("整段高亮", "STEP"), ("渐进高亮", "SWEEP"), ("描边高亮", "OUTLINE_STEP") })
-        {
-            options.Add((title, () => Apply("karaokeHighlightKind", new() { ["karaokeClipId"] = partId, ["highlightKind"] = kind })));
-        }
-        Ui.Choose("计时组", options);
-    }
 }

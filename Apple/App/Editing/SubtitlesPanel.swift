@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SubtitlesPanel: View {
     let session: WorkbenchSession
+    let keyboard: WorkbenchKeyboardInteraction
 
     @State private var askingTrackName = false
     @State private var trackName = ""
@@ -28,9 +29,26 @@ struct SubtitlesPanel: View {
         visibleCues.filter { multiSelect ? selection.contains($0.id) : $0.id == session.cueID }
     }
     private var focusedCue: SubtitleCue? { selectedCues.first { $0.id == session.cueID } ?? selectedCues.first }
-    private var clipShortcutsEnabled: Bool {
-        editingRow == nil && timingFocusRows.isEmpty && !showingDetails && !showingAutoTiming && !askingShift && !askingTrackName &&
+    private var panelShortcutsEnabled: Bool {
+        !showingDetails && !showingAutoTiming && !askingShift && !askingTrackName &&
             trackDialogs.rename == nil && trackDialogs.delete == nil && !session.isSavingProject
+    }
+    private var clipShortcutsEnabled: Bool { panelShortcutsEnabled && editingRow == nil && timingFocusRows.isEmpty }
+
+    private var subtitleShortcutActions: [MobileShortcut: () -> Void] {
+        guard panelShortcutsEnabled else { return [:] }
+        var actions: [MobileShortcut: () -> Void] = [.addSubtitle: addSubtitle]
+        if clipShortcutsEnabled, !selectedCues.isEmpty, !session.clipTrackState.timelineHasKeyboardFocus {
+            actions[.deleteSubtitle] = { delete(selectedCues) }
+        }
+        if let cue = focusedCue {
+            actions[.subtitleDetails] = { openDetails(cue) }
+            if selectedCues.count == 1 {
+                actions[.splitSubtitle] = { session.splitSubtitle(cue) }
+            }
+        }
+        if selectedCues.count >= 2 { actions[.mergeSubtitle] = mergeSelection }
+        return actions
     }
 
     var body: some View {
@@ -57,10 +75,11 @@ struct SubtitlesPanel: View {
         .onGeometryChange(for: Bool.self) { $0.size.width >= 500 } action: { wideRows = $0 }
         .accessibilityIdentifier("workbench.subtitles")
         .background {
-            ClipShortcutResponder(focusRequest: clipFocusRequest, enabled: clipShortcutsEnabled,
+            ClipShortcutResponder(keyboard: keyboard, focusRequest: clipFocusRequest, enabled: clipShortcutsEnabled,
                                   shortcuts: ClipHardwareShortcuts(),
                                   copy: selectedCues.isEmpty ? nil : { copyRows(selectedCues, primary: focusedCue) },
-                                  paste: session.canPasteClips ? { _ = session.pasteClips() } : nil)
+                                  paste: session.canPasteClips ? { _ = session.pasteClips() } : nil,
+                                  subtitleActions: subtitleShortcutActions)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
@@ -194,7 +213,6 @@ struct SubtitlesPanel: View {
     private var addButton: some View {
         Button("添加字幕", systemImage: "plus", action: addSubtitle)
             .accessibilityIdentifier("subtitles.add")
-            .mobileShortcut(.addSubtitle, enabled: !showingDetails)
             .modifier(ToolbarToolTipSource(label: "添加字幕"))
     }
 
@@ -215,8 +233,6 @@ struct SubtitlesPanel: View {
     private var deleteButton: some View {
         Button("删除字幕", systemImage: "trash", role: .destructive) { delete(selectedCues) }
             .disabled(selectedCues.isEmpty)
-            .mobileShortcut(.deleteSubtitle, enabled: editingRow == nil && timingFocusRows.isEmpty && !showingDetails &&
-                                !session.clipTrackState.timelineHasKeyboardFocus)
     }
 
     private var splitButton: some View {
@@ -225,14 +241,12 @@ struct SubtitlesPanel: View {
         }
         .disabled(selectedCues.count != 1)
         .accessibilityIdentifier("subtitles.split")
-        .mobileShortcut(.splitSubtitle, enabled: !showingDetails)
     }
 
     private var mergeButton: some View {
         Button("合并字幕", systemImage: "arrow.triangle.merge", action: mergeSelection)
             .disabled(selectedCues.count < 2)
             .accessibilityIdentifier("subtitles.merge")
-            .mobileShortcut(.mergeSubtitle, enabled: !showingDetails)
     }
 
     private var detailsButton: some View {
@@ -241,7 +255,6 @@ struct SubtitlesPanel: View {
         }
         .disabled(focusedCue == nil)
         .accessibilityIdentifier("subtitles.details")
-        .mobileShortcut(.subtitleDetails, enabled: !showingDetails)
     }
 
     private func moreMenu(showPrimary: Bool) -> some View {

@@ -13,10 +13,11 @@ struct DockDivider: View {
     var horizontal: Bool { axis == .horizontal }
 
     var body: some View {
+        let hitSize = WorkbenchDesign.shared.metric("dockDividerSize")
         Capsule()
             .fill(delta == 0 ? WorkbenchTheme.separator : WorkbenchTheme.accent)
             .frame(width: horizontal ? 3 : 34, height: horizontal ? 34 : 3)
-            .frame(width: horizontal ? 12 : nil, height: horizontal ? nil : 12)
+            .frame(width: horizontal ? hitSize : nil, height: horizontal ? nil : hitSize)
             .frame(maxWidth: horizontal ? nil : .infinity, maxHeight: horizontal ? .infinity : nil)
             .contentShape(Rectangle())
             .gesture(

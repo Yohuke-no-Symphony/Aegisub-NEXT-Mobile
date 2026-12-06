@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="welcome_new" />
+    <item type="id" name="welcome_open" />
+    <item type="id" name="welcome_recover" />
+    <item type="id" name="welcome_search" />
+    <item type="id" name="welcome_remove" />
+    <item type="id" name="workbench_project" />
+    <item type="id" name="workbench_export" />
+    <item type="id" name="workbench_preview" />
+    <item type="id" name="workbench_timeline" />
+    <item type="id" name="workbench_layouts" />
+    <item type="id" name="workbench_settings" />
+    <item type="id" name="workbench_tasks" />
+    <item type="id" name="workbench_tasks_active" />
+    <item type="id" name="workbench_assets" />
+    <item type="id" name="transport_play" />
+    <item type="id" name="transport_time" />
+    <item type="id" name="preview_quality" />
+    <item type="id" name="phone_timeline" />
+    <item type="id" name="phone_subtitles" />
+    <item type="id" name="phone_styles" />
+    <item type="id" name="phone_effects" />
+    <item type="id" name="phone_more" />
+    <item type="id" name="dock_preview" />
+    <item type="id" name="dock_timeline" />
+    <item type="id" name="dock_subtitles" />
+    <item type="id" name="dock_styles" />
+    <item type="id" name="dock_effects" />
+    <item type="id" name="dock_assets" />
+    <item type="id" name="dock_more" />
+    <item type="id" name="settings_sheet" />
+    <item type="id" name="settings_close" />
+    <item type="id" name="tasks_sheet" />
+    <item type="id" name="tasks_close" />
+    <item type="id" name="export_sheet" />
+    <item type="id" name="export_close" />
+</resources>

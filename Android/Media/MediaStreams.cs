@@ -20,12 +20,28 @@ internal static class MediaStreams
             }
             streams.Add(new(i, mime, Integer(format, "width"), Integer(format, "height"), Integer(format, "rotation-degrees"),
                 format.ContainsKey("durationUs") ? format.GetLong("durationUs") : 0, Integer(format, "color-transfer") is 6 or 7,
-                format.ContainsKey("language") ? format.GetString("language") ?? "" : ""));
+                format.ContainsKey("language") ? format.GetString("language") ?? "" : "", FrameRate(format)));
         }
         return streams;
     }
 
     internal static int Integer(MediaFormat format, string key) => format.ContainsKey(key) ? format.GetInteger(key) : 0;
+
+    private static double FrameRate(MediaFormat format)
+    {
+        if (!format.ContainsKey(MediaFormat.KeyFrameRate))
+        {
+            return 0;
+        }
+        try
+        {
+            return format.GetFloat(MediaFormat.KeyFrameRate);
+        }
+        catch (Java.Lang.ClassCastException)
+        {
+            return format.GetInteger(MediaFormat.KeyFrameRate);
+        }
+    }
 
     internal static string Select(string source, IReadOnlyList<MediaStreamInfo> streams, int? video, int? audio,
         string scratch, CancellationToken token)

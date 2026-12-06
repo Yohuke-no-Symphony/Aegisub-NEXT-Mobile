@@ -1,4 +1,5 @@
 using Android.Content;
+using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 
 namespace AegiNext.Mobile.AndroidApp;
@@ -6,6 +7,7 @@ namespace AegiNext.Mobile.AndroidApp;
 internal static class VideoJobStore
 {
     private static readonly object gate = new();
+    private static readonly ConcurrentDictionary<string, CancellationTokenSource> Preparing = new();
     internal static event Action? Changed;
 
     internal static string Root(Context context) => Directory.CreateDirectory(Path.Combine(context.FilesDir!.AbsolutePath, "exports")).FullName;
@@ -13,6 +15,20 @@ internal static class VideoJobStore
     internal static string Folder(Context context, string id) => Path.Combine(Root(context), Guid.ParseExact(id, "N").ToString("N"));
 
     internal static JsonObject Read(string folder) => EngineJson.Object(File.ReadAllBytes(Path.Combine(folder, "job.json")));
+
+    internal static void BeginPreparing(string id, CancellationTokenSource cancellation) => Preparing.TryAdd(id, cancellation);
+
+    internal static void EndPreparing(string id) => Preparing.TryRemove(id, out _);
+
+    internal static bool CancelPreparing(string id)
+    {
+        if (!Preparing.TryGetValue(id, out var cancellation))
+        {
+            return false;
+        }
+        cancellation.Cancel();
+        return true;
+    }
 
     internal static JsonArray List(Context context)
     {
@@ -62,7 +78,7 @@ internal static class VideoJobStore
         {
             var state = (string?)row["state"];
             var id = (string)row["id"]!;
-            if (state is "running" or "queued" or "preparing" or "cancelling" && !ExportService.IsActive(id))
+            if (state is "running" or "queued" or "preparing" or "cancelling" && !ExportService.IsActive(id) && !Preparing.ContainsKey(id))
             {
                 var folder = Folder(context, id);
                 foreach (var pattern in new[] { ".export-*.mp4", ".streams-*.mp4", "output.partial.mp4" })
@@ -73,7 +89,39 @@ internal static class VideoJobStore
                     }
                 }
                 var completed = File.Exists(Path.Combine(folder, "output.mp4"));
-                State(folder, completed ? "completed" : "interrupted", completed ? 1 : 0);
+                var ready = row.Text("sha256").Length > 0 && File.Exists(Path.Combine(folder, "project.aeginext"));
+                if (completed)
+                {
+                    State(folder, "completed", 1);
+                }
+                else if (state == "cancelling")
+                {
+                    State(folder, "cancelled");
+                }
+                else if (state != "queued" || !ready)
+                {
+                    State(folder, "interrupted");
+                }
+            }
+        }
+    }
+
+    internal static void ResumeQueued(Context context)
+    {
+        foreach (var row in List(context).OfType<JsonObject>().Where(row => row.Text("state") == "queued"))
+        {
+            var id = row.Text("id");
+            if (ExportService.IsActive(id) || Preparing.ContainsKey(id))
+            {
+                continue;
+            }
+            try
+            {
+                ExportService.Start(context, id);
+            }
+            catch (Java.Lang.IllegalStateException error)
+            {
+                State(Folder(context, id), "interrupted", message: error.GetBaseException().Message);
             }
         }
     }

@@ -46,6 +46,7 @@ struct PreviewPanel: View {
                     }
                 }
                 .accessibilityIdentifier("workbench.preview")
+                .parityBounds("parity.preview")
             controls
                 .background(WorkbenchTheme.inset)
         }

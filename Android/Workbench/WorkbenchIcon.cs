@@ -1,0 +1,225 @@
+using Android.Content;
+using Android.Graphics;
+using Android.Views;
+
+namespace AegiNext.Mobile.AndroidApp;
+
+internal sealed class WorkbenchIcon(Context context, string name, Color color, int size) : View(context)
+{
+    private readonly Paint paint = new(PaintFlags.AntiAlias)
+    {
+        Color = color,
+        StrokeWidth = 1.65f,
+        StrokeCap = Paint.Cap.Round,
+        StrokeJoin = Paint.Join.Round
+    };
+    private readonly global::Android.Graphics.Path path = new();
+    private string symbol = name;
+
+    internal void SetSymbol(string value)
+    {
+        if (symbol != value)
+        {
+            symbol = value;
+            Invalidate();
+        }
+    }
+
+    protected override void OnDraw(Canvas canvas)
+    {
+        base.OnDraw(canvas);
+        var side = Math.Min(size, Math.Min(Width, Height));
+        canvas.Save();
+        canvas.Translate((Width - side) * .5f, (Height - side) * .5f);
+        canvas.Scale(side / 24f, side / 24f);
+        paint.SetStyle(Paint.Style.Stroke);
+        switch (symbol)
+        {
+            case "preview":
+                Rectangle(canvas, 2, 5, 22, 19);
+                Rectangle(canvas, 5, 8, 19, 16);
+                break;
+            case "film":
+                Rectangle(canvas, 1, 3.5f, 23, 20.5f, 1.5f);
+                Line(canvas, 5, 4, 5, 20);
+                Line(canvas, 19, 4, 19, 20);
+                Line(canvas, 5, 12, 19, 12);
+                for (var row = 8; row < 20; row += 4)
+                {
+                    Line(canvas, 1, row, 5, row);
+                    Line(canvas, 19, row, 23, row);
+                }
+                break;
+            case "timeline":
+                Line(canvas, 2, 12, 22, 12);
+                Rectangle(canvas, 5, 7, 11, 17);
+                Rectangle(canvas, 14, 9, 20, 15);
+                break;
+            case "subtitles":
+                Shape(canvas, false, 3, 5, 21, 5, 21, 16, 10, 16, 5, 20, 5, 16, 3, 16, 3, 5);
+                Line(canvas, 7, 9, 17, 9);
+                Line(canvas, 7, 12, 15, 12);
+                break;
+            case "styles":
+                Shape(canvas, false, 9, 14, 16, 4, 20, 3, 21, 7, 13, 16);
+                Shape(canvas, false, 9, 14, 6, 15, 6, 19, 3, 21, 10, 21, 13, 16, 9, 14);
+                break;
+            case "effects":
+                Shape(canvas, false, 10, 3, 12, 9, 18, 11, 12, 13, 10, 19, 8, 13, 2, 11, 8, 9, 10, 3);
+                Line(canvas, 19, 15, 19, 21);
+                Line(canvas, 16, 18, 22, 18);
+                break;
+            case "assets":
+                Rectangle(canvas, 3, 4, 18, 17);
+                Shape(canvas, false, 7, 20, 21, 20, 21, 8);
+                Shape(canvas, false, 4, 15, 8, 11, 11, 14, 13, 12, 17, 16);
+                canvas.DrawCircle(13, 8, 1.1f, paint);
+                break;
+            case "more":
+                canvas.DrawCircle(12, 12, 9, paint);
+                paint.SetStyle(Paint.Style.Fill);
+                for (var x = 8; x <= 16; x += 4)
+                {
+                    canvas.DrawCircle(x, 12, 1, paint);
+                }
+                break;
+            case "project":
+                Rectangle(canvas, 3, 6, 18, 20);
+                Shape(canvas, false, 7, 3, 21, 3, 21, 16);
+                Line(canvas, 6, 6, 6, 20);
+                Line(canvas, 15, 6, 15, 20);
+                break;
+            case "document":
+            case "create":
+                Shape(canvas, false, 5, 3, 14, 3, 19, 8, 19, 21, 5, 21, 5, 3);
+                Shape(canvas, false, 14, 3, 14, 8, 19, 8);
+                if (symbol == "create")
+                {
+                    Line(canvas, 9, 15, 15, 15);
+                    Line(canvas, 12, 12, 12, 18);
+                }
+                break;
+            case "folder":
+                Shape(canvas, false, 2, 6, 9, 6, 11, 8, 22, 8, 22, 19, 2, 19, 2, 6);
+                break;
+            case "home":
+                Shape(canvas, false, 2, 11, 12, 3, 22, 11);
+                Shape(canvas, false, 5, 10, 5, 21, 10, 21, 10, 15, 14, 15, 14, 21, 19, 21, 19, 10);
+                break;
+            case "settings":
+                canvas.DrawCircle(12, 12, 6, paint);
+                canvas.DrawCircle(12, 12, 2.5f, paint);
+                for (var index = 0; index < 8; index++)
+                {
+                    canvas.Save();
+                    canvas.Rotate(index * 45, 12, 12);
+                    Line(canvas, 12, 3, 12, 6);
+                    canvas.Restore();
+                }
+                break;
+            case "tasks":
+                Shape(canvas, false, 2, 15, 6, 6, 18, 6, 22, 15, 22, 20, 2, 20, 2, 15, 8, 15, 10, 17, 14, 17, 16, 15, 22, 15);
+                break;
+            case "undo":
+            case "redo":
+                canvas.Save();
+                if (symbol == "redo")
+                {
+                    canvas.Scale(-1, 1, 12, 12);
+                }
+                Shape(canvas, false, 8, 4, 3, 9, 8, 14);
+                path.Reset();
+                path.MoveTo(3, 9);
+                path.LineTo(15, 9);
+                path.CubicTo(25, 9, 23, 21, 15, 21);
+                canvas.DrawPath(path, paint);
+                canvas.Restore();
+                break;
+            case "export":
+            case "save":
+                Shape(canvas, false, 8, 9, 5, 9, 5, 21, 19, 21, 19, 9, 16, 9);
+                Line(canvas, 12, 3, 12, 15);
+                if (symbol == "export")
+                {
+                    Shape(canvas, false, 9, 6, 12, 3, 15, 6);
+                }
+                else
+                {
+                    Shape(canvas, false, 9, 12, 12, 15, 15, 12);
+                }
+                break;
+            case "layouts":
+                Rectangle(canvas, 2, 5, 22, 19);
+                Line(canvas, 12, 5, 12, 19);
+                break;
+            case "search":
+                canvas.DrawCircle(10, 10, 5.5f, paint);
+                Line(canvas, 14, 14, 20, 20);
+                break;
+            case "relink":
+                canvas.Save();
+                canvas.Rotate(-45, 12, 12);
+                Rectangle(canvas, 2, 8, 11, 16, 4);
+                Rectangle(canvas, 13, 8, 22, 16, 4);
+                Line(canvas, 9, 12, 15, 12);
+                canvas.Restore();
+                break;
+            case "play":
+                Shape(canvas, true, 7, 4, 21, 12, 7, 20);
+                break;
+            case "pause":
+                paint.SetStyle(Paint.Style.Fill);
+                Rectangle(canvas, 6, 4, 10, 20);
+                Rectangle(canvas, 14, 4, 18, 20);
+                break;
+            case "previous":
+            case "next":
+                canvas.Save();
+                if (symbol == "previous")
+                {
+                    canvas.Scale(-1, 1, 12, 12);
+                }
+                Shape(canvas, false, 8, 5, 20, 12, 8, 19, 8, 5);
+                Line(canvas, 4, 5, 4, 19);
+                canvas.Restore();
+                break;
+            case "chevron":
+                Shape(canvas, false, 6, 9, 12, 15, 18, 9);
+                break;
+            case "chevronForward":
+                Shape(canvas, false, 9, 5, 15, 12, 9, 19);
+                break;
+            case "picker":
+                Shape(canvas, false, 6, 10, 12, 4, 18, 10);
+                Shape(canvas, false, 6, 14, 12, 20, 18, 14);
+                break;
+        }
+        canvas.Restore();
+    }
+
+    private void Line(Canvas canvas, float x1, float y1, float x2, float y2)
+    {
+        canvas.DrawLine(x1, y1, x2, y2, paint);
+    }
+
+    private void Rectangle(Canvas canvas, float left, float top, float right, float bottom, float radius = 1)
+    {
+        canvas.DrawRoundRect(left, top, right, bottom, radius, radius, paint);
+    }
+
+    private void Shape(Canvas canvas, bool fill, params float[] points)
+    {
+        path.Reset();
+        path.MoveTo(points[0], points[1]);
+        for (var index = 2; index < points.Length; index += 2)
+        {
+            path.LineTo(points[index], points[index + 1]);
+        }
+        if (fill)
+        {
+            path.Close();
+        }
+        paint.SetStyle(fill ? Paint.Style.Fill : Paint.Style.Stroke);
+        canvas.DrawPath(path, paint);
+    }
+}

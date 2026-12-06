@@ -20,12 +20,14 @@ internal sealed class MediaPreview : IDisposable
     private Bitmap? shown;
     private double position;
     private bool rendering;
+    private bool reportedRenderFailure;
     private long revision;
     private double lastRendered = -1;
     private bool disposed;
     private double auditionEnd = -1;
     private double auditionStart;
     private bool loop;
+    private bool karaoke;
     private float volume = 1;
 
     internal MediaPreview(Context context, Func<(MobileEngineSession, string, JsonArray?, double, double, int)> renderState, Action<Exception> report)
@@ -57,6 +59,7 @@ internal sealed class MediaPreview : IDisposable
 
     internal FrameLayout View { get; }
     internal bool Playing => video.IsPlaying;
+    internal bool AuditioningKaraoke => karaoke && auditionEnd >= 0;
     internal double Duration { get; private set; }
     internal double Position => player is null ? position : Math.Max(0, video.CurrentPosition) / 1000.0;
 
@@ -64,6 +67,7 @@ internal sealed class MediaPreview : IDisposable
     {
         video.StopPlayback();
         player = null;
+        reportedRenderFailure = false;
         auditionEnd = -1;
         position = seconds;
         Duration = duration;
@@ -82,13 +86,34 @@ internal sealed class MediaPreview : IDisposable
         Dirty();
     }
 
-    internal void Audition(double start, double end, bool repeat)
+    internal void Audition(double start, double end, bool repeat, bool isKaraoke)
     {
+        if (player is null || end <= start)
+        {
+            return;
+        }
         Seek(start);
-        auditionStart = start;
-        auditionEnd = end;
+        auditionStart = position;
+        auditionEnd = Math.Clamp(end, auditionStart, Duration > 0 ? Duration : double.MaxValue);
         loop = repeat;
+        karaoke = isKaraoke;
         video.Start();
+    }
+
+    internal void StopAudition()
+    {
+        if (AuditioningKaraoke)
+        {
+            Pause();
+        }
+    }
+
+    internal void SetAuditionLoop(bool enabled)
+    {
+        if (AuditioningKaraoke)
+        {
+            loop = enabled;
+        }
     }
 
     internal void Pause()
@@ -163,7 +188,7 @@ internal sealed class MediaPreview : IDisposable
         lastRendered = time;
         try
         {
-            var next = await Task.Run(() => OverlayBitmap.Render(data.Session, data.Origin + time, width, height, data.Directory, data.Tracks));
+            var next = await Task.Run(() => OverlayBitmap.Render(data.Session, time - data.Origin, width, height, data.Directory, data.Tracks));
             if (disposed || version != revision)
             {
                 next.Dispose();
@@ -175,8 +200,10 @@ internal sealed class MediaPreview : IDisposable
         }
         catch (Exception error)
         {
-            if (!disposed && revision == version)
+            if (!disposed && revision == version && !reportedRenderFailure)
             {
+                reportedRenderFailure = true;
+                global::Android.Util.Log.Error("AegiNextPreview", error.ToString());
                 report(error);
             }
         }

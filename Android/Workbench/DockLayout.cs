@@ -4,7 +4,6 @@ namespace AegiNext.Mobile.AndroidApp;
 
 internal sealed class DockLayout
 {
-    internal string Id { get; } = Guid.NewGuid().ToString("N");
     internal bool Horizontal
     {
         get; private set;
@@ -24,7 +23,25 @@ internal sealed class DockLayout
 
     internal static DockLayout Standard()
     {
-        return Split(false, 0.61f, Split(true, 0.59f, Group("preview"), Group("subtitles", "styles", "effects", "assets")), Group("timeline"));
+        return Preset(0.61f, 0.59f, Group("subtitles", "styles", "effects", "assets"));
+    }
+
+    internal static DockLayout Timing()
+    {
+        return Preset(0.46f, 0.59f, Group("subtitles", "styles", "effects", "assets"));
+    }
+
+    internal static DockLayout Effects()
+    {
+        var controls = Group("subtitles", "styles", "effects");
+        controls.Active = "effects";
+        return Preset(0.66f, 0.48f, controls);
+    }
+
+    private static DockLayout Preset(float vertical, float horizontal, DockLayout controls)
+    {
+        var upper = Split(true, horizontal, Group("preview"), controls);
+        return Split(false, vertical, upper, Group("timeline"));
     }
 
     internal static DockLayout Group(params string[] panels)
@@ -74,9 +91,21 @@ internal sealed class DockLayout
 
     internal DockLayout Dock(string panel, DockLayout group, string edge)
     {
-        if (group.Panels.Contains(panel) && group.Panels.Count == 1)
+        if (!Groups().Contains(group))
         {
             return this;
+        }
+        if (group.Panels.Contains(panel))
+        {
+            if (edge == "tab")
+            {
+                group.Active = panel;
+                return this;
+            }
+            if (group.Panels.Count == 1)
+            {
+                return this;
+            }
         }
         var root = Remove(panel) ?? Group(panel);
         if (edge == "tab")
@@ -120,10 +149,19 @@ internal sealed class DockLayout
         if (value["panels"] is JsonArray panels)
         {
             var group = Group(panels.Select(p => p!.ToString()).ToArray());
-            group.Active = value.Text("active", group.Active);
+            if (!group.Panels.All(WorkbenchScreen.Names.ContainsKey))
+            {
+                throw new FormatException("Unknown workbench panel.");
+            }
+            var active = value.Text("active");
+            if (group.Panels.Contains(active))
+            {
+                group.Active = active;
+            }
             return group;
         }
-        return Split(value.Flag("horizontal"), (float)value.Number("ratio", 0.5),
+        var ratio = Math.Clamp((float)value.Number("ratio", 0.5), 0.15f, 0.85f);
+        return Split(value.Flag("horizontal"), ratio,
             Read((JsonObject)value["first"]!), Read((JsonObject)value["second"]!));
     }
 }

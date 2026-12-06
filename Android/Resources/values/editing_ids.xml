@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <item type="id" name="styles_panel" />
+  <item type="id" name="styles_open_library" />
+  <item type="id" name="styles_save_preset" />
+  <item type="id" name="styles_apply_current" />
+  <item type="id" name="styles_import" />
+  <item type="id" name="styles_apply_preset" />
+  <item type="id" name="effects_panel" />
+  <item type="id" name="effects_target" />
+  <item type="id" name="effects_apply" />
+  <item type="id" name="effects_apply_parameters" />
+  <item type="id" name="effects_script_source" />
+  <item type="id" name="scene_animation_panel" />
+  <item type="id" name="scene_animation_choose_property" />
+  <item type="id" name="scene_animation_value" />
+  <item type="id" name="scene_animation_add_key" />
+  <item type="id" name="scene_animation_update_key" />
+  <item type="id" name="scene_animation_key_details" />
+  <item type="id" name="koumori_apply" />
+  <item type="id" name="assets_panel" />
+  <item type="id" name="subtitles_toolbar" />
+  <item type="id" name="subtitles_add" />
+  <item type="id" name="subtitles_row_select" />
+  <item type="id" name="subtitles_text" />
+  <item type="id" name="subtitles_start" />
+  <item type="id" name="subtitles_end" />
+  <item type="id" name="subtitles_edit_text" />
+  <item type="id" name="subtitles_karaoke_editor" />
+  <item type="id" name="subtitles_karaoke_toggle" />
+  <item type="id" name="subtitles_karaoke_expand" />
+  <item type="id" name="subtitles_karaoke_axis" />
+  <item type="id" name="subtitles_karaoke_clip" />
+  <item type="id" name="subtitles_karaoke_linked" />
+  <item type="id" name="subtitles_karaoke_snap" />
+  <item type="id" name="subtitles_karaoke_multi_select" />
+  <item type="id" name="subtitles_karaoke_generate" />
+  <item type="id" name="subtitles_karaoke_precision" />
+  <item type="id" name="scene_transform_save" />
+  <item type="id" name="scene_canvas_edit_surface" />
+</resources>

@@ -6,6 +6,9 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 configuration=Debug
 destination=''
 test_selection=''
+test_filters=()
+result_bundle=''
+simulator_appearance=''
 device=''
 team=''
 bundle_id=''
@@ -23,6 +26,9 @@ usage() {
 
 默认使用免签名的 iOS 模拟器构建。模拟器测试使用本次创建的临时设备。
 --device UDID                     指定真机用于构建、测试或安装
+--only-testing IDENTIFIER          仅运行指定 XCTest 类或方法，可重复指定
+--result-bundle PATH               写入指定的 .xcresult，父目录须已存在
+--simulator-appearance light|dark   为本次测试的临时模拟器设置外观
 --team TEAM_ID --bundle-id ID     真机签名参数
 --core-source PATH                开发用桌面源码路径
 --shared-renderer                 使用共享 Skia/HarfBuzz 渲染（默认）
@@ -36,6 +42,9 @@ while (( $# )); do
         --configuration) require_value "$@"; configuration=$2; shift 2 ;;
         --destination) require_value "$@"; destination=$2; shift 2 ;;
         --test) require_value "$@"; test_selection=$2; shift 2 ;;
+        --only-testing) require_value "$@"; test_filters+=("$2"); shift 2 ;;
+        --result-bundle) require_value "$@"; result_bundle=$2; shift 2 ;;
+        --simulator-appearance) require_value "$@"; simulator_appearance=$2; shift 2 ;;
         --device) require_value "$@"; device=$2; shift 2 ;;
         --team) require_value "$@"; team=$2; shift 2 ;;
         --bundle-id) require_value "$@"; bundle_id=$2; shift 2 ;;
@@ -54,6 +63,13 @@ case $test_selection in
     ''|unit|ui|all) ;;
     *) fail '--test 必须为 unit、ui 或 all。' ;;
 esac
+case $simulator_appearance in
+    ''|light|dark) ;;
+    *) fail '--simulator-appearance 必须为 light 或 dark。' ;;
+esac
+if [[ -z $test_selection ]] && { [[ -n $result_bundle$simulator_appearance ]] || (( ${#test_filters[@]} > 0 )); }; then
+    fail '测试筛选、结果路径和模拟器外观需要 --test。'
+fi
 
 if $install && [[ -z $device ]]; then
     fail '真机安装需要 --device 指定设备 UDID。'
@@ -71,6 +87,7 @@ esac
 
 signing_arguments=()
 if [[ $platform == device ]]; then
+    [[ -z $simulator_appearance ]] || fail '真机测试无法设置模拟器外观。'
     validate_signing "$team" "$bundle_id"
     signing_arguments+=("DEVELOPMENT_TEAM=$team" "AEGINEXT_BUNDLE_IDENTIFIER=$bundle_id" CODE_SIGN_STYLE=Automatic)
     if $allow_updates; then
@@ -161,6 +178,9 @@ create_test_simulator() {
     owned_simulator=$(xcrun simctl create "AegiNext Tests $(uuidgen)" "$device_type" "$runtime")
     [[ -n $owned_simulator ]] || fail '无法创建临时测试模拟器。'
     xcrun simctl bootstatus "$owned_simulator" -b
+    if [[ -n $simulator_appearance ]]; then
+        xcrun simctl ui "$owned_simulator" appearance "$simulator_appearance"
+    fi
     destination="platform=iOS Simulator,id=$owned_simulator"
 }
 
@@ -177,18 +197,31 @@ if (( ${#signing_arguments[@]} != 0 )); then arguments+=("${signing_arguments[@]
 build_arguments=("${arguments[@]}")
 
 if [[ -n $test_selection ]]; then
-    result_root="$project_root/build/TestResults"
-    mkdir -p -- "$result_root"
-    result_dir=$(mktemp -d "$result_root/run.XXXXXX")
-    result="$result_dir/$project_name.xcresult"
+    result_dir=''
+    if [[ -n $result_bundle ]]; then
+        result=$result_bundle
+        [[ $result == *.xcresult && ! -e $result && -d $(dirname -- "$result") ]] ||
+            fail '结果路径必须是父目录已经存在的新 .xcresult。'
+    else
+        result_root="$project_root/build/TestResults"
+        mkdir -p -- "$result_root"
+        result_dir=$(mktemp -d "$result_root/run.XXXXXX")
+        result="$result_dir/$project_name.xcresult"
+    fi
     arguments+=(-resultBundlePath "$result" -parallel-testing-enabled NO)
-    case $test_selection in
-        unit) arguments+=("-only-testing:${project_name}Tests") ;;
-        ui) arguments+=("-only-testing:${project_name}UITests") ;;
-    esac
+    if (( ${#test_filters[@]} > 0 )); then
+        for test_filter in "${test_filters[@]}"; do
+            arguments+=("-only-testing:$test_filter")
+        done
+    else
+        case $test_selection in
+            unit) arguments+=("-only-testing:${project_name}Tests") ;;
+            ui) arguments+=("-only-testing:${project_name}UITests") ;;
+        esac
+    fi
     if ! xcodebuild "${arguments[@]}" test; then
         [[ ! -d $result ]] || printf '测试结果：%s\n' "$result" >&2
-        if [[ ! -d $result ]]; then rmdir -- "$result_dir"; fi
+        if [[ ! -d $result && -n $result_dir ]]; then rmdir -- "$result_dir"; fi
         exit 1
     fi
     printf '测试结果：%s\n' "$result"

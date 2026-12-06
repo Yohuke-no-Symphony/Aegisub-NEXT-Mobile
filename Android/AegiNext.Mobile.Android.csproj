@@ -24,6 +24,7 @@
     <ProjectReference Include="../Shared/Engine/AegiNext.Mobile.Engine.csproj" />
     <AndroidAsset Include="../Shared/Resources/DefaultDesktop.aegisettings" Link="Assets/DefaultDesktop.aegisettings" />
     <EmbeddedResource Include="../Shared/Resources/en.lproj/Localizable.strings" LogicalName="AegiNext.Mobile.en.strings" />
+    <EmbeddedResource Include="../Shared/Resources/workbench-design.json" LogicalName="AegiNext.Mobile.workbench-design.json" />
     <AndroidResource Include="../Shared/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" Link="Resources/drawable-nodpi/aeginext.png" />
     <AndroidAsset Include="$(AegiNextAndroidInputs)/Koumori/manifest.json;$(AegiNextAndroidInputs)/Koumori/frontend.json;$(AegiNextAndroidInputs)/Koumori/decoder.json;$(AegiNextAndroidInputs)/Koumori/model.onnx;$(AegiNextAndroidInputs)/Koumori/snap-model.onnx;$(AegiNextAndroidInputs)/Koumori/encoder.onnx;$(AegiNextAndroidInputs)/Koumori/encoder-frontend.json;$(AegiNextAndroidInputs)/Koumori/WHISPER-LICENSE.txt" Link="Assets/Koumori/%(Filename)%(Extension)" />
     <AndroidAsset Include="$(AegiNextAndroidInputs)/KoumoriNotices/ONNXRuntime-LICENSE.txt;$(AegiNextAndroidInputs)/KoumoriNotices/ONNXRuntime-ThirdPartyNotices.txt" Link="Assets/KoumoriNotices/%(Filename)%(Extension)" />

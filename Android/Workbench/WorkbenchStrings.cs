@@ -4,6 +4,7 @@ internal static class WorkbenchStrings
 {
     internal static readonly IReadOnlyDictionary<string, string> English = new Dictionary<string, string>
     {
+        ["正在准备工程"] = "Preparing project",
         ["已打开上次保存的工程副本。现在选择原文件以恢复写入权限？"] = "Opened the last saved copy. Select the original file to restore write access?",
         ["请输入有效的时间码。"] = "Enter a valid timecode.",
         ["上一级"] = "Parent folder",
@@ -14,6 +15,8 @@ internal static class WorkbenchStrings
         ["偏移百分比"] = "Bias (%)",
         ["入点延伸毫秒"] = "Lead-in (ms)",
         ["全部文字"] = "All text",
+        ["列表"] = "List",
+        ["减少"] = "Decrease",
         ["关键帧吸附"] = "Snap to keyframes",
         ["准备中"] = "Preparing",
         ["出点延伸毫秒"] = "Lead-out (ms)",
@@ -28,6 +31,7 @@ internal static class WorkbenchStrings
         ["启用出点延伸"] = "Enable lead-out",
         ["在播放头添加关键帧"] = "Add keyframe at playhead",
         ["基础值"] = "Base value",
+        ["增加"] = "Increase",
         ["复制到工程"] = "Copy into project",
         ["多选"] = "Select multiple",
         ["尺寸"] = "Dimensions",
@@ -76,6 +80,7 @@ internal static class WorkbenchStrings
         ["编辑样式"] = "Edit style",
         ["编辑脚本"] = "Edit script",
         ["脚本"] = "Script",
+        ["蒙版定位"] = "Mask placement",
         ["自动分组"] = "Generate groups",
         ["视频码率"] = "Video bitrate",
         ["计时组"] = "Timing group",

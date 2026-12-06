@@ -13,8 +13,10 @@ struct WorkbenchView: View {
     @State private var showingWelcome = true
     @State private var switchingProject = false
     @State private var keyboardPresentation = WorkbenchKeyboardPresentation()
+    @State private var keyboard = WorkbenchKeyboardInteraction()
     private let settings = MobileSettings.shared
     private let tasks = MobileTaskCenter.shared
+    private let design = WorkbenchDesign.shared
     @State private var layout = DockNode.standard
     @State private var phoneTab = WorkbenchPanel.timeline
     @State private var namedLayouts: [DockPreset] = []
@@ -49,7 +51,8 @@ struct WorkbenchView: View {
     private var workspace: some View {
         GeometryReader { geometry in
             let compact = UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact
-                || geometry.size.width < 670 || (windowContentHeight ?? geometry.size.height) < 390
+                || geometry.size.width < design.metric("compactWidth")
+                || (windowContentHeight ?? geometry.size.height) < design.metric("compactHeight")
             VStack(spacing: 0) {
                 header(compact: compact)
                 Divider().overlay(WorkbenchTheme.separator)
@@ -57,7 +60,7 @@ struct WorkbenchView: View {
                     phoneLayout(size: geometry.size)
                 } else {
                     DockSurface(node: layout, root: $layout, content: panel)
-                        .padding(10)
+                        .padding(design.metric("dockOuterInset"))
                 }
             }
         }
@@ -67,8 +70,10 @@ struct WorkbenchView: View {
 
     var body: some View {
         pageContent
+        .parityBounds("parity.screen", windowSafeArea: true)
         .background {
-            WorkbenchKeyboardShortcuts(presentation: keyboardPresentation, bindings: shortcutBindings, perform: runShortcut)
+            WorkbenchKeyboardShortcuts(keyboard: keyboard, presentation: keyboardPresentation,
+                                       enabled: shortcutsEnabled, bindings: shortcutBindings, perform: runShortcut)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
@@ -285,9 +290,9 @@ struct WorkbenchView: View {
             }
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, compact ? 10 : 14)
+        .padding(.horizontal, design.metric(compact ? "compactHorizontalInset" : "regularHorizontalInset"))
         .padding(windowControlsInsets)
-        .frame(minHeight: 61)
+        .frame(minHeight: design.metric("headerMinimumHeight"))
         .background {
             if UIDevice.current.userInterfaceIdiom == .pad {
                 WindowControlsInsetsReader(insets: $windowControlsInsets, windowContentHeight: $windowContentHeight)
@@ -297,13 +302,17 @@ struct WorkbenchView: View {
         .background(WorkbenchTheme.panel)
     }
 
-    private var shortcutBindings: [MobileShortcut: MobileShortcutKey] {
-        guard !session.isSavingProject, !switchingProject, sheet == nil, !showingImporter, pendingSwitch == nil,
-              saveDestination == nil, projectMerge == nil, mediaRelink == nil, subtitleImportReview == nil,
-              session.errorMessage == nil, session.projectDirectoryToAuthorize == nil else { return [:] }
+    private var shortcutsEnabled: Bool {
+        !session.isSavingProject && !switchingProject && sheet == nil && !showingImporter && pendingSwitch == nil
+            && saveDestination == nil && projectMerge == nil && mediaRelink == nil && subtitleImportReview == nil
+            && session.errorMessage == nil && session.projectDirectoryToAuthorize == nil
+    }
+
+    private var shortcutBindings: [MobileShortcut: [MobileShortcutKey]] {
         var commands: [MobileShortcut] = [.newProject, .openProject, .settings]
         if !showingWelcome {
             commands += [.mergeProject, .importSubtitles, .openMedia, .saveProject, .saveProjectAs, .exportSubtitles, .exportVideo]
+            commands += MobileShortcut.allCases.filter(\.isSubtitlePanelAction)
         }
         if session.snapshot?.canUndo == true { commands.append(.undo) }
         if session.snapshot?.canRedo == true { commands.append(.redo) }
@@ -315,9 +324,7 @@ struct WorkbenchView: View {
                          .auditionSubtitleEnd]
         }
         if session.canSeekSelectedClipBoundary { commands += [.seekClipStart, .seekClipEnd] }
-        return Dictionary(uniqueKeysWithValues: commands.compactMap { command in
-            MobileShortcutKey(settings.shortcut(command)).map { (command, $0) }
-        })
+        return settings.workbenchShortcutBindings(for: commands)
     }
 
     private func runShortcut(_ command: MobileShortcut) {
@@ -342,7 +349,7 @@ struct WorkbenchView: View {
         case .auditionBeforeSubtitle, .auditionAfterSubtitle, .auditionSubtitleBegin, .auditionSubtitle, .auditionSubtitleEnd:
             session.auditionSubtitle(command)
         case .seekClipStart, .seekClipEnd: session.seekSelectedClipBoundary(command)
-        default: break
+        case .addSubtitle, .deleteSubtitle, .splitSubtitle, .mergeSubtitle, .subtitleDetails, .copyClips, .pasteClips: break
         }
     }
 
@@ -353,32 +360,35 @@ struct WorkbenchView: View {
     }
 
     private func phoneLayout(size: CGSize) -> some View {
-        let previewHeight = max(112, min(size.width * 0.58 + 43, size.height * 0.38))
+        let previewHeight = max(design.metric("previewMinimumHeight"), min(
+            size.width * design.metric("previewWidthRatio") + design.metric("previewWidthOffset"),
+            size.height * design.metric("previewHeightRatio")
+        ))
         return VStack(spacing: 0) {
             PreviewPanel(session: session, compact: true, showImport: showImport)
                 .frame(height: previewHeight)
             Divider().overlay(WorkbenchTheme.separator)
             panel(phoneTab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(7)
+                .padding(design.metric("phonePanelInset"))
                 .background(WorkbenchTheme.panel)
             Divider().overlay(WorkbenchTheme.separator)
-            HStack(spacing: 4) {
+            HStack(spacing: design.metric("phoneTabSpacing")) {
                 ForEach(WorkbenchPanel.phonePanels) { entry in
                     Button {
                         phoneTab = entry
                     } label: {
                         VStack(spacing: 4) {
                             Image(systemName: entry == .more ? "ellipsis.circle" : entry.icon)
-                                .font(.system(size: 19, weight: .medium))
-                                .frame(height: 21)
+                                .font(.system(size: design.metric("phoneTabIconSize"), weight: .medium))
+                                .frame(height: design.metric("phoneTabIconHeight"))
                             Text(entry.title).font(.caption2).lineLimit(1)
                         }
                         .foregroundStyle(phoneTab == entry ? WorkbenchTheme.accent : Color.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .frame(maxWidth: .infinity, minHeight: design.metric("phoneTabMinimumHeight"))
                         .background(
-                            phoneTab == entry ? WorkbenchTheme.accent.opacity(0.12) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 8)
+                            phoneTab == entry ? WorkbenchTheme.accent.opacity(design.metric("phoneTabSelectedOpacity")) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: design.metric("phoneTabRadius"))
                         )
                         .contentShape(Rectangle())
                     }
@@ -387,8 +397,8 @@ struct WorkbenchView: View {
                     .accessibilityAddTraits(phoneTab == entry ? .isSelected : [])
                 }
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
+            .padding(.horizontal, design.metric("phoneTabInset"))
+            .padding(.vertical, design.metric("phoneTabVerticalInset"))
             .fixedSize(horizontal: false, vertical: true)
             .background(WorkbenchTheme.inset)
         }
@@ -398,7 +408,7 @@ struct WorkbenchView: View {
         switch entry {
         case .preview: AnyView(PreviewPanel(session: session, showImport: showImport))
         case .timeline: AnyView(TimelinePanel(session: session))
-        case .subtitles: AnyView(SubtitlesPanel(session: session))
+        case .subtitles: AnyView(SubtitlesPanel(session: session, keyboard: keyboard))
         case .styles: AnyView(StylesPanel(session: session) { showImport(.styles) })
         case .effects: AnyView(EffectsPanel(session: session))
         case .assets: AnyView(ProjectAssetsPanel(session: session))

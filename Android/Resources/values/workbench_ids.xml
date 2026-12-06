@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="workbench_screen" />
+    <item type="id" name="workbench_popup_menu" />
+    <item type="id" name="welcome_recent" />
+    <item type="id" name="workbench_import_subtitles" />
+    <item type="id" name="workbench_merge" />
+    <item type="id" name="workbench_welcome" />
+    <item type="id" name="layouts_sheet" />
+    <item type="id" name="layouts_close" />
+    <item type="id" name="assets_sheet" />
+    <item type="id" name="assets_close" />
+</resources>

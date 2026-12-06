@@ -51,7 +51,11 @@ struct ExportPanel: View {
             }
             .navigationTitle("导出")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }.accessibilityIdentifier("export.close")
+                }
+            }
         }
         .accessibilityIdentifier("export.sheet")
         .tint(WorkbenchTheme.accent)

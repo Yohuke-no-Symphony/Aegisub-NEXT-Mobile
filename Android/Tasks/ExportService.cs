@@ -25,7 +25,10 @@ internal sealed class ExportService : Service
     {
         var intent = new Intent(context, typeof(ExportService));
         intent.PutExtra("job", id);
-        pending.TryAdd(id, 0);
+        if (!pending.TryAdd(id, 0))
+        {
+            return;
+        }
         try
         {
             context.StartForegroundService(intent);
@@ -40,6 +43,10 @@ internal sealed class ExportService : Service
     internal static void Cancel(string id)
     {
         if (active.TryGetValue(id, out var cancellation))
+        {
+            cancellation.Cancel();
+        }
+        else if (pending.TryUpdate(id, 1, 0) && active.TryGetValue(id, out cancellation))
         {
             cancellation.Cancel();
         }
@@ -73,7 +80,10 @@ internal sealed class ExportService : Service
         var cancellation = new CancellationTokenSource();
         if (active.TryAdd(id, cancellation))
         {
-            pending.TryRemove(id, out _);
+            if (pending.TryRemove(id, out var cancel) && cancel != 0)
+            {
+                cancellation.Cancel();
+            }
             _ = RunJob(id, cancellation);
         }
         else
@@ -138,7 +148,7 @@ internal sealed class ExportService : Service
         {
             VideoJobStore.State(folder, interrupted.ContainsKey(id) ? "interrupted" : "cancelled");
         }
-        catch (FileNotFoundException error)
+        catch (IOException error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
             VideoJobStore.State(folder, "needsMedia", message: error.Message);
         }

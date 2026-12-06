@@ -15,6 +15,7 @@ struct MobileShortcutKey: Equatable {
     private static let functionKeys = [UIKeyCommand.f1, UIKeyCommand.f2, UIKeyCommand.f3, UIKeyCommand.f4,
                                        UIKeyCommand.f5, UIKeyCommand.f6, UIKeyCommand.f7, UIKeyCommand.f8,
                                        UIKeyCommand.f9, UIKeyCommand.f10, UIKeyCommand.f11, UIKeyCommand.f12]
+    private static let backspaceInputs = Set([UIKeyCommand.inputDelete, "\u{08}", "\u{7F}"])
 
     var reservedForTextInput: Bool {
         if Self.functionKeys.contains(input) { return false }
@@ -25,12 +26,29 @@ struct MobileShortcutKey: Equatable {
     }
 
     init(input: String, modifiers: UIKeyModifierFlags) {
-        self.input = input
+        if MobileShortcutGesture.enterInputs.contains(input) {
+            self.input = "\r"
+        } else if Self.backspaceInputs.contains(input) {
+            self.input = UIKeyCommand.inputDelete
+        } else {
+            self.input = input
+        }
         self.modifiers = modifiers
     }
 
     init?(_ shortcut: String) {
         guard let binding = MobileShortcutGesture(shortcut) else { return nil }
+        self.init(gesture: binding)
+    }
+
+    @MainActor init?(press: UIPress) {
+        guard let key = press.key,
+              let binding = MobileShortcutGesture(characters: key.charactersIgnoringModifiers,
+                                                 code: key.keyCode, flags: key.modifierFlags) else { return nil }
+        self.init(gesture: binding)
+    }
+
+    private init(gesture binding: MobileShortcutGesture) {
         if binding.name.first == "F", let number = Int(binding.name.dropFirst()), (1...12).contains(number) {
             input = Self.functionKeys[number - 1]
         } else {
@@ -44,9 +62,17 @@ struct MobileShortcutKey: Equatable {
         modifiers = flags
     }
 
-    @MainActor func command(title: String, action: Selector) -> UIKeyCommand {
-        let command = UIKeyCommand(title: title, action: action, input: input, modifierFlags: modifiers)
-        command.wantsPriorityOverSystemBehavior = true
-        return command
+    @MainActor func commands(title: String, action: Selector) -> [UIKeyCommand] {
+        let inputs: [String]
+        switch input {
+        case "\r": inputs = MobileShortcutGesture.enterInputs
+        case UIKeyCommand.inputDelete: inputs = Self.backspaceInputs.sorted()
+        default: inputs = [input]
+        }
+        return inputs.map { input in
+            let command = UIKeyCommand(title: title, action: action, input: input, modifierFlags: modifiers)
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
     }
 }

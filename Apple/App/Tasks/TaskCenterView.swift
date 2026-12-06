@@ -74,7 +74,11 @@ struct TaskCenterView: View {
             }
             .navigationTitle("任务中心")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }.accessibilityIdentifier("tasks.close")
+                }
+            }
         }
         .accessibilityIdentifier("tasks.sheet")
         .fileImporter(isPresented: $choosingMedia, allowedContentTypes: [.movie, .video, .audiovisualContent]) { result in

@@ -8,6 +8,16 @@ namespace AegiNext.Mobile.AndroidApp;
 
 internal sealed partial class WorkbenchHost
 {
+    public Task<string> ReadVideoTimingIndex(CancellationToken token)
+    {
+        if (mediaFile is not { } source || videoIndex is not { } track)
+        {
+            throw new IOException("当前工程没有可读取的视频轨道。");
+        }
+        var offset = EditingTimestamp.From(state["media"]?["playbackOrigin"]);
+        return Task.Run(() => MediaTimingIndex.Read(source, track, offset, token), token);
+    }
+
     private async Task ChooseMedia(Uri uri)
     {
         var tree = treeUri is null ? null : Uri.Parse(treeUri);
@@ -37,12 +47,21 @@ internal sealed partial class WorkbenchHost
         var path = new[] { local, (string?)reference["externalPath"], last }.FirstOrDefault(File.Exists);
         if (path is null)
         {
-            state["mediaIssue"] = "请重新关联工程媒体或授权工程文件夹。";
+            mediaIssue = L("请重新关联工程媒体或授权工程文件夹。");
             media.Seek(position);
             Refresh();
             return;
         }
-        await SelectMedia(path, false, position);
+        try
+        {
+            await SelectMedia(path, false, position);
+        }
+        catch (Exception error) when (error is IOException or Java.IO.IOException or Java.Lang.IllegalArgumentException)
+        {
+            mediaIssue = L(error.Message);
+            media.Seek(position);
+            Refresh();
+        }
     }
 
     private async Task SelectMedia(string path, bool choose, double position)
@@ -56,20 +75,26 @@ internal sealed partial class WorkbenchHost
         }
         var videos = streams.Where(stream => stream.Video).ToList();
         var audios = streams.Where(stream => !stream.Video).ToList();
-        int? video = choose ? videos.FirstOrDefault()?.Index : (int?)state["media"]?["videoStreamIndex"];
-        int? audio = choose ? audios.FirstOrDefault()?.Index : (int?)state["media"]?["audioStreamIndex"];
+        int? video = choose ? (path == mediaFile ? videoIndex : videos.FirstOrDefault()?.Index) : (int?)state["media"]?["videoStreamIndex"];
+        int? audio = choose ? (path == mediaFile ? audioIndex : audios.FirstOrDefault()?.Index) : (int?)state["media"]?["audioStreamIndex"];
+        if (generation != mediaGeneration || project != documentGeneration || disposed)
+        {
+            return;
+        }
         if (choose)
         {
-            if (videos.Count > 0)
-            {
-                video = await SelectStream("视频流", videos, video);
-            }
-            if (audios.Count > 0)
-            {
-                audio = await SelectStream("音频流", audios, audio);
-            }
+            await new MediaStreamSelectionPanel(new(activity, this)).Show(path, mediaIssue, streams, video, audio,
+                (selectedVideo, selectedAudio) => ConnectMedia(path, streams, selectedVideo, selectedAudio, true, position, generation, project));
+            return;
         }
-        if (video is not null && videos.All(s => s.Index != video) || audio is not null && audios.All(s => s.Index != audio))
+        await ConnectMedia(path, streams, video, audio, false, position, generation, project);
+    }
+
+    private async Task ConnectMedia(string path, IReadOnlyList<MediaStreamInfo> streams, int? video, int? audio, bool bind,
+        double position, int generation, int project)
+    {
+        if (video is not null && !streams.Any(s => s.Video && s.Index == video) ||
+            audio is not null && !streams.Any(s => !s.Video && s.Index == audio))
         {
             throw new IOException("找不到工程引用的音视频流，请重新关联。");
         }
@@ -82,7 +107,7 @@ internal sealed partial class WorkbenchHost
             {
                 return;
             }
-            if (choose)
+            if (bind)
             {
                 Execute(new()
                 {
@@ -107,6 +132,8 @@ internal sealed partial class WorkbenchHost
             selectedFile = selection;
             videoIndex = video;
             audioIndex = audio;
+            mediaStreamCount = streams.Count;
+            mediaFrameRate = streams.FirstOrDefault(stream => stream.Index == video)?.FrameRate ?? 0;
             var duration = streams.Where(s => s.Index == video || s.Index == audio).Select(s => s.DurationUs / 1_000_000d).DefaultIfEmpty().Max();
             media.Load(selection, position, duration);
             if (previous is not null && previous != oldSource && previous != selection)
@@ -114,7 +141,7 @@ internal sealed partial class WorkbenchHost
                 File.Delete(previous);
             }
             selection = null;
-            state.Remove("mediaIssue");
+            mediaIssue = null;
             SaveDraft();
             Refresh();
             BeginWaveform(path, audio);
@@ -126,20 +153,6 @@ internal sealed partial class WorkbenchHost
                 File.Delete(temporary);
             }
         }
-    }
-
-    private Task<int?> SelectStream(string title, List<MediaStreamInfo> choices, int? selected)
-    {
-        var result = new TaskCompletionSource<int?>();
-        var labels = new[] { L("无") }.Concat(choices.Select(s => $"#{s.Index}  {s.Mime}  {s.Language}")).ToArray();
-        var index = choices.FindIndex(item => item.Index == selected) + 1;
-        var dialog = new AlertDialog.Builder(activity).SetTitle(L(title))!
-            .SetSingleChoiceItems(labels, index, (_, e) => index = e.Which)!
-            .SetNegativeButton(L("取消"), (_, _) => result.TrySetCanceled())!
-            .SetPositiveButton(L("确定"), (_, _) => result.TrySetResult(index == 0 ? null : choices[index - 1].Index))!.Create()!;
-        dialog.CancelEvent += (_, _) => result.TrySetCanceled();
-        dialog.Show();
-        return result.Task;
     }
 
     private void BeginWaveform(string path, int? audio)
@@ -223,13 +236,13 @@ internal sealed partial class WorkbenchHost
             foreach (var kind in new[] { "start", "end" })
             {
                 var times = (results["boundaries"]?.AsArray() ?? []).Where(node => (string?)node?["kind"] == kind)
-                    .Select(node => (double)node!["sample"]! / rate + Origin).Order();
+                    .Select(node => (double)node!["sample"]! / rate - Origin).Order();
                 snapBoundaries[kind] = new JsonArray(times.Select(time => (JsonNode?)JsonValue.Create(time)).ToArray());
             }
             candidates = new JsonArray((results["segments"]?.AsArray() ?? []).Select(node => (JsonNode?)new JsonObject
             {
-                ["start"] = (double)node!["startSample"]! / rate + Origin,
-                ["end"] = (double)node["endSample"]! / rate + Origin,
+                ["start"] = (double)node!["startSample"]! / rate - Origin,
+                ["end"] = (double)node["endSample"]! / rate - Origin,
                 ["score"] = node["score"]?.DeepClone()
             }).ToArray());
             job["state"] = "completed";
@@ -299,12 +312,20 @@ internal sealed partial class WorkbenchHost
         var id = Guid.NewGuid().ToString("N");
         var folder = VideoJobStore.Folder(activity, id);
         Directory.CreateDirectory(folder);
+        using var cancellation = new CancellationTokenSource();
+        var token = cancellation.Token;
+        VideoJobStore.BeginPreparing(id, cancellation);
+        var source = mediaFile;
+        var job = new JsonObject
+        {
+            ["id"] = id, ["kind"] = "video", ["title"] = state.Text("projectDisplayName", state.Text("name", "AegiNext")),
+            ["source"] = source, ["video"] = videoIndex, ["audio"] = audioIndex, ["options"] = options.DeepClone(),
+            ["resource"] = projectUri ?? DraftFile, ["recoveryResource"] = DraftFile, ["projectId"] = state.Text("id"), ["state"] = "preparing",
+            ["progress"] = 0d, ["started"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ["retryable"] = false
+        };
         try
         {
-            var source = mediaFile;
-            var audio = audioIndex;
-            var video = videoIndex;
-            var title = (string?)state["name"] ?? "AegiNext";
+            VideoJobStore.Save(folder, job);
             var request = new JsonObject
             {
                 ["kind"] = "freezeExport",
@@ -314,29 +335,26 @@ internal sealed partial class WorkbenchHost
                 ["ids"] = (options["ids"] ?? visible)?.DeepClone()
             };
             var project = core.Query(EngineJson.Bytes(request));
-            await File.WriteAllBytesAsync(Path.Combine(folder, "project.aeginext"), project);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "project.aeginext"), project, token);
             using var input = File.OpenRead(source);
-            var hash = Convert.ToHexString(await SHA256.HashDataAsync(input));
-            VideoJobStore.Save(folder, new JsonObject
-            {
-                ["id"] = id,
-                ["kind"] = "video",
-                ["title"] = title,
-                ["source"] = source,
-                ["sha256"] = hash,
-                ["video"] = video,
-                ["audio"] = audio,
-                ["options"] = options.DeepClone(),
-                ["state"] = "queued",
-                ["progress"] = 0d,
-                ["started"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-            });
+            job["sha256"] = Convert.ToHexString(await SHA256.HashDataAsync(input, token));
+            token.ThrowIfCancellationRequested();
+            job["state"] = "queued";
+            job["retryable"] = true;
+            VideoJobStore.Save(folder, job);
             ExportService.Start(activity, id);
         }
-        catch
+        catch (System.OperationCanceledException)
         {
-            Directory.Delete(folder, true);
-            throw;
+            VideoJobStore.State(folder, "cancelled");
+        }
+        catch (Exception error)
+        {
+            VideoJobStore.State(folder, "failed", message: error.GetBaseException().Message);
+        }
+        finally
+        {
+            VideoJobStore.EndPreparing(id);
         }
         Refresh();
     }
@@ -363,7 +381,15 @@ internal sealed partial class WorkbenchHost
             var folder = VideoJobStore.Folder(activity, id);
             if (action == "taskCancel")
             {
-                ExportService.Cancel(id);
+                var state = VideoJobStore.Read(folder).Text("state");
+                if (state is "preparing" or "queued" or "running")
+                {
+                    VideoJobStore.State(folder, "cancelling");
+                    if (!VideoJobStore.CancelPreparing(id))
+                    {
+                        ExportService.Cancel(id);
+                    }
+                }
             }
             else if (!ExportService.IsActive(id))
             {
@@ -373,6 +399,10 @@ internal sealed partial class WorkbenchHost
                 }
                 else
                 {
+                    if (!VideoJobStore.Read(folder).Flag("retryable", true))
+                    {
+                        throw new IOException("请重新开始压制。");
+                    }
                     VideoJobStore.State(folder, "queued");
                     ExportService.Start(activity, id);
                 }
@@ -387,6 +417,23 @@ internal sealed partial class WorkbenchHost
         using var stream = File.OpenRead(Path.Combine(folder, "output.mp4"));
         documents.Write(uri, stream.CopyTo);
     });
+
+    private void ShareVideo(string id)
+    {
+        var folder = VideoJobStore.Folder(activity, id);
+        var job = VideoJobStore.Read(folder);
+        var file = Path.Combine(folder, "output.mp4");
+        if (job.Text("state") != "completed" || !File.Exists(file))
+        {
+            throw new IOException("视频尚未完成。");
+        }
+        var uri = AndroidX.Core.Content.FileProvider.GetUriForFile(activity, activity.PackageName + ".exports", new Java.IO.File(file));
+        using var send = new global::Android.Content.Intent(global::Android.Content.Intent.ActionSend);
+        send.SetType("video/mp4");
+        send.PutExtra(global::Android.Content.Intent.ExtraStream, uri);
+        send.AddFlags(global::Android.Content.ActivityFlags.GrantReadUriPermission);
+        activity.StartActivity(global::Android.Content.Intent.CreateChooser(send, L("存储或分享影片")));
+    }
 
     private async Task RelinkJob(Uri uri, JsonObject options)
     {

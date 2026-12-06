@@ -84,8 +84,15 @@ public sealed class MainActivity : Activity
 
     protected override void OnPause()
     {
+        screen?.FlushSubtitleDrafts();
         host?.OnPause();
         base.OnPause();
+    }
+
+    protected override void OnResume()
+    {
+        base.OnResume();
+        VideoJobStore.ResumeQueued(this);
     }
 
     protected override void OnSaveInstanceState(Bundle outState)

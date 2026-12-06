@@ -66,8 +66,16 @@
 			path = Tests/UI;
 			sourceTree = "<group>";
 		};
-		A60100000000000000000031 /* Shared test fixtures */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ../Shared/Tests/Fixtures; sourceTree = "<group>"; };
-		A60100000000000000000032 /* Shared resources */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ../Shared/Resources; sourceTree = "<group>"; };
+		A60100000000000000000031 /* ../Shared/Tests/Fixtures */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ../Shared/Tests/Fixtures;
+			sourceTree = "<group>";
+		};
+		A60100000000000000000032 /* ../Shared/Resources */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ../Shared/Resources;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -100,9 +108,9 @@
 			isa = PBXGroup;
 			children = (
 				A60100000000000000000008 /* App */,
-				A60100000000000000000032 /* Shared resources */,
+				A60100000000000000000032 /* ../Shared/Resources */,
 				A60100000000000000000009 /* Tests/Unit */,
-				A60100000000000000000031 /* Shared test fixtures */,
+				A60100000000000000000031 /* ../Shared/Tests/Fixtures */,
 				A6010000000000000000000A /* Tests/UI */,
 				A6010000000000000000000B /* Config/Mobile.xcconfig */,
 				A6010000000000000000000C /* AegiNextEngine.xcframework */,
@@ -139,7 +147,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				A60100000000000000000008 /* App */,
-				A60100000000000000000032 /* Shared resources */,
+				A60100000000000000000032 /* ../Shared/Resources */,
 			);
 			name = AegiNextMobile;
 			productName = AegiNextMobile;
@@ -161,7 +169,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				A60100000000000000000009 /* Tests/Unit */,
-				A60100000000000000000031 /* Shared test fixtures */,
+				A60100000000000000000031 /* ../Shared/Tests/Fixtures */,
 			);
 			name = AegiNextMobileTests;
 			productName = AegiNextMobileTests;
