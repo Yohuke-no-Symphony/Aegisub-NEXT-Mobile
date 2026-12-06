@@ -2,7 +2,7 @@ using Android.Views;
 
 namespace AegiNext.Mobile.AndroidApp;
 
-internal sealed class AdaptiveCards(WorkbenchUi ui, int minimumWidth, int height) : ViewGroup(ui.Activity)
+internal sealed class AdaptiveCards(WorkbenchUi ui, int minimumWidth, int height, bool fitItems = false) : ViewGroup(ui.Activity)
 {
     private int columns = 1;
     private int tileWidth;
@@ -14,6 +14,14 @@ internal sealed class AdaptiveCards(WorkbenchUi ui, int minimumWidth, int height
     {
         var width = MeasureSpec.GetSize(widthMeasureSpec);
         columns = Math.Max(1, (width + gap) / (minimum + gap));
+        if (fitItems)
+        {
+            columns = Math.Min(columns, Math.Max(1, ChildCount));
+            if (ChildCount == 4 && columns == 3)
+            {
+                columns = 2;
+            }
+        }
         tileWidth = Math.Max(0, (width - (columns - 1) * gap) / columns);
         for (var index = 0; index < ChildCount; index++)
         {

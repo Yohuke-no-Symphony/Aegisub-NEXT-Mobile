@@ -8,6 +8,8 @@ namespace AegiNext.Mobile.AndroidApp;
 
 internal sealed partial class WorkbenchHost
 {
+    private CancellationTokenSource? mediaSelection;
+
     public Task<string> ReadVideoTimingIndex(CancellationToken token)
     {
         if (mediaFile is not { } source || videoIndex is not { } track)
@@ -20,15 +22,27 @@ internal sealed partial class WorkbenchHost
 
     private async Task ChooseMedia(Uri uri)
     {
+        using var selection = BeginMediaSelection();
+        var token = selection.Token;
         var tree = treeUri is null ? null : Uri.Parse(treeUri);
         var directory = projectDirectory;
-        var generation = documentGeneration;
-        var destination = await Task.Run(() => documents.LocalAsset(uri, tree, directory));
-        if (documentGeneration != generation || disposed)
+        var name = documents.Name(uri);
+        var scratch = Path.Combine(activity.CacheDir!.AbsolutePath, $"picked-media-{Guid.NewGuid():N}{Path.GetExtension(name)}");
+        try
         {
-            return;
+            var target = await Task.Run(() => documents.ProjectAssetPath(uri, tree, directory) ??
+                Path.Combine(documents.DirectoryFor(uri), name), token);
+            await documents.CopyToStage(uri, scratch, token);
+            await ReviewMedia(scratch, name, target, choose: true, media.Position, token);
         }
-        await SelectMedia(destination, true, media.Position);
+        finally
+        {
+            if (selectedFile != scratch)
+            {
+                File.Delete(scratch);
+            }
+            CompleteMediaSelection(selection);
+        }
     }
 
     private async Task RestoreMedia(string? last, double position)
@@ -66,93 +80,219 @@ internal sealed partial class WorkbenchHost
 
     private async Task SelectMedia(string path, bool choose, double position)
     {
-        var generation = ++mediaGeneration;
-        var project = documentGeneration;
-        var streams = await Task.Run(() => MediaStreams.Inspect(path));
+        using var selection = BeginMediaSelection();
+        try
+        {
+            await ReviewMedia(path, Path.GetFileName(path), target: null, choose, position, selection.Token);
+        }
+        finally
+        {
+            CompleteMediaSelection(selection);
+        }
+    }
+
+    private CancellationTokenSource BeginMediaSelection()
+    {
+        CancelMediaSelection();
+        mediaSelection = new();
+        return mediaSelection;
+    }
+
+    private void CompleteMediaSelection(CancellationTokenSource selection)
+    {
+        if (ReferenceEquals(mediaSelection, selection))
+        {
+            mediaSelection = null;
+        }
+    }
+
+    private void CancelMediaSelection()
+    {
+        mediaSelection?.Cancel();
+        mediaSelection = null;
+    }
+
+    private async Task ReviewMedia(string path, string name, string? target, bool choose, double position, CancellationToken token)
+    {
+        var (streams, duration) = await Task.Run(() =>
+        {
+            var options = MediaStreams.Inspect(path);
+            return (options, MediaStreams.ContainerDuration(path, options));
+        }, token);
+        token.ThrowIfCancellationRequested();
         if (streams.Count == 0)
         {
             throw new InvalidDataException("文件中没有可播放的音视频流。");
         }
         var videos = streams.Where(stream => stream.Video).ToList();
         var audios = streams.Where(stream => !stream.Video).ToList();
-        int? video = choose ? (path == mediaFile ? videoIndex : videos.FirstOrDefault()?.Index) : (int?)state["media"]?["videoStreamIndex"];
-        int? audio = choose ? (path == mediaFile ? audioIndex : audios.FirstOrDefault()?.Index) : (int?)state["media"]?["audioStreamIndex"];
-        if (generation != mediaGeneration || project != documentGeneration || disposed)
-        {
-            return;
-        }
+        var reference = state["media"];
+        var video = reference is null ? videos.FirstOrDefault()?.Index : (int?)reference["videoStreamIndex"];
+        var audio = reference is null ? audios.FirstOrDefault()?.Index : (int?)reference["audioStreamIndex"];
         if (choose)
         {
-            await new MediaStreamSelectionPanel(new(activity, this)).Show(path, mediaIssue, streams, video, audio,
-                (selectedVideo, selectedAudio) => ConnectMedia(path, streams, selectedVideo, selectedAudio, true, position, generation, project));
+            await new MediaStreamSelectionPanel(new(activity, this)).Show(name, mediaIssue, streams, video, audio,
+                (selectedVideo, selectedAudio) => ConnectMedia(path, target, streams, selectedVideo, selectedAudio, true, PositionSeconds,
+                    duration, token), token);
             return;
         }
-        await ConnectMedia(path, streams, video, audio, false, position, generation, project);
+        await ConnectMedia(path, target, streams, video, audio, false, position, duration, token);
     }
 
-    private async Task ConnectMedia(string path, IReadOnlyList<MediaStreamInfo> streams, int? video, int? audio, bool bind,
-        double position, int generation, int project)
+    private async Task ConnectMedia(string path, string? target, IReadOnlyList<MediaStreamInfo> streams, int? video, int? audio,
+        bool bind, double position, double duration, CancellationToken token)
     {
-        if (video is not null && !streams.Any(s => s.Video && s.Index == video) ||
-            audio is not null && !streams.Any(s => !s.Video && s.Index == audio))
+        var videoStream = streams.FirstOrDefault(stream => stream.Video && stream.Index == video);
+        if ((video is not null && videoStream is null) || (audio is not null && !streams.Any(stream => !stream.Video && stream.Index == audio)))
         {
             throw new IOException("找不到工程引用的音视频流，请重新关联。");
         }
         var temporary = Path.Combine(activity.CacheDir!.AbsolutePath, $"streams-{Guid.NewGuid():N}.mp4");
-        string? selection = null;
+        PreparedMediaPlayback? prepared = null;
+        string? created = null;
+        string? destinationStage = null;
+        var committed = false;
         try
         {
-            selection = await Task.Run(() => MediaStreams.Select(path, streams, video, audio, temporary, CancellationToken.None));
-            if (generation != mediaGeneration || project != documentGeneration || disposed)
+            var (selection, frameTimes) = await Task.Run(() =>
             {
-                return;
+                var selected = MediaStreams.Select(path, streams, video, audio, temporary, token);
+                return (selected, videoStream is null ? [] : MediaTimingIndex.ReadFrameTimes(selected, token));
+            }, token);
+            var absolutePosition = Math.Max(0, bind ? position + Origin : position);
+            var selectedDuration = streams.Where(stream => stream.Index == video || stream.Index == audio)
+                .Select(stream => stream.DurationUs / 1_000_000d).DefaultIfEmpty().Max();
+            var decoderPosition = selectedDuration > 0 ? Math.Min(absolutePosition, selectedDuration) : absolutePosition;
+            prepared = await media.Prepare(selection, videoStream, audio is not null, decoderPosition, frameTimes, token);
+            if (duration <= 0)
+            {
+                duration = prepared.Player.Duration / 1000d;
+                if (duration <= 0)
+                {
+                    throw new IOException("文件中没有可播放的音视频流。");
+                }
+            }
+            var (source, needsCopy) = target is null ? (path, false) : await ResolveMediaDestination(path, target, token);
+            if (needsCopy)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+                destinationStage = source + $".{Guid.NewGuid():N}.tmp";
+                await using var input = File.OpenRead(path);
+                await using var output = new FileStream(destinationStage, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true);
+                await input.CopyToAsync(output, token);
+                await output.FlushAsync(token);
+            }
+            token.ThrowIfCancellationRequested();
+            if (bind && projectBusy)
+            {
+                throw new OperationCanceledException();
+            }
+            if (destinationStage is not null)
+            {
+                File.Move(destinationStage, source);
+                destinationStage = null;
+                created = source;
             }
             if (bind)
             {
-                Execute(new()
+                var command = new JsonObject
                 {
                     ["kind"] = "bindMedia",
-                    ["path"] = path,
+                    ["path"] = source,
                     ["projectPath"] = Path.Combine(projectDirectory, "project.aeginext"),
                     ["audioOnly"] = video is null,
                     ["hasAudio"] = audio is not null,
                     ["videoStreamIndex"] = video,
                     ["audioStreamIndex"] = audio
-                });
+                };
+                Scope(command);
+                state = EngineJson.Object(core.Command(EngineJson.Bytes(command)));
+                dirty = true;
             }
-            if (mediaFile != path || audioIndex != audio)
+            var previous = selectedFile;
+            var oldSource = mediaFile;
+            if (oldSource != source || audioIndex != audio || target is not null)
             {
+                mediaGeneration++;
                 timingWork?.Cancel();
                 candidates = [];
                 snapBoundaries = new();
             }
-            var previous = selectedFile;
-            var oldSource = mediaFile;
-            mediaFile = path;
+            mediaFile = source;
             selectedFile = selection;
             videoIndex = video;
             audioIndex = audio;
             mediaStreamCount = streams.Count;
-            mediaFrameRate = streams.FirstOrDefault(stream => stream.Index == video)?.FrameRate ?? 0;
-            var duration = streams.Where(s => s.Index == video || s.Index == audio).Select(s => s.DurationUs / 1_000_000d).DefaultIfEmpty().Max();
-            media.Load(selection, position, duration);
+            mediaFrameRate = videoStream?.FrameRate ?? 0;
+            media.Load(prepared, absolutePosition, duration);
+            prepared = null;
+            committed = true;
             if (previous is not null && previous != oldSource && previous != selection)
             {
                 File.Delete(previous);
             }
-            selection = null;
             mediaIssue = null;
             SaveDraft();
             Refresh();
-            BeginWaveform(path, audio);
+            BeginWaveform(source, audio);
         }
         finally
         {
-            if (selection is not null || selectedFile != temporary)
+            if (prepared is not null)
+            {
+                media.Release(prepared);
+            }
+            if (!committed && created is not null)
+            {
+                File.Delete(created);
+            }
+            if (destinationStage is not null)
+            {
+                File.Delete(destinationStage);
+            }
+            if (selectedFile != temporary)
             {
                 File.Delete(temporary);
             }
         }
+    }
+
+    private static Task<(string Path, bool NeedsCopy)> ResolveMediaDestination(string stage, string target, CancellationToken token)
+    {
+        return Task.Run(async () =>
+        {
+            if (!File.Exists(target))
+            {
+                return (target, true);
+            }
+            await using var existing = File.OpenRead(target);
+            await using var incoming = File.OpenRead(stage);
+            if (existing.Length == incoming.Length)
+            {
+                var original = await SHA256.HashDataAsync(existing, token);
+                var replacement = await SHA256.HashDataAsync(incoming, token);
+                if (original.AsSpan().SequenceEqual(replacement))
+                {
+                    return (target, false);
+                }
+            }
+            return (Path.Combine(Path.GetDirectoryName(target)!, $"media-{Guid.NewGuid():N}", Path.GetFileName(target)), true);
+        }, token);
+    }
+
+    private Task StepFrame(int frames)
+    {
+        if (frames == 0)
+        {
+            return Task.CompletedTask;
+        }
+        media.Pause();
+        if (!media.TryStepFrame(frames))
+        {
+            var frameRate = mediaFrameRate > 0 ? mediaFrameRate : EngineJson.Seconds(state["frameRate"]);
+            Seek(PositionSeconds + frames / (frameRate > 0 ? frameRate : 30));
+        }
+        return Task.CompletedTask;
     }
 
     private void BeginWaveform(string path, int? audio)
@@ -311,10 +451,8 @@ internal sealed partial class WorkbenchHost
         }
         var id = Guid.NewGuid().ToString("N");
         var folder = VideoJobStore.Folder(activity, id);
-        Directory.CreateDirectory(folder);
         using var cancellation = new CancellationTokenSource();
         var token = cancellation.Token;
-        VideoJobStore.BeginPreparing(id, cancellation);
         var source = mediaFile;
         var job = new JsonObject
         {
@@ -323,9 +461,12 @@ internal sealed partial class WorkbenchHost
             ["resource"] = projectUri ?? DraftFile, ["recoveryResource"] = DraftFile, ["projectId"] = state.Text("id"), ["state"] = "preparing",
             ["progress"] = 0d, ["started"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ["retryable"] = false
         };
+        if (!VideoJobStore.TryReserve(activity, job, preparation: cancellation))
+        {
+            return;
+        }
         try
         {
-            VideoJobStore.Save(folder, job);
             var request = new JsonObject
             {
                 ["kind"] = "freezeExport",
@@ -393,18 +534,29 @@ internal sealed partial class WorkbenchHost
             }
             else if (!ExportService.IsActive(id))
             {
+                var job = VideoJobStore.Read(folder);
+                var state = job.Text("state");
+                if (VideoJobStore.IsActive(state))
+                {
+                    return;
+                }
                 if (action == "taskDelete")
                 {
-                    Directory.Delete(folder, true);
+                    VideoJobStore.DeleteInactive(activity, id);
                 }
                 else
                 {
-                    if (!VideoJobStore.Read(folder).Flag("retryable", true))
+                    if (state is not ("failed" or "cancelled" or "interrupted") || !job.Flag("retryable", true))
                     {
                         throw new IOException("请重新开始压制。");
                     }
-                    VideoJobStore.State(folder, "queued");
-                    ExportService.Start(activity, id);
+                    job["state"] = "queued";
+                    job["progress"] = 0d;
+                    job["message"] = null;
+                    if (VideoJobStore.TryReserve(activity, job, state))
+                    {
+                        ExportService.Start(activity, id);
+                    }
                 }
             }
         }
@@ -413,20 +565,13 @@ internal sealed partial class WorkbenchHost
 
     private Task SaveVideo(Uri uri, JsonObject options) => Task.Run(() =>
     {
-        var folder = VideoJobStore.Folder(activity, (string)options["id"]!);
-        using var stream = File.OpenRead(Path.Combine(folder, "output.mp4"));
+        using var stream = File.OpenRead(VideoJobStore.CompletedOutput(activity, options.Text("id")));
         documents.Write(uri, stream.CopyTo);
     });
 
     private void ShareVideo(string id)
     {
-        var folder = VideoJobStore.Folder(activity, id);
-        var job = VideoJobStore.Read(folder);
-        var file = Path.Combine(folder, "output.mp4");
-        if (job.Text("state") != "completed" || !File.Exists(file))
-        {
-            throw new IOException("视频尚未完成。");
-        }
+        var file = VideoJobStore.CompletedOutput(activity, id);
         var uri = AndroidX.Core.Content.FileProvider.GetUriForFile(activity, activity.PackageName + ".exports", new Java.IO.File(file));
         using var send = new global::Android.Content.Intent(global::Android.Content.Intent.ActionSend);
         send.SetType("video/mp4");
@@ -437,17 +582,39 @@ internal sealed partial class WorkbenchHost
 
     private async Task RelinkJob(Uri uri, JsonObject options)
     {
-        var folder = VideoJobStore.Folder(activity, (string)options["id"]!);
+        var id = options.Text("id");
+        var folder = VideoJobStore.Folder(activity, id);
         var job = VideoJobStore.Read(folder);
-        var path = await Task.Run(() => documents.LocalCopy(uri));
-        using var stream = File.OpenRead(path);
-        if (Convert.ToHexString(await SHA256.HashDataAsync(stream)) != (string?)job["sha256"])
+        if (authorizingVideoJob is not null || job.Text("state") != "needsMedia")
         {
-            throw new IOException("请选择提交压制时的源素材。");
+            return;
         }
-        job["source"] = path;
-        job["state"] = "queued";
-        VideoJobStore.Save(folder, job);
-        ExportService.Start(activity, (string)options["id"]!);
+        authorizingVideoJob = id;
+        try
+        {
+            Refresh();
+            var path = await Task.Run(() => documents.LocalCopy(uri));
+            using var stream = File.OpenRead(path);
+            if (Convert.ToHexString(await SHA256.HashDataAsync(stream)) != (string?)job["sha256"])
+            {
+                throw new IOException("请选择提交压制时的源素材。");
+            }
+            job["source"] = path;
+            job["state"] = "queued";
+            job["progress"] = 0d;
+            job["message"] = null;
+            if (VideoJobStore.TryReserve(activity, job, "needsMedia"))
+            {
+                ExportService.Start(activity, id);
+            }
+        }
+        finally
+        {
+            authorizingVideoJob = null;
+            if (!disposed)
+            {
+                Refresh();
+            }
+        }
     }
 }

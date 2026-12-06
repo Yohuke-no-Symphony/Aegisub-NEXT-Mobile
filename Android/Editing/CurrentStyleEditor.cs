@@ -5,6 +5,7 @@ using Android.Graphics;
 using Android.Text;
 using Android.Views;
 using Android.Widget;
+using SkiaSharp;
 
 namespace AegiNext.Mobile.AndroidApp;
 
@@ -36,7 +37,7 @@ internal sealed class CurrentStyleEditor(WorkbenchUi ui, JsonObject cue, JsonObj
         var family = ui.Stack(true);
         var font = TextField("字体", "fontFamily", "sans-serif");
         family.AddView(font, new LinearLayout.LayoutParams(0, -2, 1));
-        family.AddView(ui.Button("搜索字体", () => PickFont(name => font.Text = name), symbol: "⌕"));
+        family.AddView(ui.Button("搜索字体", () => PickFont(ui, font.Text, name => font.Text = name), symbol: "⌕"));
         fields.AddView(family);
         var traits = ui.Stack(true);
         Trait(traits, "粗体", "bold", "B");
@@ -229,20 +230,37 @@ internal sealed class CurrentStyleEditor(WorkbenchUi ui, JsonObject cue, JsonObj
         }
     }
 
-    private void PickFont(Action<string> select)
+    internal static void PickFont(WorkbenchUi ui, string? current, Action<string> select)
     {
-        var form = new WorkbenchForm(ui, "字体", "subtitle_fonts", scroll: false);
-        var filter = new EditText(ui.Activity) { Hint = ui.L("搜索字体"), TextSize = 14 };
+        var form = new WorkbenchForm(ui, "字体", "subtitle_fonts", close: "取消", scroll: false);
+        var filter = new EditText(ui.Activity)
+        {
+            Id = Resource.Id.subtitle_fonts_search,
+            Hint = ui.L("搜索字体"),
+            TextSize = 14,
+            ContentDescription = ui.L("搜索字体")
+        };
         filter.SetSingleLine(true);
         form.Rows.AddView(filter);
-        var list = new ListView(ui.Activity);
+        var list = new ListView(ui.Activity) { ChoiceMode = ChoiceMode.Single };
         form.Rows.AddView(list, WorkbenchUi.Grow());
+        var names = fonts.Value;
+        if (!string.IsNullOrWhiteSpace(current) && !names.Contains(current, StringComparer.CurrentCultureIgnoreCase))
+        {
+            names = names.Append(current).Order(StringComparer.CurrentCultureIgnoreCase).ToArray();
+        }
         string[] matches = [];
         void Update()
         {
             var text = filter.Text?.Trim() ?? "";
-            matches = fonts.Value.Where(font => font.Contains(text, StringComparison.CurrentCultureIgnoreCase)).ToArray();
-            list.Adapter = new ArrayAdapter<string>(ui.Activity, Android.Resource.Layout.SimpleListItem1, matches);
+            matches = names.Where(font => font.Contains(text, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+            list.ClearChoices();
+            list.Adapter = new ArrayAdapter<string>(ui.Activity, Android.Resource.Layout.SimpleListItemSingleChoice, matches);
+            var active = Array.FindIndex(matches, font => string.Equals(font, current, StringComparison.CurrentCultureIgnoreCase));
+            if (active >= 0)
+            {
+                list.SetItemChecked(active, true);
+            }
         }
         filter.TextChanged += (_, _) => Update();
         list.ItemClick += (_, e) => ui.Run(() =>
@@ -257,6 +275,7 @@ internal sealed class CurrentStyleEditor(WorkbenchUi ui, JsonObject cue, JsonObj
     private static string[] ReadFonts()
     {
         var names = new HashSet<string>(["sans-serif", "serif", "monospace"], StringComparer.OrdinalIgnoreCase);
+        names.UnionWith(SKFontManager.Default.FontFamilies);
         try
         {
             foreach (var item in XDocument.Load("/system/etc/fonts.xml").Descendants("family"))

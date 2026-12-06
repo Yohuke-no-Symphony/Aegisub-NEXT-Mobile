@@ -29,11 +29,16 @@ internal interface IWorkbenchHost
     {
         get;
     }
+    bool CanPasteClips
+    {
+        get;
+    }
     View Preview
     {
         get;
     }
     event Action? Changed;
+    event Action? PausedPositionChanged;
     void Seek(double seconds);
     void TogglePlayback();
     JsonObject Execute(JsonObject command);

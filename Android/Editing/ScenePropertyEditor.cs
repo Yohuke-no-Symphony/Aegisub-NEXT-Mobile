@@ -8,15 +8,27 @@ using Android.Widget;
 namespace AegiNext.Mobile.AndroidApp;
 
 internal sealed class ScenePropertyEditor(WorkbenchScreen screen, JsonObject clip, JsonObject property,
-    EditingTimestamp? selectedKey, Action<EditingTimestamp?> selectKey)
+    EditingTimestamp? selectedKey, Action<EditingTimestamp?> selectKey, bool detailsExpanded, Action<bool> expandDetails)
 {
     private WorkbenchUi Ui => screen.Ui;
     private JsonObject[] Keys => property.Rows("keys").ToArray();
 
+    internal void AddCurrentKey()
+    {
+        if (property["values"] is JsonArray values)
+        {
+            var request = Target();
+            request["values"] = values.DeepClone();
+            request["time"] = PlayheadTime(Keys).Write();
+            Ui.Command("sceneProperty", request);
+            selectKey(null);
+        }
+    }
+
     internal View Build()
     {
         var panel = Ui.Stack();
-        panel.SetPadding(0, Ui.Unit(5), 0, Ui.Unit(5));
+        panel.SetPadding(0, Ui.Unit(4), 0, Ui.Unit(4));
         if (property.Flag("ordered"))
         {
             BuildTransforms(panel);
@@ -31,30 +43,39 @@ internal sealed class ScenePropertyEditor(WorkbenchScreen screen, JsonObject cli
             return panel;
         }
         var fields = new EditText[values.Count];
-        var inputs = new AdaptiveCards(Ui, 68, 64);
+        var original = new string[values.Count];
+        var inputs = new AdaptiveCards(Ui, 66, 53, fitItems: true);
         for (var index = 0; index < values.Count; index++)
         {
             var name = OrderedTransformEditor.ComponentName(values.Count == 4, values.Count, index);
             var column = Ui.Stack();
-            column.AddView(Ui.Label(Ui.L(name), 11));
-            var field = Field(name, values[index]?.ToString() ?? "");
+            var caption = Ui.Label(Ui.L(name), 11);
+            caption.SetTextColor(Ui.Secondary);
+            caption.SetPadding(0, 0, 0, 0);
+            column.AddView(caption, -1, Ui.Unit(16));
+            original[index] = values[index]?.GetValue<double>().ToString("0.#####", CultureInfo.InvariantCulture) ?? "";
+            var field = Field(name, original[index]);
             if (index == 0)
             {
                 field.Id = Resource.Id.scene_animation_value;
             }
             fields[index] = field;
-            column.AddView(field, -1, Ui.Unit(42));
+            column.AddView(field, -1, Ui.Unit(34));
             inputs.AddView(column);
         }
-        panel.AddView(inputs, -1, -2);
+        var valuesAndActions = Ui.Stack(true);
+        valuesAndActions.SetGravity(GravityFlags.Bottom);
+        valuesAndActions.AddView(inputs, new LinearLayout.LayoutParams(0, -2, 1) { RightMargin = Ui.Unit(6) });
+        panel.AddView(valuesAndActions, -1, -2);
 
-        JsonArray ReadValues() => new(fields.Select(field => (JsonNode?)JsonValue.Create(Number(field))).ToArray());
+        JsonArray ReadValues() => new(fields.Select((field, index) => field.Text == original[index]
+            ? values[index]?.DeepClone() : JsonValue.Create(Number(field))).ToArray());
 
         Func<JsonArray>? readCurves = null;
         var keyDetails = key == null ? null : KeyDetails(key, values.Count, out readCurves);
         var actions = Ui.Stack(true);
-        panel.AddView(Ui.Strip(actions));
-        var applyKey = Ui.Button(key == null ? "添加关键帧" : "更新关键帧", () =>
+        valuesAndActions.AddView(actions, -2, Ui.Unit(44));
+        var applyKey = Ui.IconButton(key == null ? "添加关键帧" : "更新关键帧", key == null ? "diamondAdd" : "diamondUpdate", () =>
         {
             var request = Target();
             request["values"] = ReadValues();
@@ -69,29 +90,34 @@ internal sealed class ScenePropertyEditor(WorkbenchScreen screen, JsonObject cli
             {
                 selectKey(time);
             }
-        }, true);
+        }, Ui.Foreground);
         applyKey.Id = key == null ? Resource.Id.scene_animation_add_key : Resource.Id.scene_animation_update_key;
-        actions.AddView(applyKey);
+        actions.AddView(applyKey, Ui.Unit(44), -1);
+        var secondary = new List<(string Label, Action Select)>();
         if (key != null)
         {
-            actions.AddView(Ui.Button("更多", () => Ui.Choose("关键帧",
-            [
-                ("返回播放头编辑", () => selectKey(null)),
-                ("删除关键帧", () => ChangeKey("sceneRemoveKey", key))
-            ]), symbol: "⋯"));
+            secondary.Add(("返回播放头编辑", () => selectKey(null)));
+            secondary.Add(("删除关键帧", () => ChangeKey("sceneRemoveKey", key)));
         }
         else if (keys.Length == 0)
         {
             if (property.Text("property") != "PATH_PROGRESS")
             {
-                actions.AddView(Ui.Button("设为基础值", () =>
+                secondary.Add(("设为基础值", () =>
                 {
                     var request = Target();
                     request["values"] = ReadValues();
                     Ui.Command("sceneProperty", request);
                 }));
             }
-            actions.AddView(Ui.Button("新增有序变换", () => ShowTransform(null), symbol: "＋"));
+            secondary.Add(("新增有序变换", () => ShowTransform(null)));
+        }
+        if (secondary.Count > 0)
+        {
+            FrameLayout? more = null;
+            more = Ui.IconButton("更多", "more", () => Ui.Menu(more!, secondary), Ui.Foreground);
+            more.Id = Resource.Id.scene_animation_key_options;
+            actions.AddView(more, Ui.Unit(44), -1);
         }
 
         if (keys.Length > 0)
@@ -107,8 +133,13 @@ internal sealed class ScenePropertyEditor(WorkbenchScreen screen, JsonObject cli
                     selectKey(time);
                 }, selected);
                 button.Typeface = Typeface.Monospace;
+                button.TextSize = 12;
+                button.SetTextColor(selected ? Ui.Accent : Ui.Secondary);
+                var outline = Ui.Background(Ui.Inset, 6);
+                outline.SetStroke(Ui.Unit(1), selected ? Ui.Accent : Ui.Line);
+                button.Background = outline;
                 button.Selected = selected;
-                strip.AddView(button);
+                strip.AddView(button, new LinearLayout.LayoutParams(-2, Ui.Unit(34)) { RightMargin = Ui.Unit(6) });
             }
             panel.AddView(Ui.Strip(strip));
         }
@@ -129,11 +160,15 @@ internal sealed class ScenePropertyEditor(WorkbenchScreen screen, JsonObject cli
         var phone = Ui.Activity.Resources!.Configuration!.SmallestScreenWidthDp < 600;
         if (phone)
         {
-            details.Visibility = ViewStates.Gone;
-            group.AddView(Ui.Button("插值与时间", () =>
+            details.Visibility = detailsExpanded ? ViewStates.Visible : ViewStates.Gone;
+            var toggle = Ui.Button("插值与时间", () =>
             {
-                details.Visibility = details.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible;
-            }));
+                var expanded = details.Visibility != ViewStates.Visible;
+                details.Visibility = expanded ? ViewStates.Visible : ViewStates.Gone;
+                expandDetails(expanded);
+            });
+            toggle.Gravity = GravityFlags.Start | GravityFlags.CenterVertical;
+            group.AddView(toggle, -1, Ui.Unit(40));
         }
         group.AddView(details, -1, -2);
         for (var index = 0; index < components; index++)
@@ -169,7 +204,7 @@ internal sealed class ScenePropertyEditor(WorkbenchScreen screen, JsonObject cli
         }
         var timing = Ui.Stack(true);
         var original = EditingTimestamp.From(key["time"]);
-        var target = Field("目标时间", original.Display());
+        var target = Field("目标时间", original.Display(), numeric: false);
         timing.AddView(target, WorkbenchUi.Grow(true));
         timing.AddView(Ui.Button("移动", () =>
         {
@@ -289,19 +324,23 @@ internal sealed class ScenePropertyEditor(WorkbenchScreen screen, JsonObject cli
         return request;
     }
 
-    private EditText Field(string name, string value)
+    private EditText Field(string name, string value, bool numeric = true)
     {
         var field = new EditText(Ui.Activity)
         {
-            Text = value,
-            TextSize = 13,
+            TextSize = 12,
             Typeface = Typeface.Monospace,
-            InputType = InputTypes.ClassText | InputTypes.TextFlagNoSuggestions,
+            InputType = numeric ? InputTypes.ClassNumber | InputTypes.NumberFlagSigned | InputTypes.NumberFlagDecimal
+                : InputTypes.ClassText | InputTypes.TextFlagNoSuggestions,
+            ImeOptions = Android.Views.InputMethods.ImeAction.Done,
+            Text = value,
             ContentDescription = Ui.L(name)
         };
         field.SetTextColor(Ui.Foreground);
-        field.SetPadding(Ui.Unit(6), 0, Ui.Unit(6), 0);
-        field.Background = Ui.Background(Ui.Panel, 6, true);
+        field.SetPadding(Ui.Unit(7), 0, Ui.Unit(7), 0);
+        var background = Ui.Background(WorkbenchDesign.Color("formCanvas", Ui.Dark), 5);
+        background.SetStroke(Ui.Unit(1), WorkbenchDesign.Color("formSeparator", Ui.Dark));
+        field.Background = background;
         field.SetSingleLine(true);
         field.SetSelectAllOnFocus(true);
         return field;

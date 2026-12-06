@@ -1,4 +1,5 @@
 using Android.App;
+using Android.Graphics;
 using Android.Graphics.Drawables;
 using Android.Views;
 using Android.Widget;
@@ -8,9 +9,23 @@ namespace AegiNext.Mobile.AndroidApp;
 internal sealed class WorkbenchForm
 {
     private readonly WorkbenchUi ui;
-    private readonly Dialog dialog;
     private readonly LinearLayout contents;
     private readonly bool isCloseAction;
+    private readonly View? backIcon;
+    private readonly string? resourceKey;
+    private Dialog? dialog;
+    private WorkbenchForm? parent;
+    private WorkbenchForm? child;
+    private Func<KeyEvent, bool>? keyHandler;
+    private bool cancelable = true;
+    private bool compactBackground;
+    private bool fullScreenLandscape;
+    private Color backgroundColor;
+    private readonly string title;
+
+    private WorkbenchForm Root => parent?.Root ?? this;
+    private WorkbenchForm Current => child?.Current ?? this;
+    internal string VisibleTitle => Current.title;
     internal LinearLayout Rows { get; }
     internal TextView CloseButton { get; }
     internal FrameLayout Header { get; }
@@ -26,9 +41,9 @@ internal sealed class WorkbenchForm
         bool scroll = true)
     {
         this.ui = ui;
+        this.title = title;
+        resourceKey = key;
         isCloseAction = close == "关闭";
-        dialog = new Dialog(ui.Activity);
-        dialog.RequestWindowFeature((int)WindowFeatures.NoTitle);
         contents = ui.Stack();
         contents.ClipToOutline = true;
         Header = new FrameLayout(ui.Activity);
@@ -47,6 +62,16 @@ internal sealed class WorkbenchForm
         {
             LeftMargin = Metric("sheetCloseInset")
         });
+        if (close == "返回")
+        {
+            CloseButton.Text = "";
+            CloseButton.ContentDescription = ui.L(close);
+            CloseButton.Background = ui.Background(WorkbenchUi.WithOpacity(Card, .75f), 22);
+            backIcon = ui.Icon("chevronForward", Foreground, 22);
+            backIcon.Rotation = 180;
+            backIcon.ImportantForAccessibility = ImportantForAccessibility.No;
+            Header.AddView(backIcon, new FrameLayout.LayoutParams(ui.Unit(22), ui.Unit(22), GravityFlags.Start | GravityFlags.CenterVertical));
+        }
         contents.AddView(Header, -1, Metric("sheetHeaderHeight"));
         Rows = ui.Stack();
         Rows.SetPadding(Metric("formHorizontalInset"), Metric("formTopInset"), Metric("formHorizontalInset"), ui.Unit(16));
@@ -57,15 +82,30 @@ internal sealed class WorkbenchForm
             ui.Identify(contents, key + "_sheet");
             ui.Identify(CloseButton, key + "_close");
         }
-        dialog.SetContentView(contents);
-        dialog.DismissEvent += (_, _) => Closed?.Invoke();
     }
 
     internal void UsePlainBackground(bool plain)
     {
-        var canvas = plain ? Card : WorkbenchDesign.Color("formCanvas", ui.Dark);
-        contents.Background = ui.Background(canvas, WorkbenchDesign.Metric("sheetCornerRadius"));
-        Header.SetBackgroundColor(canvas);
+        backgroundColor = plain ? Card : WorkbenchDesign.Color("formCanvas", ui.Dark);
+        Header.SetBackgroundColor(backgroundColor);
+        UpdateBackground();
+    }
+
+    private void UpdateBackground()
+    {
+        if (fullScreenLandscape)
+        {
+            contents.Background = new ColorDrawable(backgroundColor);
+            return;
+        }
+        var radius = WorkbenchDesign.Metric("sheetCornerRadius");
+        var background = ui.Background(backgroundColor, radius);
+        if (compactBackground)
+        {
+            var corner = (float)ui.Unit(radius);
+            background.SetCornerRadii([corner, corner, corner, corner, 0, 0, 0, 0]);
+        }
+        contents.Background = background;
     }
 
     internal LinearLayout Section(string? title = null)
@@ -136,58 +176,180 @@ internal sealed class WorkbenchForm
         return row;
     }
 
-    internal void Show()
+    internal void Show(WorkbenchForm? from = null)
     {
-        dialog.Show();
-        var window = dialog.Window!;
+        if (from is not null)
+        {
+            var root = from.Root;
+            if (root.dialog is not { } sheet || root.Current != from)
+            {
+                return;
+            }
+            parent = from;
+            from.child = this;
+            if (root.resourceKey is { } key)
+            {
+                contents.ImportantForAccessibility = ImportantForAccessibility.Yes;
+                ui.Identify(contents, key + "_sheet");
+                ui.Identify(CloseButton, key + "_back");
+            }
+            Present(sheet);
+            return;
+        }
+        if (dialog is not null)
+        {
+            return;
+        }
+        var host = new Dialog(ui.Activity);
+        dialog = host;
+        host.RequestWindowFeature((int)WindowFeatures.NoTitle);
+        host.SetContentView(contents);
+        host.SetCancelable(cancelable);
+        host.KeyPress += (_, args) =>
+        {
+            if (args.Event is not { } key)
+            {
+                return;
+            }
+            if (key.KeyCode == Keycode.Back && Current != this)
+            {
+                args.Handled = true;
+                if (key.Action == KeyEventActions.Up && Current.cancelable)
+                {
+                    Current.Dismiss();
+                }
+            }
+            else
+            {
+                args.Handled = Current.keyHandler?.Invoke(key) == true;
+            }
+        };
+        host.Show();
+        var window = host.Window!;
         var bounds = ui.Activity.Window!.DecorView;
         window.SetBackgroundDrawable(new ColorDrawable(Android.Graphics.Color.Transparent));
         window.SetDimAmount(.2f);
         window.SetSoftInputMode(SoftInput.AdjustResize | SoftInput.StateAlwaysHidden);
-        bounds.LayoutChange += Resize;
-        dialog.DismissEvent += (_, _) => bounds.LayoutChange -= Resize;
-        Layout();
-
-        void Resize(object? sender, View.LayoutChangeEventArgs args) => Layout();
-
-        void Layout()
+        WorkbenchBackCallback? back = null;
+        if (OperatingSystem.IsAndroidVersionAtLeast(33))
         {
-            var width = bounds.Width > 0 ? bounds.Width : ui.Activity.Resources!.DisplayMetrics!.WidthPixels;
-            var height = bounds.Height > 0 ? bounds.Height : ui.Activity.Resources!.DisplayMetrics!.HeightPixels;
-            var compact = ui.Activity.Resources!.Configuration!.SmallestScreenWidthDp < 600 ||
-                width < Metric("compactWidth") || height < Metric("compactHeight");
-            var topAndBottom = Metric("phoneSheetTop");
-            if (OperatingSystem.IsAndroidVersionAtLeast(30) && bounds.RootWindowInsets is { } insets)
+            back = new(() =>
             {
-                var safe = insets.GetInsets(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout());
-                topAndBottom = safe.Top + safe.Bottom;
+                if (Current.cancelable)
+                {
+                    Current.Dismiss();
+                }
+            });
+            host.OnBackInvokedDispatcher.RegisterOnBackInvokedCallback(0, back);
+        }
+        bounds.LayoutChange += Resize;
+        host.DismissEvent += (_, _) =>
+        {
+            bounds.LayoutChange -= Resize;
+            if (OperatingSystem.IsAndroidVersionAtLeast(33) && back is not null)
+            {
+                host.OnBackInvokedDispatcher.UnregisterOnBackInvokedCallback(back);
+                back.Dispose();
             }
-            var header = (LinearLayout.LayoutParams)Header.LayoutParameters!;
-            header.Height = Metric(compact ? "sheetHeaderHeight" : "regularSheetHeaderHeight");
-            Header.LayoutParameters = header;
-            var close = (FrameLayout.LayoutParams)CloseButton.LayoutParameters!;
-            close.LeftMargin = Metric(compact ? "sheetCloseInset" : "regularSheetCloseInset");
-            CloseButton.LayoutParameters = close;
-            var closeWidth = isCloseAction && !ui.IsChinese ? "regularSheetCloseEnglishMinimumWidth" : "regularSheetCloseMinimumWidth";
-            CloseButton.SetMinimumWidth(compact ? ui.Unit(42) : Metric(closeWidth));
-            window.SetGravity(compact ? GravityFlags.Bottom | GravityFlags.CenterHorizontal : GravityFlags.Center);
-            window.SetLayout(compact ? width : Math.Min(width - ui.Unit(36), Metric("regularSheetWidth")),
-                compact ? Math.Max(ui.Unit(120), height - topAndBottom) : Math.Min(height - ui.Unit(36), Metric("regularSheetHeight")));
+            dialog = null;
+            NotifyClosed();
+        };
+        Layout(window);
+
+        void Resize(object? sender, View.LayoutChangeEventArgs args) => Current.Layout(window);
+    }
+
+    private void Present(Dialog sheet)
+    {
+        if (sheet.CurrentFocus is EditText input)
+        {
+            input.ClearFocus();
+            if (ui.Activity.GetSystemService(Android.Content.Context.InputMethodService)
+                is Android.Views.InputMethods.InputMethodManager keyboard)
+            {
+                keyboard.HideSoftInputFromWindow(input.WindowToken, 0);
+            }
+        }
+        sheet.SetContentView(contents);
+        sheet.SetCancelable(cancelable);
+        Layout(sheet.Window!);
+    }
+
+    private void Layout(Window window)
+    {
+        var size = WorkbenchWindow.Read(ui.Activity);
+        var compact = size.Compact;
+        var landscapePhone = size.LandscapePhone;
+        var roundTop = compact && !landscapePhone;
+        if (roundTop != compactBackground || landscapePhone != fullScreenLandscape)
+        {
+            compactBackground = roundTop;
+            fullScreenLandscape = landscapePhone;
+            UpdateBackground();
+        }
+        var header = (LinearLayout.LayoutParams)Header.LayoutParameters!;
+        header.Height = Metric(landscapePhone ? "landscapePhoneSheetHeaderHeight" :
+            compact ? "sheetHeaderHeight" : "regularSheetHeaderHeight");
+        Header.LayoutParameters = header;
+        var formInset = Metric(landscapePhone ? "landscapePhoneFormHorizontalInset" : "formHorizontalInset");
+        Rows.SetPadding(formInset, Metric(landscapePhone ? "landscapePhoneFormTopInset" : "formTopInset"), formInset, ui.Unit(16));
+        var close = (FrameLayout.LayoutParams)CloseButton.LayoutParameters!;
+        close.LeftMargin = Metric(landscapePhone ? "landscapePhoneSheetCloseInset" : compact ? "sheetCloseInset" : "regularSheetCloseInset");
+        if (backIcon is not null)
+        {
+            if (compact && !landscapePhone)
+            {
+                close.LeftMargin = ui.Unit(20);
+            }
+            close.Width = close.Height = ui.Unit(44);
+            var icon = (FrameLayout.LayoutParams)backIcon.LayoutParameters!;
+            icon.LeftMargin = close.LeftMargin + ui.Unit(11);
+            backIcon.LayoutParameters = icon;
+        }
+        CloseButton.LayoutParameters = close;
+        var englishClose = isCloseAction && !ui.IsChinese;
+        var closeWidth = landscapePhone
+            ? englishClose ? "landscapePhoneSheetCloseEnglishMinimumWidth" : "landscapePhoneSheetCloseMinimumWidth"
+            : englishClose ? "regularSheetCloseEnglishMinimumWidth" : "regularSheetCloseMinimumWidth";
+        CloseButton.SetMinimumWidth(backIcon is not null ? ui.Unit(44) : compact && !landscapePhone ? ui.Unit(42) : Metric(closeWidth));
+        window.SetGravity(compact ? GravityFlags.Bottom | GravityFlags.CenterHorizontal : GravityFlags.Center);
+        var placement = window.Attributes!;
+        placement.Y = compact ? 0 : -Metric("regularSheetCenterTopOffset");
+        window.Attributes = placement;
+        var margin = ui.Unit(36);
+        window.SetLayout(compact ? size.Width : Math.Max(1, Math.Min(size.Width - margin, Metric("regularSheetWidth"))),
+            compact ? size.Height : Math.Max(1, Math.Min(size.Height - margin, Metric("regularSheetHeight"))));
+    }
+
+    internal void Dismiss()
+    {
+        if (parent is { } previous && Root.dialog is { } sheet)
+        {
+            previous.child = null;
+            NotifyClosed();
+            previous.Present(sheet);
+        }
+        else
+        {
+            dialog?.Dismiss();
         }
     }
 
-    internal void Dismiss() => dialog.Dismiss();
-
-    internal void SetCancelable(bool enabled) => dialog.SetCancelable(enabled);
-
-    internal void CaptureKeys(Func<KeyEvent, bool> handle)
+    private void NotifyClosed()
     {
-        dialog.KeyPress += (_, args) =>
-        {
-            if (args.Event is { } key)
-            {
-                args.Handled = handle(key);
-            }
-        };
+        child?.NotifyClosed();
+        child = parent = null;
+        Closed?.Invoke();
     }
+
+    internal void SetCancelable(bool enabled)
+    {
+        cancelable = enabled;
+        if (Root.Current == this)
+        {
+            Root.dialog?.SetCancelable(enabled);
+        }
+    }
+
+    internal void CaptureKeys(Func<KeyEvent, bool> handle) => keyHandler = handle;
 }

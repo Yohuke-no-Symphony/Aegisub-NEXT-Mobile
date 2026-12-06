@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AegiNext.Application;
 using AegiNext.Application.Presets;
 using AegiNext.Core.Editing;
@@ -212,8 +213,11 @@ internal sealed partial class EngineSession : IDisposable
                 using (var repository = OpenLibrary())
                 using (var library = new EffectScriptPresetLibrary(repository))
                 {
-                    var effectPreset = new EffectScriptPreset(request.OptionalId("presetId") ?? Guid.NewGuid(),
-                        request.RequiredString("name"), request.RequiredString("source"));
+                    var copy = request.OptionalBool("copy") == true;
+                    var id = copy ? Guid.NewGuid() : request.OptionalId("presetId") ?? Guid.NewGuid();
+                    var source = request.RequiredString("source");
+                    var effectPreset = new EffectScriptPreset(id, request.RequiredString("name"),
+                        copy ? CopyEffectSource(source, id) : source);
                     library.UpsertAsync(effectPreset).GetAwaiter().GetResult();
                 }
                 break;
@@ -415,6 +419,20 @@ internal sealed partial class EngineSession : IDisposable
 
         using var library = new SubtitleStylePresetLibrary(repository);
         library.ImportAsync(path).GetAwaiter().GetResult();
+    }
+
+    private static string CopyEffectSource(string source, Guid id)
+    {
+        var script = EffectScriptParser.Parse(source);
+        var header = Regex.Match(source, @"^[^\S\r\n]*\uFEFF?[^\S\r\n]*effect[^\S\r\n]+""(?<id>[a-z][a-z0-9.-]{0,63})""",
+            RegexOptions.Multiline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        var identifier = header.Groups["id"];
+        if (!identifier.Success || identifier.Value != script.Id)
+        {
+            throw new InvalidDataException("找不到特效脚本标识。");
+        }
+        return string.Concat(source.AsSpan(0, identifier.Index), $"copy-{id:N}",
+            source.AsSpan(identifier.Index + identifier.Length));
     }
 
     private void ApplyEffect(JsonElement request)

@@ -3,6 +3,8 @@ import XCTest
 
 @MainActor
 final class ParityUITests: XCTestCase {
+    private var windowViewport: [Double] = []
+
     func testEnglishPortrait() throws {
         try captureWorkbench(orientation: .portrait, language: "en", locale: "en_US")
     }
@@ -42,6 +44,10 @@ final class ParityUITests: XCTestCase {
         try element(panelSelector, in: app).tap()
         try capture("styles", in: app, orientation: orientation, identifiers: ["workbench.preview", "styles.panel", panelSelector])
 
+        let effectsSelector = compact ? "phone.effects" : "dock.effects"
+        try element(effectsSelector, in: app).tap()
+        try capture("effects", in: app, orientation: orientation, identifiers: ["workbench.preview", "effects.panel", effectsSelector])
+
         try element("workbench.export", in: app).tap()
         try capture("export", in: app, orientation: orientation, identifiers: ["export.sheet", "export.close"])
         try element("export.close", in: app).tap()
@@ -49,6 +55,10 @@ final class ParityUITests: XCTestCase {
         try element("workbench.project", in: app).tap()
         try element("workbench.settings", in: app).tap()
         try capture("settings", in: app, orientation: orientation, identifiers: ["settings.sheet", "settings.close"])
+        try element("settings.appearance", in: app).tap()
+        try capture("settingdetails", in: app, orientation: orientation,
+                    identifiers: ["settings.sheet", "settings.appearance.language"], modal: "settings")
+        app.navigationBars.buttons.firstMatch.tap()
         try element("settings.close", in: app).tap()
 
         try element("workbench.project", in: app).tap()
@@ -80,9 +90,9 @@ final class ParityUITests: XCTestCase {
     }
 
     private func capture(_ name: String, in app: XCUIApplication, orientation: UIDeviceOrientation,
-                         identifiers: [String]) throws {
+                         identifiers: [String], modal: String? = nil) throws {
         let positions = try identifiers.map { identifier in
-            let control = try element(identifier, in: app)
+            let control = try element(identifier == "effects.panel" ? "workbench.effects" : identifier, in: app)
             let bounds = switch identifier {
             case "workbench.preview": try element("parity.preview", in: app).frame
             case "workbench.timeline": try element("parity.timeline", in: app).frame
@@ -95,9 +105,10 @@ final class ParityUITests: XCTestCase {
         guard hasOrientation(frame.size, landscape: landscape) else {
             throw ParityUIError.unexpectedOrientation(name, landscape: landscape, size: frame.size)
         }
-        let workbenchStates = ["welcome", "workbench", "styles"]
-        let viewportIdentifier = workbenchStates.contains(name) ? "parity.screen" : "\(name).sheet"
+        let workbenchStates = ["welcome", "workbench", "styles", "effects"]
+        let viewportIdentifier = workbenchStates.contains(name) ? "parity.screen" : "\(modal ?? name).sheet"
         let viewport = try rectangle(element(viewportIdentifier, in: app).frame)
+        if workbenchStates.contains(name) { windowViewport = viewport }
         let capture = XCUIScreen.main.screenshot()
         guard let pixels = UIImage(data: capture.pngRepresentation)?.cgImage else {
             throw ParityUIError.invalidScreenshot(name)
@@ -130,7 +141,7 @@ final class ParityUITests: XCTestCase {
         }
         guard let png = image.pngData() else { throw ParityUIError.invalidScreenshot(name) }
         let screenshot = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
-        let structure = Snapshot(screen: rectangle(frame), viewport: viewport,
+        let structure = Snapshot(screen: rectangle(frame), viewport: viewport, windowViewport: windowViewport,
                                  nodes: Dictionary(uniqueKeysWithValues: positions),
                                  orientation: landscape ? "landscape" : "portrait",
                                  screenshotPixels: [Int(screenshotSize.width), Int(screenshotSize.height)],
@@ -160,6 +171,7 @@ private func hasOrientation(_ size: CGSize, landscape: Bool) -> Bool {
 private struct Snapshot: Encodable {
     let screen: [Double]
     let viewport: [Double]
+    let windowViewport: [Double]
     let nodes: [String: [Double]]
     let orientation: String
     let screenshotPixels: [Int]

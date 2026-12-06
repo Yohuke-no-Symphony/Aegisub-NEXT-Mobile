@@ -13,11 +13,24 @@ internal sealed partial class WorkbenchHost
 {
     private void Pick(string action, JsonObject options, bool folder = false, string? create = null, bool many = false)
     {
+        var images = action is "importImages" or "relinkImage";
+        if (images)
+        {
+            if (imageOperation is not null || projectBusy)
+            {
+                return;
+            }
+            options["imageTarget"] = state.Text("id");
+        }
         var intent = new Intent(folder ? Intent.ActionOpenDocumentTree : create is null ? Intent.ActionOpenDocument : Intent.ActionCreateDocument);
         if (!folder)
         {
             intent.AddCategory(Intent.CategoryOpenable);
-            intent.SetType(create is null ? "*/*" : action == "taskSave" ? "video/mp4" : "application/octet-stream");
+            intent.SetType(images ? "image/*" : create is null ? "*/*" : action == "taskSave" ? "video/mp4" : "application/octet-stream");
+            if (images)
+            {
+                intent.PutExtra(Intent.ExtraMimeTypes, new[] { "image/png", "image/jpeg", "image/gif", "image/bmp", "image/webp", "image/x-ms-bmp" });
+            }
             intent.PutExtra(Intent.ExtraAllowMultiple, many);
             if (create is not null)
             {
@@ -50,6 +63,7 @@ internal sealed partial class WorkbenchHost
             {
                 File.Delete(Path.Combine(Path.GetDirectoryName(SessionFile)!, "subtitle-export.txt"));
             }
+            DrainProjectOpen();
             return;
         }
         var uris = new List<Uri>();
@@ -69,6 +83,12 @@ internal sealed partial class WorkbenchHost
         }
         if (uris.Count == 0)
         {
+            DrainProjectOpen();
+            return;
+        }
+        if (action is "importImages" or "relinkImage")
+        {
+            _ = EditImages(action, uris, options, intent.Flags);
             return;
         }
         Guard(async () =>
@@ -81,15 +101,14 @@ internal sealed partial class WorkbenchHost
             switch (action)
             {
                 case "openProject": SwitchProject(() => OpenDocument(first)); break;
-                case "reauthorizeProject": await Reauthorize(first); break;
+                case "reauthorizeProject": await RunProjectOperation(() => Reauthorize(first)); break;
                 case "authorizeDirectory": await AuthorizeDirectory(first); break;
-                case "saveProjectAs": await SaveAs(first); break;
+                case "saveProjectAs": await RunProjectOperation(() => SaveAs(first)); break;
                 case "openMedia": await ChooseMedia(first); break;
                 case "importSubtitles": await ImportSubtitles(first, options); break;
                 case "importStyles": Execute(new() { ["kind"] = "importStyles", ["path"] = await Task.Run(() => documents.LocalCopy(first)) }); break;
                 case "mergeProjects": await ReviewProjectMerge(uris, options); break;
                 case "mergeAuthorizeFolder": mergePanel?.AddFolder?.Invoke(first); break;
-                case "importImages": case "relinkImage": await ResourceEdit(action, uris, options); break;
                 case "exportSubtitles":
                     var exportFile = Path.Combine(Path.GetDirectoryName(SessionFile)!, "subtitle-export.txt");
                     if (options["text"]?.GetValue<string>() is { } legacyText)
@@ -103,11 +122,15 @@ internal sealed partial class WorkbenchHost
                     }
                     File.Delete(exportFile);
                     break;
-                case "importSettings": await ImportSettings(first); break;
-                case "exportSettings": ExportSettings(first); break;
+                case "importSettings": case "exportSettings": await TransferSettings(action, first); break;
                 case "taskSave": await SaveVideo(first, options); break;
                 case "taskRelink": await RelinkJob(first, options); break;
             }
+        }, action switch
+        {
+            "importSettings" or "exportSettings" => "设置传输失败",
+            "taskRelink" => "无法恢复压制",
+            _ => "AegiNext"
         });
     }
 
@@ -126,7 +149,7 @@ internal sealed partial class WorkbenchHost
                     {
                         throw new IOException("目标工程已切换。");
                     }
-                    await ResourceEdit("mergeProjects", uris, options);
+                    await MergeProjectResources(uris, options);
                 });
         }
         finally
@@ -140,8 +163,10 @@ internal sealed partial class WorkbenchHost
 
     private void ChangeDocument(MobileEngineSession next, string directory, string? uri, string? tree, bool unsaved)
     {
+        imageOperation?.Cancel();
         documentGeneration++;
         mediaGeneration++;
+        CancelMediaSelection();
         audioWork.Cancel();
         timingWork?.Cancel();
         media.Load(null, 0, 0);
@@ -151,6 +176,8 @@ internal sealed partial class WorkbenchHost
         }
         core.Dispose();
         core = next;
+        clipboardCore = null;
+        clipboardProject = null;
         mediaFile = null;
         selectedFile = null;
         pcmFile = null;
@@ -179,7 +206,7 @@ internal sealed partial class WorkbenchHost
         Refresh();
     }
 
-    private async Task OpenDocument(Uri uri, bool useCachedCopy = false, double restorePosition = 0)
+    private async Task OpenDocument(Uri uri, bool useCachedCopy = false, double? restorePosition = null)
     {
         var previous = recent.FirstOrDefault(row => (string?)row?["uri"] == uri.ToString());
         var previousName = (string?)previous?["name"];
@@ -229,7 +256,9 @@ internal sealed partial class WorkbenchHost
         AddRecent(uri, Path.GetFileName(path));
         SaveDraft();
         Refresh();
-        await RestoreMedia(null, restorePosition);
+        var firstSubtitle = state.Rows("tracks").FirstOrDefault().Rows("cues").FirstOrDefault();
+        var initialPosition = state["media"] is null ? 0 : EngineJson.Seconds(firstSubtitle?["start"]) + Origin;
+        await RestoreMedia(null, restorePosition ?? initialPosition);
         if (cached)
         {
             if (await Confirm("重新授权工程", "已打开上次保存的工程副本。现在选择原文件以恢复写入权限？"))
@@ -237,11 +266,16 @@ internal sealed partial class WorkbenchHost
                 Pick("reauthorizeProject", new());
             }
         }
-        else if (treeUri is null)
+        else if (treeUri is null && deferredProjectOpen is null)
         {
-            new AlertDialog.Builder(activity).SetTitle(L("授权工程文件夹？"))!.SetMessage(L("选择工程所在的文件夹，以便读取引用的视频、图片和字体。"))!
-                .SetNegativeButton(L("稍后"), (_, _) => { })!.SetPositiveButton(L("选择文件夹"), (_, _) => Pick("authorizeDirectory", new(), folder: true))!.Show();
+            OfferProjectFolder();
         }
+    }
+
+    private void OfferProjectFolder()
+    {
+        new AlertDialog.Builder(activity).SetTitle(L("授权工程文件夹？"))!.SetMessage(L("选择工程所在的文件夹，以便读取引用的视频、图片和字体。"))!
+            .SetNegativeButton(L("稍后"), (_, _) => { })!.SetPositiveButton(L("选择文件夹"), (_, _) => Pick("authorizeDirectory", new(), folder: true))!.Show();
     }
 
     private void RestoreDraft()

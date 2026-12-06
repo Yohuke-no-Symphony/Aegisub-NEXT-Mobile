@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <item type="id" name="subtitles_tools" />
+  <item type="id" name="subtitle_fonts_search" />
+  <item type="id" name="subtitle_rich_bold" />
+  <item type="id" name="subtitle_rich_italic" />
+  <item type="id" name="subtitle_rich_underline" />
+  <item type="id" name="subtitle_rich_strikethrough" />
+  <item type="id" name="subtitle_rich_font" />
+  <item type="id" name="subtitle_rich_font_size" />
+  <item type="id" name="subtitle_rich_properties" />
+  <item type="id" name="subtitle_rich_more" />
+</resources>

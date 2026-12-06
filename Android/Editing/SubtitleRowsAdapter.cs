@@ -222,7 +222,7 @@ internal sealed class SubtitleRowsAdapter(WorkbenchUi ui, JsonObject[] cues, Fun
                 observer.GlobalLayout -= layout;
             }
         }
-        layout = (_, _) =>
+        void ScheduleFocus()
         {
             if (complete || posted)
             {
@@ -252,7 +252,8 @@ internal sealed class SubtitleRowsAdapter(WorkbenchUi ui, JsonObject[] cues, Fun
                     }
                 }
             });
-        };
+        }
+        layout = (_, _) => ScheduleFocus();
         list.ViewAttachedToWindow += (_, _) =>
         {
             observer = list.ViewTreeObserver;
@@ -260,9 +261,10 @@ internal sealed class SubtitleRowsAdapter(WorkbenchUi ui, JsonObject[] cues, Fun
             {
                 observer.GlobalLayout += layout;
             }
+            list.SetSelectionFromTop(position, 0);
+            ScheduleFocus();
         };
         list.ViewDetachedFromWindow += (_, _) => Stop();
-        list.SetSelection(position);
     }
 
     private bool Focus(JsonObject cue, SubtitleSelectionEditText editor)

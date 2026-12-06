@@ -27,6 +27,25 @@ internal static class MediaStreams
 
     internal static int Integer(MediaFormat format, string key) => format.ContainsKey(key) ? format.GetInteger(key) : 0;
 
+    internal static double ContainerDuration(string path, IReadOnlyList<MediaStreamInfo> streams)
+    {
+        try
+        {
+            using var file = new MediaMetadataRetriever();
+            file.SetDataSource(path);
+            if (long.TryParse(file.ExtractMetadata(MetadataKey.Duration), System.Globalization.CultureInfo.InvariantCulture, out var duration) &&
+                duration > 0)
+            {
+                return duration / 1000d;
+            }
+        }
+        catch (Java.Lang.RuntimeException)
+        {
+            // Not all containers expose their duration via the platform metadata retriever.
+        }
+        return streams.Select(stream => stream.DurationUs / 1_000_000d).DefaultIfEmpty().Max();
+    }
+
     private static double FrameRate(MediaFormat format)
     {
         if (!format.ContainsKey(MediaFormat.KeyFrameRate))

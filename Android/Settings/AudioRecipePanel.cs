@@ -1,6 +1,5 @@
-using Android.App;
-using Android.Content;
 using Android.Text;
+using Android.Views;
 using Android.Widget;
 using System.Globalization;
 using System.Text.Json.Nodes;
@@ -29,57 +28,63 @@ internal sealed class AudioRecipePanel(WorkbenchUi ui)
 
     private readonly Dictionary<string, Spinner> selectors = new();
     private readonly Dictionary<string, EditText> fields = new();
-    private readonly JsonObject initial = ui.Host.Settings.At("AudioAnalysis.Recipe")?.DeepClone() as JsonObject ?? new();
-    private AlertDialog? dialog;
+    private JsonObject initial = ui.Host.Settings.At("AudioAnalysis.Recipe")?.DeepClone() as JsonObject ?? new();
+    private TextView? apply;
     private int currentRate;
 
-    internal void Show()
+    internal void Show(WorkbenchForm parent)
     {
-        var body = ui.Stack();
-        body.SetPadding(ui.Unit(12), ui.Unit(5), ui.Unit(12), ui.Unit(5));
+        var form = new WorkbenchForm(ui, "分析参数", close: "返回");
+        var waveform = form.Section("波形");
+        var spectrum = form.Section("语谱");
         foreach (var option in options)
         {
-            body.AddView(ui.Label(ui.L(option.Label)));
-            var spinner = new Spinner(ui.Activity) { ContentDescription = ui.L(option.Label) };
             var labels = option.Key == "Window" ? ["Hann", "Hamming", "Blackman"] :
                 option.Choices.Select(value => value.ToString(CultureInfo.InvariantCulture)).ToArray();
-            spinner.Adapter = new ArrayAdapter<string>(ui.Activity, Android.Resource.Layout.SimpleSpinnerDropDownItem, labels);
+            var section = option.Key == "WaveformBaseSamples" ? waveform : spectrum;
+            var spinner = BurnInOptionsForm.AddPicker(ui, form, section, option.Label, labels);
             var index = Array.IndexOf(option.Choices, (int)initial.Number(option.Key, option.Default));
             spinner.SetSelection(index >= 0 ? index : Array.IndexOf(option.Choices, option.Default));
             selectors[option.Key] = spinner;
-            body.AddView(spinner);
         }
         foreach (var limit in limits)
         {
-            body.AddView(ui.Label(ui.L(limit.Label)));
+            var row = ui.Stack(true);
+            row.SetGravity(GravityFlags.CenterVertical);
+            row.SetPadding(ui.Unit(13), 0, ui.Unit(13), 0);
+            row.AddView(ui.Label(ui.L(limit.Label), 17), WorkbenchUi.Grow(true));
             var input = new EditText(ui.Activity)
             {
                 ContentDescription = ui.L(limit.Label),
+                Gravity = GravityFlags.End | GravityFlags.CenterVertical,
                 InputType = InputTypes.ClassNumber | InputTypes.NumberFlagDecimal | InputTypes.NumberFlagSigned,
                 Text = initial.Number(limit.Key, limit.Default).ToString(CultureInfo.InvariantCulture)
             };
+            input.SetTextColor(form.Foreground);
             input.SetSingleLine(true);
             fields[limit.Key] = input;
             input.TextChanged += (_, _) => Update();
-            body.AddView(input);
+            row.AddView(input, ui.Unit(85), -2);
+            form.AddRow(spectrum, row);
         }
         currentRate = Rate();
         foreach (var selector in selectors.Values)
         {
             selector.ItemSelected += (_, _) => Update();
         }
-        body.AddView(ui.Button("恢复默认", Reset));
-        dialog = new AlertDialog.Builder(ui.Activity).SetTitle(ui.L("分析参数"))!.SetView(ui.Scroll(body))!
-            .SetNegativeButton(ui.L("取消"), (_, _) => { })!.SetPositiveButton(ui.L("应用"), (_, _) => { })!.Show();
-        dialog!.GetButton((int)DialogButtonType.Positive)!.Click += (_, _) => ui.Run(() =>
+        form.AddRow(spectrum, form.ActionRow("恢复默认", Reset));
+        apply = ui.Button("应用", () =>
         {
             if (Read() is { } recipe)
             {
                 ui.Host.Perform("setSetting", new() { ["key"] = "AudioAnalysis.Recipe", ["value"] = recipe });
-                dialog.Dismiss();
+                initial = recipe;
+                Update();
             }
         });
+        form.Header.AddView(apply, new FrameLayout.LayoutParams(-2, -1, GravityFlags.End));
         Update();
+        form.Show(parent);
     }
 
     private int Rate()
@@ -104,7 +109,7 @@ internal sealed class AudioRecipePanel(WorkbenchUi ui)
 
     private void Update()
     {
-        if (dialog == null)
+        if (apply is null)
         {
             return;
         }
@@ -122,7 +127,7 @@ internal sealed class AudioRecipePanel(WorkbenchUi ui)
         var changed = recipe != null &&
             (options.Any(option => recipe.Number(option.Key) != initial.Number(option.Key, option.Default)) ||
              limits.Any(limit => recipe.Number(limit.Key) != initial.Number(limit.Key, limit.Default)));
-        dialog.GetButton((int)DialogButtonType.Positive)!.Enabled = changed;
+        apply.Enabled = changed;
     }
 
     private JsonObject? Read()

@@ -14,6 +14,9 @@
 "下方" = "Bottom";
 "下移" = "Move down";
 "不透明度" = "Opacity";
+"红色" = "Red";
+"绿色" = "Green";
+"蓝色" = "Blue";
 "与下一组合并" = "Merge with next group";
 "个人布局" = "Personal layouts";
 "事件后续处理器" = "Timing Post-Processor";
@@ -114,6 +117,13 @@
 "存储或分享影片" = "Save or share video";
 "存入样式库" = "Save to style library";
 "存入特效库" = "Save to effect library";
+"另存副本" = "Save a Copy";
+"副本" = "Copy";
+"副本名称" = "Copy Name";
+"请输入特效名称。" = "Enter an effect name.";
+"找不到特效脚本标识。" = "The effect script identifier could not be found.";
+"编辑个人特效" = "Edit personal effect";
+"更新当前特效" = "Update current effect";
 "完成" = "Done";
 "容器" = "Container";
 "宽度" = "Width";
@@ -386,6 +396,10 @@
 "设为基础值" = "Set base value";
 "设置" = "Settings";
 "设置传输失败" = "Settings transfer failed";
+"返回" = "Back";
+"正在处理设置…" = "Processing settings…";
+"正在导入设置…" = "Importing settings…";
+"正在导出设置…" = "Exporting settings…";
 "试听入点前" = "Audition before in point";
 "试听出点后" = "Audition after out point";
 "试听当前字幕" = "Audition current subtitle";
@@ -487,6 +501,10 @@
 "选择媒体流" = "Select Media Streams";
 "视频流" = "Video stream";
 "音频流" = "Audio stream";
+"流 %lld" = "Stream %lld";
+"媒体播放器无法解码所选音视频流。" = "The media player could not decode the selected streams.";
+"找不到工程引用的音视频流，请重新关联。" = "The project's linked streams could not be found. Relink the media.";
+"文件中没有可播放的音视频流。" = "The file contains no playable audio or video streams.";
 "无" = "None";
 "连接" = "Connect";
 "授权工程文件夹" = "Authorize project folder";
@@ -561,6 +579,8 @@
 "其他属性" = "Other Properties";
 "返回播放头编辑" = "Edit at Playhead";
 "插值与时间" = "Interpolation and Timing";
+"点选时间起点" = "Select the start time";
+"点选时间终点" = "Select the end time";
 "目标时间必须在片段内。" = "The target time must be within the clip.";
 "请输入有效的数值。" = "Enter a valid number.";
 "删除关键帧" = "Delete keyframe";

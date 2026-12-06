@@ -9,6 +9,7 @@
     <item type="id" name="workbench_export" />
     <item type="id" name="workbench_preview" />
     <item type="id" name="workbench_timeline" />
+    <item type="id" name="workbench_timeline_tools" />
     <item type="id" name="workbench_layouts" />
     <item type="id" name="workbench_settings" />
     <item type="id" name="workbench_tasks" />
@@ -31,6 +32,11 @@
     <item type="id" name="dock_more" />
     <item type="id" name="settings_sheet" />
     <item type="id" name="settings_close" />
+    <item type="id" name="settings_back" />
+    <item type="id" name="settings_appearance" />
+    <item type="id" name="settings_appearance_language" />
+    <item type="id" name="welcome_title" />
+    <item type="id" name="welcome_search_container" />
     <item type="id" name="tasks_sheet" />
     <item type="id" name="tasks_close" />
     <item type="id" name="export_sheet" />

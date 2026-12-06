@@ -38,6 +38,10 @@ public sealed class MainActivity : Activity
         screen = new(this, host);
         SetContentView(screen.Root);
         screen.Render();
+        if (savedInstanceState?.GetString("workbench.settingsPage") is { } settingsPage)
+        {
+            screen.Root.Post(() => screen?.Settings.Restore(settingsPage));
+        }
     }
 
     private void UpdateAppearance()
@@ -98,6 +102,7 @@ public sealed class MainActivity : Activity
     protected override void OnSaveInstanceState(Bundle outState)
     {
         host?.OnSaveInstanceState(outState);
+        outState.PutString("workbench.settingsPage", screen?.Settings.VisiblePage);
         base.OnSaveInstanceState(outState);
     }
 

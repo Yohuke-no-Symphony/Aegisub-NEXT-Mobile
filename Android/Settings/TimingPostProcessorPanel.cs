@@ -11,7 +11,7 @@ internal sealed class TimingPostProcessorPanel(WorkbenchScreen screen)
     private const string PREFIX = "TimingPostProcessor.Options.";
     private WorkbenchUi Ui => screen.Ui;
 
-    internal void Show(bool run)
+    internal void Show(bool run, WorkbenchForm? parent = null)
     {
         var host = screen.Host;
         var project = host.State.Text("id");
@@ -60,7 +60,7 @@ internal sealed class TimingPostProcessorPanel(WorkbenchScreen screen)
         }
         if (!run)
         {
-            form.Show();
+            form.Show(parent);
             return;
         }
         options["keyframeSnapEnabled"] = withVideo && snap?.Checked == true;

@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 
 namespace AegiNext.Mobile.AndroidApp;
 
-internal sealed class TimelineSurface : View
+internal sealed partial class TimelineSurface : View
 {
     private readonly WorkbenchScreen screen;
     private readonly Paint paint = new(PaintFlags.AntiAlias);
@@ -13,6 +13,10 @@ internal sealed class TimelineSurface : View
     private JsonObject[] tracks = [];
     private EditingTimestamp[] clipBoundaries = [];
     private EditingTimestamp[] dragBoundaries = [];
+    private double[] modelStarts = [];
+    private double[] modelEnds = [];
+    private EditingTimestamp[] energyBoundaries = [];
+    private double energyPeakSeconds;
     private JsonArray? peaks;
     private Bitmap? audioBitmap;
     private Bitmap? spectrumBitmap;
@@ -31,6 +35,7 @@ internal sealed class TimelineSurface : View
     private const double MAXIMUM_SCALE = 48_000;
     private double zoom = 45;
     private TextView? scaleLabel;
+    private TextView? classicHint;
     private bool audioSnap;
     private bool follow = true;
     private float verticalOffset;
@@ -41,6 +46,7 @@ internal sealed class TimelineSurface : View
     private float pinchWidth;
     private double pinchZoom;
     private double pinchTime;
+    private long userNavigatedUntil;
     private bool hadPinch;
     private bool moved;
     private bool menuOpened;
@@ -50,8 +56,9 @@ internal sealed class TimelineSurface : View
     private float hoverY = -1;
     private JsonObject? pressed;
     private JsonObject? marker;
+    private string? dragTrack;
     private string edge = "";
-    private double? classicStart;
+    private EditingTimestamp? classicStart;
     private long graphVersion;
     private WorkbenchUi Ui => screen.Ui;
     private IWorkbenchHost Host => screen.Host;
@@ -69,7 +76,8 @@ internal sealed class TimelineSurface : View
     internal TimelineSurface(WorkbenchScreen screen) : base(screen.Ui.Activity)
     {
         this.screen = screen;
-        ContentDescription = Ui.L("时间线");
+        accessibility = new(this);
+        AndroidX.Core.View.ViewCompat.SetAccessibilityDelegate(this, accessibility);
         Focusable = true;
         Clickable = true;
     }
@@ -96,6 +104,8 @@ internal sealed class TimelineSurface : View
             subtitleTitles[cue.Text("id")] = text.Length == 0 ? emptySubtitle : text;
         }
         clipBoundaries = Boundaries();
+        modelStarts = ReadModelBoundaries(state, "start");
+        modelEnds = ReadModelBoundaries(state, "end");
         if (pressed != null)
         {
             dragBoundaries = Boundaries(pressed.Text("id"));
@@ -107,6 +117,7 @@ internal sealed class TimelineSurface : View
         startColor = SettingColor("TimelineClips.StartLine", "#75D4A4");
         endColor = SettingColor("TimelineClips.EndLine", "#EB8795");
         RefreshGraph();
+        accessibility.InvalidateRoot();
         Invalidate();
     }
 
@@ -134,13 +145,14 @@ internal sealed class TimelineSurface : View
         {
             var start = origin;
             var end = ProjectTime(Width);
-            var shift = Host.State["media"]?["playbackOrigin"].Seconds() ?? 0;
+            var shift = EditingTimestamp.From(Host.State["media"]?["playbackOrigin"]);
             var request = new JsonObject
             {
                 ["kind"] = "audioGraph",
-                ["start"] = start + shift,
-                ["end"] = end + shift,
-                ["width"] = Math.Min(768, Math.Max(1, Width - (int)Header))
+                ["start"] = start + shift.Seconds,
+                ["end"] = end + shift.Seconds,
+                ["width"] = Math.Min(768, Math.Max(1, Width - (int)Header)),
+                ["includeEnergyBoundaries"] = audioSnap
             };
             var graph = await Task.Run(() => Host.Query(request));
             if (version != graphVersion || graphDisposed || !IsAttachedToWindow)
@@ -148,6 +160,9 @@ internal sealed class TimelineSurface : View
                 return;
             }
             peaks = graph["peaks"] as JsonArray;
+            energyPeakSeconds = graph.Number("energySampleStride") / AudioAnalysis.GRAPH_SAMPLE_RATE;
+            energyBoundaries = (graph["energyBoundarySamples"] as JsonArray ?? [])
+                .Select(sample => new EditingTimestamp(sample!.GetValue<long>(), AudioAnalysis.GRAPH_SAMPLE_RATE) - shift).ToArray();
             var (wave, spectrum) = CreateAudioBitmaps(graph);
             audioBitmap?.Dispose();
             audioBitmap = wave;
@@ -160,10 +175,16 @@ internal sealed class TimelineSurface : View
         catch (IOException)
         {
             peaks = null;
+            energyBoundaries = [];
         }
         catch (ObjectDisposedException)
         {
             peaks = null;
+            energyBoundaries = [];
+        }
+        catch (OperationCanceledException)
+        {
+            energyBoundaries = [];
         }
         finally
         {
@@ -270,7 +291,60 @@ internal sealed class TimelineSurface : View
         {
             return null;
         }
-        return track.Rows("clips").LastOrDefault(clip => x >= TimeX(clip["start"].Seconds()) - Ui.Unit(3) && x <= TimeX(clip["end"].Seconds()) + Ui.Unit(3));
+        var row = TrackY(Array.IndexOf(tracks, track));
+        if (y < row + Ui.Unit(2) || y >= row + ClipHeight - Ui.Unit(2))
+        {
+            return null;
+        }
+        return track.Rows("clips").FirstOrDefault(clip =>
+        {
+            var left = TimeX(clip["start"].Seconds());
+            var right = Math.Max(TimeX(clip["end"].Seconds()), left + Ui.Unit(5));
+            return x >= left - Ui.Unit(2) && x <= right;
+        });
+    }
+
+    private (JsonObject Clip, JsonObject Key)? MarkerHit(float x, float y)
+    {
+        if (x < Header || TrackAt(y) is not { } track || collapsed.Contains(track.Text("id")))
+        {
+            return null;
+        }
+        var row = TrackY(Array.IndexOf(tracks, track));
+        if (y < row + ClipHeight)
+        {
+            return null;
+        }
+        (JsonObject Clip, JsonObject Key)? result = null;
+        var closest = (float)Ui.Unit(8);
+        foreach (var clip in track.Rows("clips"))
+        {
+            foreach (var key in clip.Rows("keyframes"))
+            {
+                var distance = Math.Abs(x - TimeX(key["time"].Seconds()));
+                if (distance < closest)
+                {
+                    result = (clip, key);
+                    closest = distance;
+                }
+            }
+        }
+        return result;
+    }
+
+    private string ClipEdge(JsonObject clip, float x)
+    {
+        var left = TimeX(clip["start"].Seconds());
+        var right = TimeX(clip["end"].Seconds());
+        if (clip.Text("id") != screen.SelectedLayer || right - left <= Ui.Unit(24))
+        {
+            return "move";
+        }
+        if (x <= left + Ui.Unit(10))
+        {
+            return "start";
+        }
+        return x >= right - Ui.Unit(10) ? "end" : "move";
     }
 
     private EditingTimestamp[] Boundaries(string? excludedId = null)
@@ -286,10 +360,11 @@ internal sealed class TimelineSurface : View
         canvas.DrawRect(x, y, right, bottom, paint);
     }
 
-    private void Text(Canvas canvas, string text, float x, float y, Color color, int size = 12)
+    private void Text(Canvas canvas, string text, float x, float y, Color color, int size = 12, bool monospaced = false)
     {
         paint.Color = color;
         paint.TextSize = Ui.Unit(size);
+        paint.SetTypeface(monospaced ? Typeface.Monospace : Typeface.Default);
         canvas.DrawText(text, x, y, paint);
     }
 
@@ -301,6 +376,9 @@ internal sealed class TimelineSurface : View
         canvas.ClipRect(Header, 0, Width, Height);
         DrawAudio(canvas);
         var preview = pressed != null && moved && !hadPinch && marker == null ? TimingDrag(dragX, dragY) : null;
+        (EditingTimestamp Time, EditingTimestamp? Target)? markerPreview =
+            pressed != null && moved && !hadPinch && marker != null ? MarkerTime(pressed, dragX) : null;
+        var visible = (Host.State["visibleTrackIds"] as JsonArray)?.Select(item => item?.ToString()).ToHashSet(StringComparer.Ordinal);
         for (var i = 0; i < tracks.Length; i++)
         {
             var track = tracks[i];
@@ -310,6 +388,7 @@ internal sealed class TimelineSurface : View
             {
                 continue;
             }
+            var tint = TrackTint(i, visible?.Contains(track.Text("id")) != false);
             canvas.Save();
             canvas.ClipRect(Header, Math.Max(y, Ruler), Width, y + rowHeight);
             Rect(canvas, Header, y, Width, y + rowHeight, i % 2 == 0 ? Ui.Canvas : Ui.Inset);
@@ -322,39 +401,25 @@ internal sealed class TimelineSurface : View
             foreach (var clip in clips)
             {
                 var left = TimeX(clip == pressed && preview is { } timing ? timing.Start.Seconds : clip["start"].Seconds());
-                var right = TimeX(clip == pressed && preview is { } end ? end.End.Seconds : clip["end"].Seconds());
+                var right = Math.Max(left + Ui.Unit(5),
+                    TimeX(clip == pressed && preview is { } end ? end.End.Seconds : clip["end"].Seconds()));
                 if (right < Header || left > Width)
                 {
                     continue;
                 }
-                var selected = screen.Selection.Contains(clip.Text("id"));
-                var color = selected ? selectedColor : inactiveColor;
-                var top = y + Ui.Unit(6);
-                var bottom = y + ClipHeight - Ui.Unit(5);
-                paint.Color = color;
-                canvas.DrawRoundRect(left, top, Math.Max(left + 2, right), bottom, Ui.Unit(4), Ui.Unit(4), paint);
-                Rect(canvas, left, top, left + Ui.Unit(1), bottom, startColor);
-                Rect(canvas, right - Ui.Unit(1), top, right, bottom, endColor);
-                canvas.Save();
-                canvas.ClipRect(Math.Max(Header, left), top, right, bottom);
-                var title = subtitleTitles.GetValueOrDefault(clip.Text("subtitleId")) ?? clip.Text("name");
-                Text(canvas, title, Math.Max(Header, left) + Ui.Unit(4), top + Ui.Unit(14), selected ? Color.White : Ui.Foreground);
-                canvas.Restore();
-                if (rowHeight > ClipHeight)
+                var id = clip.Text("id");
+                var selected = clip == pressed && (preview != null || markerPreview != null) ||
+                    screen.SelectedLayer == id || screen.Selection.Contains(id);
+                DrawClip(canvas, clip, left, right, y, tint, selected);
+            }
+            if (rowHeight > ClipHeight)
+            {
+                foreach (var clip in track.Rows("clips"))
                 {
                     foreach (var key in clip.Rows("keyframes"))
                     {
-                        var x = key == marker && moved ? TimeX(MarkerTime(clip, dragX).Seconds) : TimeX(key["time"].Seconds());
-                        var markerY = y + ClipHeight + MarkerHeight / 2;
-                        var radius = Ui.Unit(4);
-                        using var diamond = new Android.Graphics.Path();
-                        diamond.MoveTo(x - radius, markerY);
-                        diamond.LineTo(x, markerY - radius);
-                        diamond.LineTo(x + radius, markerY);
-                        diamond.LineTo(x, markerY + radius);
-                        diamond.Close();
-                        paint.Color = Ui.Accent;
-                        canvas.DrawPath(diamond, paint);
+                        var time = key == marker && markerPreview is { } drag ? drag.Time.Seconds : key["time"].Seconds();
+                        DrawMarker(canvas, TimeX(time), y + ClipHeight + MarkerHeight / 2, tint);
                     }
                 }
             }
@@ -373,7 +438,7 @@ internal sealed class TimelineSurface : View
             {
                 Rect(canvas, x, Ruler - Ui.Unit(7), x + 1, Height, WorkbenchUi.WithOpacity(Ui.Line, .65f));
                 var stamp = WorkbenchData.Clock(time);
-                Text(canvas, step >= 1 ? stamp[..stamp.IndexOf('.')] : stamp, x + Ui.Unit(4), Ui.Unit(14), Ui.Secondary, 10);
+                Text(canvas, step >= 1 ? stamp[..stamp.IndexOf('.')] : stamp, x + Ui.Unit(4), Ui.Unit(14), Ui.Secondary, 10, true);
             }
             else
             {
@@ -381,26 +446,35 @@ internal sealed class TimelineSurface : View
             }
         }
         Rect(canvas, Header, Ruler - 1, Width, Ruler, Ui.Line);
-        if (screen.Clip is { } selectedClip)
+        var committedSelection = tracks.SelectMany(track => track.Rows("clips"))
+            .FirstOrDefault(clip => clip.Text("id") == screen.SelectedLayer);
+        if ((preview == null ? committedSelection : pressed) is { } selectedClip)
         {
             var left = TimeX(preview?.Start.Seconds ?? selectedClip["start"].Seconds());
             var right = TimeX(preview?.End.Seconds ?? selectedClip["end"].Seconds());
             Rect(canvas, left, 0, left + Ui.Unit(2), Height, startColor);
             Rect(canvas, right, 0, right + Ui.Unit(2), Height, endColor);
         }
-        if (preview?.Target is { } snapTarget)
-        {
-            var snapped = TimeX(snapTarget.Seconds);
-            Rect(canvas, snapped - Ui.Unit(2), Ruler, snapped + Ui.Unit(2), Height, WorkbenchUi.WithOpacity(Ui.Accent, .18f));
-        }
         var head = TimeX(Host.PositionSeconds);
-        if (head > Header)
+        if (head >= Header)
         {
             Rect(canvas, head - 1, 0, head + 1, Height, WorkbenchDesign.Color("warning", Ui.Dark));
         }
+        if (classicStart is { } start)
+        {
+            var x = TimeX(start.Seconds);
+            for (var y = Ruler; y < Height; y += Ui.Unit(8))
+            {
+                Rect(canvas, x, y, x + Ui.Unit(1), Math.Min(y + Ui.Unit(4), Height), Color.Cyan);
+            }
+        }
+        if ((markerPreview?.Target ?? preview?.Target) is { } snapTarget)
+        {
+            DrawSnapGuide(canvas, TimeX(snapTarget.Seconds));
+        }
         if (hoverX > Header && Hit(hoverX, hoverY) is { } hoverClip)
         {
-            var atEdge = Math.Abs(hoverX - TimeX(hoverClip["start"].Seconds())) < Ui.Unit(9) || Math.Abs(hoverX - TimeX(hoverClip["end"].Seconds())) < Ui.Unit(9);
+            var atEdge = ClipEdge(hoverClip, hoverX) != "move";
             Text(canvas, atEdge ? "↔" : "✥", hoverX + Ui.Unit(7), hoverY - Ui.Unit(6), Ui.Foreground, 13);
         }
         canvas.Restore();
@@ -415,14 +489,15 @@ internal sealed class TimelineSurface : View
             if (SpectrumHeight > 0)
             {
                 Text(canvas, Ui.L("语谱"), Ui.Unit(8), audioTop + Ui.Unit(17), Ui.Secondary, 11);
+                Rect(canvas, 0, audioTop + SpectrumHeight - 1, Header, audioTop + SpectrumHeight, Ui.Line);
             }
             if (WaveHeight > 0)
             {
                 Text(canvas, Ui.L("波形"), Ui.Unit(8), audioTop + SpectrumHeight + Ui.Unit(17), Ui.Secondary, 11);
+                Rect(canvas, 0, audioTop + AudioHeight - 1, Header, audioTop + AudioHeight, Ui.Line);
             }
             canvas.Restore();
         }
-        var visible = (Host.State["visibleTrackIds"] as JsonArray)?.Select(item => item?.ToString()).ToHashSet(StringComparer.Ordinal);
         for (var i = 0; i < tracks.Length; i++)
         {
             var track = tracks[i];
@@ -436,17 +511,17 @@ internal sealed class TimelineSurface : View
             canvas.ClipRect(0, Math.Max(y, Ruler), Header, y + rowHeight);
             var id = track.Text("id");
             var isVisible = visible?.Contains(id) != false;
-            var tint = i % 2 == 0 ? Ui.Accent : WorkbenchDesign.Color("secondaryTrack", Ui.Dark);
             var prefix = !isVisible ? "○  " : HasMarkers(track) ? collapsed.Contains(id) ? "›  " : "⌄  " : "";
             Rect(canvas, 0, y, Header, y + rowHeight, id == screen.SelectedTrack ? Ui.Panel : Ui.Inset);
             Rect(canvas, 0, y + rowHeight - 1, Header, y + rowHeight, Ui.Line);
-            Text(canvas, prefix + track.Text("name"), Ui.Unit(8), y + Ui.Unit(20), isVisible ? tint : WorkbenchUi.WithOpacity(tint, .45f));
+            Text(canvas, prefix + track.Text("name"), Ui.Unit(8), y + Ui.Unit(21), TrackTint(i, isVisible));
             canvas.Restore();
         }
         Rect(canvas, Header - 1, 0, Header + 1, Height, Ui.Line);
         if (Host.IsPlaying)
         {
-            if (follow && !moved && (head < Header || head > Width - Ui.Unit(8)))
+            if (follow && !moved && global::Android.OS.SystemClock.UptimeMillis() >= userNavigatedUntil &&
+                (head < Header || head > Header + (Width - Header) * .9))
             {
                 origin = Math.Clamp(Host.PositionSeconds - Math.Max(0, (Width - Header) / Scale) * 0.15, 0, MaximumOrigin);
                 RefreshGraph();
@@ -457,6 +532,71 @@ internal sealed class TimelineSurface : View
         {
             PostInvalidateDelayed(200);
         }
+    }
+
+    private Color TrackTint(int index, bool visible)
+    {
+        var tint = index % 2 == 0 ? Ui.Accent : WorkbenchDesign.Color("secondaryTrack", Ui.Dark);
+        return visible ? tint : WorkbenchUi.WithOpacity(tint, .45f);
+    }
+
+    private void DrawClip(Canvas canvas, JsonObject clip, float left, float right, float y, Color tint, bool selected)
+    {
+        var top = y + Ui.Unit(3);
+        var bottom = y + ClipHeight - Ui.Unit(3);
+        var corners = Ui.Unit(4);
+        paint.Color = selected ? selectedColor : inactiveColor;
+        canvas.DrawRoundRect(left, top, right, bottom, corners, corners, paint);
+        paint.Color = WorkbenchUi.WithOpacity(tint, selected ? 1 : .43f);
+        paint.SetStyle(Paint.Style.Stroke);
+        paint.StrokeWidth = Ui.Unit(selected ? 1.5f : 1);
+        canvas.DrawRoundRect(left, top, right, bottom, corners, corners, paint);
+        paint.SetStyle(Paint.Style.Fill);
+        if (right - left <= Ui.Unit(12))
+        {
+            return;
+        }
+        canvas.Save();
+        canvas.ClipRect(Math.Max(Header, left + Ui.Unit(2)), top, right - Ui.Unit(2), bottom);
+        var title = subtitleTitles.GetValueOrDefault(clip.Text("subtitleId")) ?? clip.Text("name");
+        Text(canvas, title, Math.Max(Header, left) + Ui.Unit(5), y + Ui.Unit(20), Ui.Foreground, 11);
+        canvas.Restore();
+    }
+
+    private void DrawMarker(Canvas canvas, float x, float y, Color tint)
+    {
+        if (x < Header || x > Width)
+        {
+            return;
+        }
+        var radius = Ui.Unit(4);
+        using var diamond = new Android.Graphics.Path();
+        diamond.MoveTo(x, y - radius);
+        diamond.LineTo(x + radius, y);
+        diamond.LineTo(x, y + radius);
+        diamond.LineTo(x - radius, y);
+        diamond.Close();
+        paint.Color = tint;
+        canvas.DrawPath(diamond, paint);
+    }
+
+    private void DrawSnapGuide(Canvas canvas, float x)
+    {
+        if (x < Header || x > Width || Height <= Ruler + Ui.Unit(2))
+        {
+            return;
+        }
+        var radius = Ui.Unit(2);
+        var top = Ruler + Ui.Unit(1);
+        var bottom = Height - Ui.Unit(1);
+        var fill = WorkbenchDesign.Color("timelineSnapFill", Ui.Dark);
+        Rect(canvas, x - radius, top, x + radius, bottom,
+            WorkbenchUi.WithOpacity(fill, WorkbenchDesign.Metric("timelineSnapOpacity")));
+        paint.Color = WorkbenchDesign.Color("timelineSnapBorder", Ui.Dark);
+        paint.SetStyle(Paint.Style.Stroke);
+        paint.StrokeWidth = Ui.Unit(1.5f);
+        canvas.DrawRect(x - radius, top, x + radius, bottom, paint);
+        paint.SetStyle(Paint.Style.Fill);
     }
 
     private void DrawAudio(Canvas canvas)
@@ -472,11 +612,16 @@ internal sealed class TimelineSurface : View
         {
             if (bitmap == null || height <= 0)
             {
+                if (height > 0)
+                {
+                    Rect(canvas, Header, start + height - 1, Width, start + height, Ui.Line);
+                }
                 return;
             }
             audioBounds.Set(TimeX(graphStart), start, TimeX(graphEnd), start + height);
             paint.Color = Color.White;
             canvas.DrawBitmap(bitmap, null, audioBounds, paint);
+            Rect(canvas, Header, start + height - 1, Width, start + height, Ui.Line);
         }
     }
 
@@ -498,23 +643,25 @@ internal sealed class TimelineSurface : View
     {
         var row = Ui.Stack(true);
         row.SetGravity(GravityFlags.CenterVertical);
-        row.SetPadding(Ui.Unit(8), 0, Ui.Unit(5), 0);
+        row.SetPadding(Ui.Unit(12), 0, Ui.Unit(12), 0);
         row.SetBackgroundColor(Ui.Inset);
-        row.AddView(Ui.Icon("timeline", Ui.Foreground, 19), Ui.Unit(36), -1);
-        row.AddView(Ui.Label(Ui.L("时间线"), 14, true), WorkbenchUi.Grow(true));
-        row.AddView(Ui.Button("缩小时间线", () => ZoomTo(zoom / 1.4), symbol: "−"));
-        scaleLabel = Ui.Label("", 11);
+        row.AddView(Ui.Icon("timeline", Ui.Foreground, 19), Ui.Unit(21), -1);
+        row.AddView(Ui.Label(Ui.L("时间线"), 15, true), WorkbenchUi.Grow(true));
+        row.AddView(Ui.IconButton("缩小时间线", "minus", () => ZoomTo(zoom / 1.4), Ui.Foreground), Ui.Unit(38), -1);
+        scaleLabel = Ui.Label("", 12);
         scaleLabel.SetTypeface(Typeface.Monospace, TypefaceStyle.Normal);
         scaleLabel.SetTextColor(Ui.Secondary);
         row.AddView(scaleLabel, -2, -1);
-        row.AddView(Ui.Button("放大时间线", () => ZoomTo(zoom * 1.4), symbol: "+"));
+        row.AddView(Ui.IconButton("放大时间线", "plus", () => ZoomTo(zoom * 1.4), Ui.Foreground), Ui.Unit(38), -1);
         UpdateScaleLabel();
         return row;
     }
 
     private void ZoomTo(double requested, double? anchor = null, float? x = null)
     {
-        var focus = x ?? (Header + Width) / 2;
+        DelayPlaybackFollow();
+        var head = TimeX(Host.PositionSeconds);
+        var focus = x ?? (head >= Header && head <= Width ? head : (Header + Width) / 2);
         var time = anchor ?? ProjectTime(focus);
         zoom = Math.Clamp(requested, MINIMUM_SCALE, MAXIMUM_SCALE);
         origin = Math.Clamp(time - (focus - Header) / Scale, 0, MaximumOrigin);
@@ -535,13 +682,10 @@ internal sealed class TimelineSurface : View
     {
         var row = Ui.Stack(!vertical);
         row.SetBackgroundColor(Ui.Inset);
+        row.SetPadding(vertical ? 0 : Ui.Unit(3), vertical ? Ui.Unit(3) : 0, vertical ? 0 : Ui.Unit(3), 0);
         void Add(string title, Action action, string symbol, bool selected = false, bool enabled = true)
         {
-            var item = Ui.Button(title, action, selected, symbol);
-            item.SetMinimumHeight(0);
-            item.SetMinimumWidth(0);
-            item.SetPadding(0, 0, 0, 0);
-            item.TextSize = 15;
+            var item = Ui.IconButton(title, symbol, action, selected ? Ui.Accent : Ui.Secondary);
             item.Enabled = enabled;
             item.Alpha = enabled ? 1 : .45f;
             item.Selected = selected;
@@ -563,14 +707,14 @@ internal sealed class TimelineSurface : View
                 Invalidate();
             }, symbol, Show(key, initial));
         }
-        Add("删除片段", () => screen.EditingShortcut(16), "×", enabled: screen.Selection.Count > 0);
-        Toggle("片段边界吸附", "TimelineSnapEnabled", true, "⌁");
-        Toggle("按最小刻度步进", "TimelineStepEnabled", false, "┤");
+        Add("删除片段", () => screen.EditingShortcut(16), "close", enabled: screen.Selection.Count > 0);
+        Toggle("片段边界吸附", "TimelineSnapEnabled", true, "snap");
+        Toggle("按最小刻度步进", "TimelineStepEnabled", false, "ruler");
         Add("音频能量边界吸附", () =>
         {
             audioSnap = !audioSnap;
             screen.RequestRender();
-        }, "≋", audioSnap, Host.State.Rows("streams").Any() || Host.State.Flag("canAuditionSubtitle"));
+        }, "energy", audioSnap, Host.State.Flag("canAuditionSubtitle"));
         var koumori = Host.Settings.At("Koumori.SnapEnabled")?.GetValue<bool>() == true;
         Add("Koumori 智能吸附", () =>
         {
@@ -583,30 +727,58 @@ internal sealed class TimelineSurface : View
             {
                 Host.Perform("analyzeTiming");
             }
-        }, "✧", koumori, Host.State.Flag("canAuditionSubtitle"));
-        Toggle("显示语谱能量图", "TimelineSpectrumVisible", false, "▥");
-        Toggle("显示波形", "TimelineWaveformVisible", true, "∿");
-        Toggle("选中片段时自动定位", "TimelineAutoSeekEnabled", true, "⌖");
+        }, "effects", koumori, Host.State.Flag("canAuditionSubtitle"));
+        Toggle("显示语谱能量图", "TimelineSpectrumVisible", false, "spectrum");
+        Toggle("显示波形", "TimelineWaveformVisible", true, "waveform");
+        Toggle("选中片段时自动定位", "TimelineAutoSeekEnabled", true, "scope");
         Add("时间线跟随播放", () =>
         {
             follow = !follow;
             screen.RequestRender();
-        }, "◎", follow);
+        }, "follow", follow);
         Add("展开所有轨道动画", () =>
         {
             collapsed.Clear();
             screen.RequestRender();
             Invalidate();
-        }, "⌄", enabled: collapsed.Count > 0);
+        }, "expand", enabled: collapsed.Count > 0);
         Add("折叠所有轨道动画", () =>
         {
             collapsed.UnionWith(tracks.Select(track => track.Text("id")));
             screen.RequestRender();
             Invalidate();
-        }, "⌃", enabled: tracks.Any(track => !collapsed.Contains(track.Text("id")) && HasMarkers(track)));
-        Toggle("经典打轴", "TimelineClassicTimingEnabled", false, "◴");
-        Add("事件后续处理器", () => screen.Settings.PostProcess(), "◷", enabled: tracks.Any(track => track.Rows("clips").Any()));
-        return vertical ? Ui.Scroll(row) : Ui.Strip(row);
+        }, "collapse", enabled: tracks.Any(track => !collapsed.Contains(track.Text("id")) && HasMarkers(track)));
+        var classic = Show("TimelineClassicTimingEnabled", false);
+        Add("经典打轴", () =>
+        {
+            classicStart = null;
+            UpdateClassicHint();
+            Host.Perform("setSetting", new() { ["key"] = "TimelineClassicTimingEnabled", ["value"] = !classic });
+        }, "clock", classic);
+        Add("事件后续处理器", () => screen.Settings.PostProcess(), "tasks", enabled: tracks.Any(track => track.Rows("clips").Any()));
+        var toolbar = vertical ? (View)Ui.Scroll(row) : Ui.Strip(row);
+        toolbar.SetBackgroundColor(Ui.Inset);
+        toolbar.ContentDescription = Ui.L("时间线工具栏");
+        return toolbar;
+    }
+
+    internal View ClassicHint()
+    {
+        classicHint = Ui.Label("", 11);
+        classicHint.SetTextColor(Ui.Accent);
+        classicHint.SetBackgroundColor(Ui.Inset);
+        classicHint.SetPadding(Ui.Unit(9), Ui.Unit(4), Ui.Unit(9), Ui.Unit(4));
+        UpdateClassicHint();
+        return classicHint;
+    }
+
+    private void UpdateClassicHint()
+    {
+        if (classicHint is { } hint)
+        {
+            hint.Visibility = Show("TimelineClassicTimingEnabled", false) ? ViewStates.Visible : ViewStates.Gone;
+            hint.Text = classicStart is { } start ? $"{Ui.L("起点")} {start.Display()} · {Ui.L("点选时间终点")}" : Ui.L("点选时间起点");
+        }
     }
 
     public override bool OnHoverEvent(MotionEvent? e)
@@ -625,6 +797,7 @@ internal sealed class TimelineSurface : View
     {
         if (e?.ActionMasked == MotionEventActions.Scroll)
         {
+            DelayPlaybackFollow();
             var horizontal = e.GetAxisValue(Axis.Hscroll);
             var vertical = e.GetAxisValue(Axis.Vscroll);
             origin = Math.Clamp(origin - (horizontal != 0 ? horizontal : vertical) * Ui.Unit(80) / Scale, 0, MaximumOrigin);
@@ -654,18 +827,15 @@ internal sealed class TimelineSurface : View
                 downVertical = verticalOffset;
                 moved = hadPinch = menuOpened = false;
                 pinchWidth = 0;
-                pressed = Show("TimelineClassicTimingEnabled", false) ? null : Hit(x, y);
-                marker = null;
+                var markerHit = MarkerHit(x, y);
+                pressed = markerHit?.Clip ?? Hit(x, y);
+                marker = markerHit?.Key;
+                dragTrack = null;
                 if (pressed != null)
                 {
                     dragBoundaries = Boundaries(pressed.Text("id"));
-                    var track = TrackAt(y)!;
-                    var bottom = TrackY(Array.IndexOf(tracks, track)) + ClipHeight + MarkerHeight / 2;
-                    if (!collapsed.Contains(track.Text("id")) && Math.Abs(y - bottom) < Ui.Unit(7))
-                    {
-                        marker = pressed.Rows("keyframes").FirstOrDefault(k => Math.Abs(x - TimeX(k["time"].Seconds())) <= Ui.Unit(7));
-                    }
-                    edge = Math.Abs(TimeX(pressed["start"].Seconds()) - x) < Ui.Unit(8) ? "start" : Math.Abs(TimeX(pressed["end"].Seconds()) - x) < Ui.Unit(8) ? "end" : "move";
+                    edge = ClipEdge(pressed, x);
+                    dragTrack = pressed.Text("trackId");
                 }
                 var eventTime = e.DownTime;
                 lastDownTime = eventTime;
@@ -678,9 +848,9 @@ internal sealed class TimelineSurface : View
                     menuOpened = true;
                     Ui.Run(() =>
                     {
-                        if (pressed != null)
+                        if (Hit(downX, downY) is { } clip)
                         {
-                            screen.ClipMenu(pressed);
+                            screen.ClipMenu(clip);
                         }
                         else if (TrackAt(downY) is { } track)
                         {
@@ -699,29 +869,51 @@ internal sealed class TimelineSurface : View
                 var dx = e.GetX(0) - e.GetX(1);
                 var dy = e.GetY(0) - e.GetY(1);
                 var distance = Math.Max(1, (float)Math.Sqrt(dx * dx + dy * dy));
-                if (!hadPinch)
+                if (pinchWidth <= 0)
                 {
                     pinchWidth = distance;
-                    pinchTime = ProjectTime(center);
+                    pinchTime = ProjectTime(Math.Clamp(center, Header, Math.Max(Header, Width)));
                     pinchZoom = zoom;
                     hadPinch = true;
                     pressed = null;
+                    marker = null;
                 }
-                ZoomTo(pinchZoom * distance / pinchWidth, pinchTime, center);
+                DelayPlaybackFollow();
+                ZoomTo(pinchZoom * distance / pinchWidth, pinchTime, Math.Clamp(center, Header, Math.Max(Header, Width)));
+                break;
+            case MotionEventActions.PointerUp when e.PointerCount == 2:
+                var remaining = e.ActionIndex == 0 ? 1 : 0;
+                downX = e.GetX(remaining);
+                downY = e.GetY(remaining);
+                downOrigin = origin;
+                downVertical = verticalOffset;
+                pinchWidth = 0;
                 break;
             case MotionEventActions.Move:
-                if (hadPinch || menuOpened)
+                if (menuOpened)
                 {
                     break;
                 }
                 dragX = x;
                 dragY = y;
-                moved |= Math.Abs(x - downX) + Math.Abs(y - downY) > Ui.Unit(5);
-                if (moved && pressed == null)
+                if (!moved && Math.Abs(x - downX) + Math.Abs(y - downY) > Ui.Unit(5))
+                {
+                    moved = true;
+                }
+                if (!moved)
+                {
+                    break;
+                }
+                DelayPlaybackFollow();
+                if (pressed == null)
                 {
                     origin = Math.Clamp(downOrigin - (x - downX) / Scale, 0, MaximumOrigin);
                     verticalOffset = Math.Clamp(downVertical - (y - downY), 0, MaximumVertical);
                     RefreshGraph();
+                }
+                else if (marker == null && edge == "move" && TrackAt(y) is { } target)
+                {
+                    dragTrack = target.Text("id");
                 }
                 break;
             case MotionEventActions.Up:
@@ -735,6 +927,7 @@ internal sealed class TimelineSurface : View
                 lastDownTime = -1;
                 pressed = null;
                 marker = null;
+                dragTrack = null;
                 moved = hadPinch = false;
                 Parent?.RequestDisallowInterceptTouchEvent(false);
                 break;
@@ -744,6 +937,8 @@ internal sealed class TimelineSurface : View
     }
 
     private long lastDownTime = -1;
+
+    private void DelayPlaybackFollow() => userNavigatedUntil = global::Android.OS.SystemClock.UptimeMillis() + 2_000;
 
     private double RulerInterval
     {
@@ -765,74 +960,65 @@ internal sealed class TimelineSurface : View
         return EditingTimestamp.FromSeconds(Math.Clamp(time, 0, LastTime));
     }
 
+    private static double[] ReadModelBoundaries(JsonObject state, string kind)
+    {
+        return (state["snapBoundaries"]?[kind] as JsonArray ?? []).Select(value => value!.GetValue<double>()).ToArray();
+    }
+
+    private static T? Closest<T>(T[] points, double time, double tolerance, Func<T, double> seconds) where T : struct
+    {
+        var low = 0;
+        var high = points.Length;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (seconds(points[middle]) < time)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+        var previous = low > 0 ? time - seconds(points[low - 1]) : double.PositiveInfinity;
+        var next = low < points.Length ? seconds(points[low]) - time : double.PositiveInfinity;
+        if (previous <= next && previous <= tolerance)
+        {
+            return points[low - 1];
+        }
+        return next <= tolerance ? points[low] : null;
+    }
+
     private EditingTimestamp? Snap(double time, string? kind = null, bool dragging = false)
     {
-        time = Math.Clamp(time, 0, LastTime);
         var tolerance = Math.Min(.25, 10 / zoom);
-        EditingTimestamp? nearest = null;
-        if (Show("TimelineSnapEnabled", true))
-        {
-            var points = dragging ? dragBoundaries : clipBoundaries;
-            var low = 0;
-            var high = points.Length;
-            while (low < high)
-            {
-                var middle = (low + high) / 2;
-                if (points[middle].Seconds < time)
-                {
-                    low = middle + 1;
-                }
-                else
-                {
-                    high = middle;
-                }
-            }
-            foreach (var index in new[] { low - 1, low })
-            {
-                if (index >= 0 && index < points.Length && Math.Abs(points[index].Seconds - time) <= tolerance
-                    && (nearest == null || Math.Abs(points[index].Seconds - time) < Math.Abs(nearest.Value.Seconds - time)))
-                {
-                    nearest = points[index];
-                }
-            }
-        }
+        var nearest = Show("TimelineSnapEnabled", true)
+            ? Closest(dragging ? dragBoundaries : clipBoundaries, time, tolerance, point => point.Seconds)
+            : null;
         if (kind != null && Host.Settings.At("Koumori.SnapEnabled")?.GetValue<bool>() == true)
         {
-            var times = Host.State["snapBoundaries"]?[kind] as JsonArray ?? [];
-            var model = times.Select(value => (double)value!).OrderBy(value => Math.Abs(value - time)).FirstOrDefault(double.NaN);
-            var maximum = Math.Min(Host.Settings["Koumori"].Number("MaximumSnapMilliseconds", 250) / 1000, 8 / zoom);
-            if (model >= 0 && Math.Abs(model - time) <= maximum
-                && (nearest == null || Math.Abs(model - time) < Math.Abs(nearest.Value.Seconds - time)))
+            var configured = Math.Clamp(Host.Settings["Koumori"].Number("MaximumSnapMilliseconds", 250), 1, 1000);
+            var maximum = Math.Min(configured / 1000, 8 / zoom);
+            var model = Closest(kind == "start" ? modelStarts : modelEnds, time, maximum, point => point);
+            if (model is >= 0 && (nearest is null || Math.Abs(model.Value - time) < Math.Abs(nearest.Value.Seconds - time)))
             {
-                nearest = EditingTimestamp.FromSeconds(model);
+                nearest = EditingTimestamp.FromSeconds(model.Value);
             }
         }
-        if (nearest != null)
+        if (nearest != null || !audioSnap || tolerance < energyPeakSeconds / 2)
         {
             return nearest;
         }
-        if (audioSnap && peaks is { Count: > 2 } && graphEnd > graphStart)
-        {
-            var best = double.PositiveInfinity;
-            for (var i = 1; i < peaks.Count; i++)
-            {
-                var x = graphStart + (graphEnd - graphStart) * i / peaks.Count;
-                if (Math.Abs(time - x) > tolerance)
-                {
-                    continue;
-                }
-                double Energy(int n) => Math.Max(peaks[n].Number("max"), -peaks[n].Number("min"));
-                var previous = Energy(i - 1);
-                var next = Energy(i);
-                var distance = Math.Abs(time - x);
-                if (distance < best && Math.Abs(next - previous) > 0.05 && (previous < 0.03 || next < 0.03))
-                {
-                    nearest = EditingTimestamp.FromSeconds(x);
-                    best = distance;
-                }
-            }
-        }
-        return nearest;
+        var energy = Closest(energyBoundaries, time, tolerance, point => point.Seconds);
+        return energy is { } boundary && boundary.CompareTo(EditingTimestamp.Zero) >= 0 ? boundary : null;
+    }
+
+    private (EditingTimestamp Time, EditingTimestamp? Target) Snapped(double time, string? kind = null, bool dragging = false)
+    {
+        var safe = Math.Clamp(time, 0, LastTime);
+        var target = Snap(safe, kind, dragging);
+        return (target ?? Stepped(safe), target);
     }
 
     private (EditingTimestamp Start, EditingTimestamp End, bool AnchorsEnd, EditingTimestamp? Target, string Track)? TimingDrag(float x, float y)
@@ -845,99 +1031,144 @@ internal sealed class TimelineSurface : View
         var originalEnd = EditingTimestamp.From(pressed["end"]);
         var track = pressed.Text("trackId");
         var length = originalEnd - originalStart;
-        var minimum = Math.Min(.001, length.Seconds);
+        var millisecond = new EditingTimestamp(1, 1_000);
+        var minimum = length.CompareTo(millisecond) < 0 ? length : millisecond;
         var subtitle = pressed["subtitleId"] != null;
         var time = ProjectTime(x);
-        if (edge == "start")
+        var (start, end, anchorsEnd, target) = edge switch
         {
-            var snap = Snap(time, subtitle ? "start" : null, true);
-            var start = snap ?? Stepped(time);
-            var largest = originalEnd.Seconds - minimum;
-            return start.Seconds <= largest ? (start, originalEnd, false, snap, track)
-                : (EditingTimestamp.FromSeconds(largest), originalEnd, false, null, track);
-        }
-        if (edge == "end")
+            "start" => TrimStart(),
+            "end" => TrimEnd(),
+            _ => Move()
+        };
+        if (target != null && tracks.FirstOrDefault(row => row.Text("id") == track) is { } targetTrack)
         {
-            var snap = Snap(time, subtitle ? "end" : null, true);
-            var end = snap ?? Stepped(time);
-            var smallest = originalStart.Seconds + minimum;
-            return end.Seconds >= smallest ? (originalStart, end, true, snap, track)
-                : (originalStart, EditingTimestamp.FromSeconds(smallest), true, null, track);
+            var pressedId = pressed.Text("id");
+            if (targetTrack.Rows("clips").Any(clip => clip.Text("id") != pressedId
+                && start.CompareTo(EditingTimestamp.From(clip["end"])) < 0
+                && end.CompareTo(EditingTimestamp.From(clip["start"])) > 0))
+            {
+                target = null;
+            }
         }
-        track = TrackAt(y).Text("id", track);
-        var position = Math.Max(0, originalStart.Seconds + time - ProjectTime(downX));
-        var startTarget = Snap(position, subtitle ? "start" : null, true);
-        var endTarget = Snap(position + length.Seconds, subtitle ? "end" : null, true);
-        if (endTarget is { } target && (startTarget == null || Math.Abs(target.Seconds - length.Seconds - position)
-            < Math.Abs(startTarget.Value.Seconds - position)) && target.CompareTo(length) >= 0)
+        return (start, end, anchorsEnd, target, track);
+
+        (EditingTimestamp, EditingTimestamp, bool, EditingTimestamp?) TrimStart()
         {
-            return (target - length, target, true, endTarget, track);
+            var (anchor, snap) = Snapped(time, subtitle ? "start" : null, true);
+            var maximum = originalEnd - minimum;
+            return anchor.CompareTo(maximum) <= 0 ? (anchor, originalEnd, false, snap) : (maximum, originalEnd, false, null);
         }
-        var from = startTarget ?? Stepped(position);
-        return (from, from + length, false, startTarget, track);
+
+        (EditingTimestamp, EditingTimestamp, bool, EditingTimestamp?) TrimEnd()
+        {
+            var (anchor, snap) = Snapped(time, subtitle ? "end" : null, true);
+            var lower = originalStart + minimum;
+            return anchor.CompareTo(lower) >= 0 ? (originalStart, anchor, true, snap) : (originalStart, lower, true, null);
+        }
+
+        (EditingTimestamp, EditingTimestamp, bool, EditingTimestamp?) Move()
+        {
+            track = TrackAt(y).Text("id", dragTrack ?? track);
+            var position = Math.Max(0, originalStart.Seconds + (x - downX) / Scale);
+            var startTarget = Snap(position, subtitle ? "start" : null, true);
+            var endTarget = Snap(position + length.Seconds, subtitle ? "end" : null, true);
+            if (endTarget is { } alignedEnd && (startTarget == null || Math.Abs(alignedEnd.Seconds - length.Seconds - position)
+                < Math.Abs(startTarget.Value.Seconds - position)))
+            {
+                return alignedEnd.CompareTo(length) >= 0 ? (alignedEnd - length, alignedEnd, true, endTarget)
+                    : (EditingTimestamp.Zero, length, false, null);
+            }
+            var from = startTarget ?? Stepped(position);
+            return (from, from + length, false, startTarget);
+        }
     }
 
-    private EditingTimestamp MarkerTime(JsonObject clip, float x)
+    private (EditingTimestamp Time, EditingTimestamp? Target) MarkerTime(JsonObject clip, float x)
     {
         var start = EditingTimestamp.From(clip["start"]);
         var end = EditingTimestamp.From(clip["end"]);
-        var proposed = ProjectTime(x);
-        var time = Snap(proposed, dragging: true) ?? Stepped(proposed);
-        return time.CompareTo(start) < 0 ? start : time.CompareTo(end) > 0 ? end : time;
+        var placement = Snapped(ProjectTime(x), dragging: true);
+        if (placement.Time.CompareTo(start) < 0)
+        {
+            return (start, null);
+        }
+        return placement.Time.CompareTo(end) > 0 ? (end, null) : placement;
     }
 
     private void Finish(float x, float y)
     {
-        if (pressed == null)
-        {
-            if (moved)
-            {
-                return;
-            }
-            if (x < Header && TrackAt(y) is { } track)
-            {
-                screen.TrackMenu(track);
-                return;
-            }
-            var proposed = ProjectTime(x);
-            var classic = Show("TimelineClassicTimingEnabled", false);
-            var time = (Snap(proposed, classic ? classicStart == null ? "start" : "end" : null) ?? Stepped(proposed)).Seconds;
-            if (Show("TimelineClassicTimingEnabled", false) && y >= Ruler)
-            {
-                if (classicStart is { } start && time > start)
-                {
-                    Ui.Command("appendCue", new()
-                    {
-                        ["trackId"] = screen.SelectedTrack,
-                        ["start"] = WorkbenchData.Time(start),
-                        ["end"] = WorkbenchData.Time(time),
-                        ["text"] = ""
-                    });
-                    classicStart = null;
-                }
-                else
-                {
-                    classicStart = time;
-                }
-            }
-            Host.Seek(time);
-            return;
-        }
-        screen.Select(pressed, !moved && Show("TimelineAutoSeekEnabled", true));
         if (!moved)
         {
-            PerformClick();
+            if (x < Header)
+            {
+                if (TrackAt(y) is { } track)
+                {
+                    var id = track.Text("id");
+                    if (x <= Ui.Unit(21) && HasMarkers(track))
+                    {
+                        if (!collapsed.Add(id))
+                        {
+                            collapsed.Remove(id);
+                        }
+                        verticalOffset = Math.Clamp(verticalOffset, 0, MaximumVertical);
+                    }
+                    else
+                    {
+                        screen.SelectedTrack = id;
+                        screen.SelectedCue = null;
+                        screen.SelectedLayer = null;
+                        screen.Selection.Clear();
+                    }
+                    screen.RequestRender();
+                }
+                return;
+            }
+            var classic = Show("TimelineClassicTimingEnabled", false);
+            if (pressed != null && marker != null)
+            {
+                screen.Select(pressed, Show("TimelineAutoSeekEnabled", true));
+                FinishSeek(EditingTimestamp.From(marker["time"]), classic);
+            }
+            else if (pressed != null && !classic)
+            {
+                screen.Select(pressed, Show("TimelineAutoSeekEnabled", true));
+                PerformClick();
+            }
+            else
+            {
+                var kind = classic ? classicStart == null ? "start" : "end" : null;
+                FinishSeek(Snapped(ProjectTime(x), kind).Time, classic);
+            }
             return;
+        }
+        if (pressed == null)
+        {
+            return;
+        }
+        if (marker != null || pressed.Text("id") != screen.SelectedLayer)
+        {
+            screen.Select(pressed, Show("TimelineAutoSeekEnabled", true));
         }
         if (marker != null)
         {
+            var time = MarkerTime(pressed, x).Time;
+            if (time.CompareTo(EditingTimestamp.From(marker["time"])) == 0)
+            {
+                return;
+            }
             var change = marker.DeepClone().AsObject();
             change["layerId"] = pressed.Text("id");
-            change["newTime"] = MarkerTime(pressed, x).Write();
+            change["newTime"] = time.Write();
             Ui.Command("sceneMoveKey", change);
             return;
         }
         if (TimingDrag(x, y) is not { } timing || timing.End.CompareTo(timing.Start) <= 0)
+        {
+            return;
+        }
+        if (timing.Track == pressed.Text("trackId") && timing.Start.CompareTo(EditingTimestamp.From(pressed["start"])) == 0
+            && timing.End.CompareTo(EditingTimestamp.From(pressed["end"])) == 0)
         {
             return;
         }
@@ -957,5 +1188,49 @@ internal sealed class TimelineSurface : View
             changeTiming["end"] = timing.End.Write();
         }
         Ui.Command("updateLayerTiming", changeTiming);
+        screen.SelectedTrack = timing.Track;
+    }
+
+    private void FinishSeek(EditingTimestamp time, bool classic)
+    {
+        Host.Seek(time.Seconds);
+        if (!classic)
+        {
+            return;
+        }
+        if (classicStart is not { } first)
+        {
+            classicStart = time;
+            UpdateClassicHint();
+            return;
+        }
+        var (start, end) = first.CompareTo(time) <= 0 ? (first, time) : (time, first);
+        if ((end - start).CompareTo(new EditingTimestamp(1, 1_000)) < 0)
+        {
+            return;
+        }
+        if (screen.Cue is { } cue)
+        {
+            Ui.Command("updateLayerTiming", new()
+            {
+                ["id"] = cue.Text("layerId"),
+                ["trackId"] = screen.SelectedTrack,
+                ["start"] = start.Write(),
+                ["end"] = end.Write(),
+                ["isEnabled"] = false
+            });
+        }
+        else
+        {
+            Ui.Command("appendCue", new()
+            {
+                ["trackId"] = screen.SelectedTrack,
+                ["start"] = start.Write(),
+                ["end"] = end.Write(),
+                ["text"] = ""
+            });
+        }
+        classicStart = null;
+        UpdateClassicHint();
     }
 }

@@ -48,6 +48,26 @@ internal sealed class DocumentStore(Context context)
 
     internal string LocalAsset(Uri uri, Uri? tree, string projectDirectory)
     {
+        try
+        {
+            if (ProjectAssetPath(uri, tree, projectDirectory) is { } path)
+            {
+                CopyFrom(uri, path);
+                return path;
+            }
+        }
+        catch (Java.Lang.SecurityException)
+        {
+            // A document picked outside the tree still has its own read grant.
+        }
+        catch (Java.Lang.UnsupportedOperationException)
+        {
+        }
+        return LocalCopy(uri);
+    }
+
+    internal string? ProjectAssetPath(Uri uri, Uri? tree, string projectDirectory)
+    {
         if (tree is not null && tree.Authority == uri.Authority && DocumentsContract.IsDocumentUri(context, uri))
         {
             var rootId = DocumentsContract.GetTreeDocumentId(tree);
@@ -63,9 +83,7 @@ internal sealed class DocumentStore(Context context)
                     if (rootIndex >= 0 && rootIndex + 1 < ids.Length && ids[^1] == targetId)
                     {
                         var names = ids.Skip(rootIndex + 1).Select(id => Name(DocumentsContract.BuildDocumentUriUsingTree(tree, id)!));
-                        var path = Path.Combine(projectDirectory, Path.Combine(names.ToArray()));
-                        CopyFrom(uri, path);
-                        return path;
+                        return Path.Combine(projectDirectory, Path.Combine(names.ToArray()));
                     }
                 }
             }
@@ -78,7 +96,19 @@ internal sealed class DocumentStore(Context context)
                 // A document picked outside the tree still has its own read grant.
             }
         }
-        return LocalCopy(uri);
+        return null;
+    }
+
+    internal Task CopyImageToStage(Uri uri, string path, CancellationToken token) => CopyToStage(uri, path, token);
+
+    internal async Task CopyToStage(Uri uri, string path, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var input = resolver.OpenInputStream(uri) ?? throw new IOException("无法读取所选文件。");
+        await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true);
+        await input.CopyToAsync(output, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        output.Flush(true);
     }
 
     internal void CopyFrom(Uri uri, string path)

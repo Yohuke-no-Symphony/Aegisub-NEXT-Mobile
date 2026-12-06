@@ -11,6 +11,7 @@ internal static class WorkbenchStrings
         ["保存布局"] = "Save layout",
         ["保存样式"] = "Save style",
         ["保存视频"] = "Save video",
+        ["分享"] = "Share",
         ["偏移毫秒"] = "Offset (ms)",
         ["偏移百分比"] = "Bias (%)",
         ["入点延伸毫秒"] = "Lead-in (ms)",

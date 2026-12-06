@@ -33,6 +33,11 @@ internal sealed class WorkbenchScreen : IDisposable
     private string tab;
     private string projectId = "";
     private bool compact;
+    private bool horizontalTimelineTools;
+    private View? compactPreview;
+    private int windowContentHeight;
+    private int fullPreviewHeight;
+    private int keyboardInset;
     private bool redrawPending;
     private bool disposed;
     private int lastWidth;
@@ -53,6 +58,10 @@ internal sealed class WorkbenchScreen : IDisposable
     private readonly FrameLayout previewMessages;
     private readonly FrameLayout busyOverlay;
     private View? previewAnchor;
+    private string? maskLayer;
+    internal string? MaskContour { get; private set; }
+    internal string? MaskNode { get; private set; }
+    internal event Action? MaskSelectionChanged;
     internal string? SelectedLayer
     {
         get; set;
@@ -123,6 +132,10 @@ internal sealed class WorkbenchScreen : IDisposable
             var height = e.Bottom - e.Top;
             if (width > 0 && height > 0 && (width != lastWidth || height != lastHeight))
             {
+                if (!OperatingSystem.IsAndroidVersionAtLeast(30) && (keyboardInset != 0 || Root.FindFocus() is EditText))
+                {
+                    UpdateKeyboardInset(Math.Max(0, WorkbenchWindow.Read(Ui.Activity).Height - height));
+                }
                 var widthChanged = width != lastWidth;
                 lastWidth = width;
                 lastHeight = height;
@@ -136,7 +149,7 @@ internal sealed class WorkbenchScreen : IDisposable
                 }
             }
         };
-        Root.SetOnApplyWindowInsetsListener(new WorkbenchInsets(RequestViewportRender));
+        Root.SetOnApplyWindowInsetsListener(new WorkbenchInsets(RequestViewportRender, UpdateKeyboardInset));
         host.Changed += RequestRender;
     }
 
@@ -162,12 +175,28 @@ internal sealed class WorkbenchScreen : IDisposable
         {
             FlushSubtitleDrafts();
         }
+        if (tab != value)
+        {
+            DismissPanelKeyboard();
+        }
         tab = value;
         preferences.Edit()!.PutString(prefix + "tab", tab)!.Apply();
         Render();
     }
 
     internal void FlushSubtitleDrafts() => editors.FlushSubtitleDrafts();
+
+    private void DismissPanelKeyboard()
+    {
+        if (Ui.Activity.GetSystemService(Android.Content.Context.InputMethodService) is Android.Views.InputMethods.InputMethodManager keyboard)
+        {
+            keyboard.HideSoftInputFromWindow(Root.WindowToken, Android.Views.InputMethods.HideSoftInputFlags.None);
+        }
+        if (Root.FindFocus() is EditText editor)
+        {
+            editor.ClearFocus();
+        }
+    }
 
     internal void Select(JsonObject clip, bool move = false)
     {
@@ -212,6 +241,33 @@ internal sealed class WorkbenchScreen : IDisposable
         RequestRender();
     }
 
+    private void UpdateKeyboardInset(int inset)
+    {
+        if (keyboardInset == inset)
+        {
+            return;
+        }
+        keyboardInset = inset;
+        if (compactPreview?.LayoutParameters is LinearLayout.LayoutParams layout)
+        {
+            layout.Height = CompactPreviewHeight();
+            compactPreview.LayoutParameters = layout;
+        }
+    }
+
+    private int CompactPreviewHeight()
+    {
+        if (keyboardInset == 0)
+        {
+            return fullPreviewHeight;
+        }
+        var workspaceHeight = Ui.Unit(WorkbenchDesign.Metric("headerMinimumHeight") +
+            WorkbenchDesign.Metric("phoneTabMinimumHeight") + WorkbenchDesign.Metric("phoneTabVerticalInset") * 2 +
+            WorkbenchDesign.Metric("phonePanelInset") * 2 + WorkbenchDesign.Metric("previewMinimumHeight"));
+        var available = windowContentHeight - keyboardInset - workspaceHeight;
+        return available < Ui.Unit(43) ? 0 : Math.Min(fullPreviewHeight, available);
+    }
+
     internal void Render()
     {
         if (disposed)
@@ -232,16 +288,20 @@ internal sealed class WorkbenchScreen : IDisposable
             SelectedTrack = null;
             SelectedLayer = null;
             SelectedCue = null;
+            maskLayer = null;
+            MaskContour = null;
+            MaskNode = null;
             timeline.ResetViewport();
         }
         SelectedTrack ??= state.Rows("tracks").FirstOrDefault()?.Text("id");
         Root.SetBackgroundColor(Ui.Canvas);
+        var window = WorkbenchWindow.Read(Ui.Activity);
         if (state.Flag("welcome"))
         {
+            compactPreview = null;
             mediaSurface.Visibility = ViewStates.Invisible;
             previewAnchor = null;
-            var landscapePhone = Ui.Activity.Resources?.Configuration is
-                { SmallestScreenWidthDp: < 600, Orientation: Android.Content.Res.Orientation.Landscape };
+            var landscapePhone = window.LandscapePhone;
             var appearance = $"{Ui.Dark}:{Ui.Accent.ToArgb()}:{Host.Settings.Text("Language", "system")}:{landscapePhone}";
             if (welcomePage is null || welcomeAppearance != appearance)
             {
@@ -257,13 +317,14 @@ internal sealed class WorkbenchScreen : IDisposable
         toolbar.CloseWelcome();
         content.RemoveAllViews();
         previewAnchor = null;
+        compactPreview = null;
         var column = Ui.Stack();
         content.AddView(column);
-        var density = Ui.Activity.Resources!.DisplayMetrics!.Density;
-        var width = (Root.Width - Root.PaddingLeft - Root.PaddingRight) / density;
-        var height = (Root.Height - Root.PaddingTop - Root.PaddingBottom) / density;
-        compact = Ui.Activity.Resources.Configuration!.SmallestScreenWidthDp < 600 ||
-            width < WorkbenchDesign.Metric("compactWidth") || height < WorkbenchDesign.Metric("compactHeight");
+        var width = window.Width / window.Density;
+        var height = window.Height / window.Density;
+        windowContentHeight = window.Height;
+        compact = window.Compact;
+        horizontalTimelineTools = window.HorizontalTimelineTools;
         column.AddView(toolbar.Header(compact), -1, -2);
         column.AddView(Ui.Separator(), -1, 1);
         if (compact)
@@ -271,7 +332,9 @@ internal sealed class WorkbenchScreen : IDisposable
             var previewHeight = Math.Max(WorkbenchDesign.Metric("previewMinimumHeight"),
                 Math.Min(width * WorkbenchDesign.Metric("previewWidthRatio") + WorkbenchDesign.Metric("previewWidthOffset"),
                     height * WorkbenchDesign.Metric("previewHeightRatio")));
-            column.AddView(toolbar.Preview(true), -1, Ui.Unit(previewHeight));
+            fullPreviewHeight = Ui.Unit(previewHeight);
+            compactPreview = toolbar.Preview(true);
+            column.AddView(compactPreview, -1, CompactPreviewHeight());
             column.AddView(Ui.Separator(), -1, 1);
             var inset = Ui.Unit(WorkbenchDesign.Metric("phonePanelInset"));
             var panel = new FrameLayout(Ui.Activity);
@@ -343,7 +406,7 @@ internal sealed class WorkbenchScreen : IDisposable
         previewMessages.RemoveAllViews();
         if (empty is not null)
         {
-            previewMessages.AddView(empty, new FrameLayout.LayoutParams(-1, -2, GravityFlags.Center));
+            previewMessages.AddView(empty, new FrameLayout.LayoutParams(-1, -1, GravityFlags.Center));
         }
         if (issue is not null)
         {
@@ -354,8 +417,13 @@ internal sealed class WorkbenchScreen : IDisposable
         previewAnchor = anchor;
         void Position()
         {
-            if (anchor != previewAnchor || !anchor.IsAttachedToWindow || anchor.Width == 0 || anchor.Height == 0)
+            if (anchor != previewAnchor || !anchor.IsAttachedToWindow)
             {
+                return;
+            }
+            if (anchor.Width == 0 || anchor.Height == 0)
+            {
+                mediaSurface.Visibility = ViewStates.Invisible;
                 return;
             }
             var rootLocation = new int[2];
@@ -460,6 +528,10 @@ internal sealed class WorkbenchScreen : IDisposable
             if (node.Active == "subtitles" && panel != node.Active)
             {
                 FlushSubtitleDrafts();
+            }
+            if (node.Active != panel)
+            {
+                DismissPanelKeyboard();
             }
             node.Active = panel;
             SaveDock();
@@ -753,18 +825,21 @@ internal sealed class WorkbenchScreen : IDisposable
             column.ImportantForAccessibility = ImportantForAccessibility.Yes;
             column.AddView(timeline.HeaderView(), -1, Ui.Unit(42));
             (timeline.Parent as ViewGroup)?.RemoveView(timeline);
-            if (compact)
+            var tools = Ui.Identify(timeline.Tools(!horizontalTimelineTools), "workbench_timeline_tools");
+            tools.ImportantForAccessibility = ImportantForAccessibility.Yes;
+            if (horizontalTimelineTools)
             {
-                column.AddView(timeline.Tools(), -1, Ui.Unit(38));
+                column.AddView(tools, -1, Ui.Unit(38));
                 column.AddView(timeline, WorkbenchUi.Grow());
             }
             else
             {
                 var layout = Ui.Stack(true);
-                layout.AddView(timeline.Tools(true), Ui.Unit(38), -1);
+                layout.AddView(tools, Ui.Unit(38), -1);
                 layout.AddView(timeline, WorkbenchUi.Grow(true));
                 column.AddView(layout, WorkbenchUi.Grow());
             }
+            column.AddView(timeline.ClassicHint(), -1, -2);
             timeline.RefreshData();
             return column;
         }
@@ -793,7 +868,37 @@ internal sealed class WorkbenchScreen : IDisposable
     internal void ToggleSceneCanvas(string mode = "select")
     {
         SceneSurface.Activate(SceneSurface.Mode == mode ? "" : mode);
-        RequestRender();
+    }
+
+    internal void SynchronizeMaskSelection(JsonObject? mask, string? nodeId = null)
+    {
+        if (maskLayer != SelectedLayer)
+        {
+            maskLayer = SelectedLayer;
+            MaskContour = null;
+            MaskNode = null;
+        }
+        nodeId ??= MaskNode;
+        var contours = mask.Rows("contours").ToArray();
+        var contour = contours.FirstOrDefault(row => row.Text("id") == MaskContour &&
+            (nodeId is null || row.Rows("nodes").Any(node => node.Text("id") == nodeId)))
+            ?? contours.FirstOrDefault(row => nodeId is not null && row.Rows("nodes").Any(node => node.Text("id") == nodeId))
+            ?? contours.FirstOrDefault(row => row.Text("id") == MaskContour)
+            ?? contours.FirstOrDefault();
+        var nodes = contour.Rows("nodes");
+        MaskContour = contour?["id"]?.ToString();
+        MaskNode = (nodes.FirstOrDefault(node => node.Text("id") == nodeId) ?? nodes.FirstOrDefault())?["id"]?.ToString();
+    }
+
+    internal void SelectMaskNode(JsonObject mask, string id)
+    {
+        var previous = MaskNode;
+        SynchronizeMaskSelection(mask, id);
+        if (previous != MaskNode)
+        {
+            SceneSurface.Invalidate();
+            MaskSelectionChanged?.Invoke();
+        }
     }
 
     internal void InspectScene() => editors.Scene();
@@ -803,6 +908,7 @@ internal sealed class WorkbenchScreen : IDisposable
     public void Dispose()
     {
         disposed = true;
+        settings.Close();
         Host.Changed -= RequestRender;
         timeline.Dispose();
     }

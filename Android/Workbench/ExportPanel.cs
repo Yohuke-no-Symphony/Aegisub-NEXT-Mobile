@@ -211,7 +211,7 @@ internal sealed class ExportPanel(WorkbenchUi ui)
                 active.Enabled = state != "cancelling";
                 progress.Indeterminate = state == "preparing";
                 progress.Progress = (int)Math.Clamp(current.Number("progress") * 1000, 0, 1000);
-                share.Visibility = state == "completed" ? ViewStates.Visible : ViewStates.Gone;
+                share.Visibility = current.Flag("outputAvailable") ? ViewStates.Visible : ViewStates.Gone;
                 status.Text = state == "preparing" ? ui.L("正在准备压制") : current.Text("message");
                 status.Visibility = string.IsNullOrEmpty(status.Text) ? ViewStates.Gone : ViewStates.Visible;
                 button.Visibility = running ? ViewStates.Gone : ViewStates.Visible;
@@ -239,9 +239,8 @@ internal sealed class ExportPanel(WorkbenchUi ui)
 
         JsonObject? VideoJob()
         {
-            var matching = Host.Tasks.OfType<JsonObject>().Where(row => row.Text("kind") == "video" && row.Text("projectId", project) == project &&
-                (row.Text("resource") == resource || row.Text("resource") == recoveryResource ||
-                 row.Text("recoveryResource") == recoveryResource)).ToArray();
+            var matching = Host.Tasks.OfType<JsonObject>().Where(row => row.Text("kind") == "video" &&
+                VideoJobStore.MatchesProject(row, resource, recoveryResource, project)).ToArray();
             return matching.FirstOrDefault(row => IsActive(row.Text("state"))) ?? matching.FirstOrDefault();
         }
 
@@ -251,7 +250,7 @@ internal sealed class ExportPanel(WorkbenchUi ui)
         form.Show();
     }
 
-    internal static bool IsActive(string state) => state is "queued" or "running" or "preparing" or "cancelling";
+    internal static bool IsActive(string state) => VideoJobStore.IsActive(state);
 
     private void PerformJob(string action, JsonObject job) => Host.Perform(action, new() { ["id"] = job.Text("id") });
 }

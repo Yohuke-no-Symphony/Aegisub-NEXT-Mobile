@@ -132,7 +132,8 @@ internal static class AudioAnalysis
         };
     }
 
-    internal static JsonObject Graph(string? pcm, double start, double end, int width, JsonNode? recipe, CancellationToken token)
+    internal static JsonObject Graph(string? pcm, double start, double end, int width, JsonNode? recipe,
+        CancellationToken token, bool includeEnergyBoundaries = false)
     {
         var peaks = new JsonArray();
         var spectrum = new JsonArray();
@@ -274,7 +275,65 @@ internal static class AudioAnalysis
             }
             spectrum.Add(bands);
         }
+        if (includeEnergyBoundaries)
+        {
+            var mayReduce = (double)frameCount / bucket * (2 * sizeof(float));
+            const int BUDGET = 8 * 1024 * 1024;
+            var reduction = mayReduce > BUDGET ? (long)Math.Pow(2, Math.Ceiling(Math.Log2(mayReduce / BUDGET))) : 1L;
+            var strideSamples = bucket * reduction;
+            graph["energySampleStride"] = strideSamples;
+            graph["energyBoundarySamples"] = EnergyBoundarySamples(stream, frameCount, start, end, strideSamples, token);
+        }
         return graph;
+    }
+
+    private static JsonArray EnergyBoundarySamples(FileStream stream, long frameCount, double start, double end,
+        long stride, CancellationToken token)
+    {
+        const float THRESHOLD = .035f;
+        const double PADDING_SECONDS = .25;
+        var samples = new JsonArray();
+        var count = (frameCount + stride - 1) / stride;
+        if (count < 2)
+        {
+            return samples;
+        }
+        var first = (long)Math.Clamp(Math.Ceiling((start - PADDING_SECONDS) * GRAPH_SAMPLE_RATE / stride), 1, count + 1);
+        var last = (long)Math.Clamp(Math.Floor((end + PADDING_SECONDS) * GRAPH_SAMPLE_RATE / stride), 0, count - 1);
+        if (first > last)
+        {
+            return samples;
+        }
+        var buffer = new float[(int)Math.Min(8192, stride)];
+        var previous = Amplitude(first - 1);
+        for (var index = first; index <= last; index++)
+        {
+            var current = Amplitude(index);
+            if ((previous < THRESHOLD) != (current < THRESHOLD) && Math.Abs(previous - current) >= THRESHOLD / 2)
+            {
+                samples.Add(index * stride);
+            }
+            previous = current;
+        }
+        return samples;
+
+        float Amplitude(long index)
+        {
+            var startSample = index * stride;
+            var endSample = Math.Min(frameCount, startSample + stride);
+            var maximum = 0f;
+            for (var sample = startSample; sample < endSample; sample += buffer.Length)
+            {
+                token.ThrowIfCancellationRequested();
+                var block = buffer.AsSpan(0, (int)Math.Min(buffer.Length, endSample - sample));
+                ReadPcm(stream, frameCount, sample, block);
+                foreach (var value in block)
+                {
+                    maximum = Math.Max(maximum, Math.Abs(value));
+                }
+            }
+            return maximum;
+        }
     }
 
     private static int Supported(JsonNode? recipe, string key, int fallback, ReadOnlySpan<int> valid)

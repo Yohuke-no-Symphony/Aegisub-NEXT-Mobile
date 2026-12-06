@@ -36,19 +36,25 @@ internal sealed class SceneEditor(WorkbenchScreen screen)
         screen.Ui.Choose("添加图形", choices.Select(row => (row.Item1, (Action)(() =>
         {
             var id = Guid.NewGuid().ToString();
+            var host = screen.Host;
+            var start = Math.Max(0, host.PositionSeconds);
+            var origin = host.State["media"]?["playbackOrigin"].Seconds() ?? 0;
+            var mediaEnd = host.State.Flag("mediaAttached") ? host.State.Number("mediaDuration") - origin : 0;
+            var end = mediaEnd > start ? Math.Min(mediaEnd, start + 2) : start + 2;
             screen.Ui.Command("sceneCreateShape", new()
             {
                 ["layerId"] = id,
                 ["trackId"] = screen.SelectedTrack,
                 ["shape"] = row.Item2,
                 ["name"] = screen.Ui.L(row.Item1),
-                ["start"] = WorkbenchData.Time(screen.Host.PositionSeconds),
-                ["end"] = WorkbenchData.Time(screen.Host.PositionSeconds + 2)
+                ["start"] = EditingTimestamp.FromSeconds(start).Write(),
+                ["end"] = EditingTimestamp.FromSeconds(end).Write()
             });
             var clip = screen.Host.State.Rows("sceneTracks").SelectMany(t => t.Rows("clips")).FirstOrDefault(c => c.Text("id") == id);
             if (clip != null)
             {
                 screen.Select(clip);
+                screen.SceneSurface.Activate("select");
             }
         }))));
     }

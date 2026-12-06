@@ -32,24 +32,40 @@ internal sealed partial class WorkbenchHost
                     }
                     else
                     {
-                        SwitchProject(() => OpenDocument(uri, useCachedCopy: true, restorePosition: previous ? session.Number("position") : 0),
+                        SwitchProject(() => OpenDocument(uri, useCachedCopy: true, restorePosition: previous ? session.Number("position") : null),
                             resume: previous);
                     }
                     break;
                 case "removeRecent": RemoveRecent((string)args["uri"]!, true); break;
                 case "recoverProject": SwitchProject(() => { RestoreDraft(); return Task.CompletedTask; }, resume: true); break;
-                case "saveProject": SaveDocument(); break;
+                case "saveProject":
+                    await RunProjectOperation(() =>
+                    {
+                        SaveDocument();
+                        return Task.CompletedTask;
+                    });
+                    break;
                 case "saveProjectAs": case "authorizeDirectory": Pick(action, args, folder: true); break;
                 case "importImages": case "mergeProjects": Pick(action, args, many: true); break;
+                case "cancelAssetOperation": CancelAssetOperation(); break;
                 case "openProject":
                 case "reauthorizeProject":
                 case "importSubtitles":
                 case "openMedia":
                 case "importStyles":
-                case "importSettings":
-                case "relinkImage":
-                case "taskRelink": Pick(action, args); break;
-                case "exportSettings": Pick(action, args, create: "AegiNext.aegisettings"); break;
+                case "relinkImage": Pick(action, args); break;
+                case "taskRelink":
+                    if (authorizingVideoJob is null)
+                    {
+                        Pick(action, args);
+                    }
+                    break;
+                case "importSettings": case "exportSettings":
+                    if (settingsTransferStatus is null && pendingAction is not ("importSettings" or "exportSettings"))
+                    {
+                        Pick(action, args, create: action == "exportSettings" ? "AegiNext.aegisettings" : null);
+                    }
+                    break;
                 case "setSetting": SetSetting((string)args["key"]!, args["value"]); break;
                 case "setVideoPresets": SetSetting("exportPresets", args["value"], args["savedIds"]?.AsArray()); break;
                 case "setVisibleTracks":
@@ -75,15 +91,17 @@ internal sealed partial class WorkbenchHost
                 case "stopAudition": media.StopAudition(); break;
                 case "setAuditionLoop": media.SetAuditionLoop((bool?)args["enabled"] == true); break;
                 case "stepFrame":
-                    var frameRate = mediaFrameRate > 0 ? mediaFrameRate : EngineJson.Seconds(state["frameRate"]);
-                    Seek(PositionSeconds + ((int?)args["frames"] ?? 1) / Math.Max(1, frameRate));
+                    await StepFrame((int?)args["frames"] ?? 1);
                     break;
-                case "taskSave": Pick(action, args, create: "AegiNext.mp4"); break;
+                case "taskSave":
+                    VideoJobStore.CompletedOutput(activity, args.Text("id"));
+                    Pick(action, args, create: "AegiNext.mp4");
+                    break;
                 case "taskShare": ShareVideo((string)args["id"]!); break;
                 case "taskRetry": case "taskCancel": case "taskDelete": HandleTask(action, (string)args["id"]!); break;
                 default: throw new InvalidOperationException("未知工作台操作：" + action);
             }
-        });
+        }, action is "importSettings" or "exportSettings" ? "设置传输失败" : "AegiNext");
     }
 
     private JsonObject LoadPreferences()
@@ -186,9 +204,43 @@ internal sealed partial class WorkbenchHost
         Refresh();
     }
 
+    private async Task TransferSettings(string action, Uri uri)
+    {
+        if (settingsTransferStatus is not null)
+        {
+            return;
+        }
+        var importing = action == "importSettings";
+        settingsTransferStatus = importing ? "正在导入设置…" : "正在导出设置…";
+        try
+        {
+            Refresh();
+            if (importing)
+            {
+                await ImportSettings(uri);
+            }
+            else
+            {
+                await Task.Run(() => ExportSettings(uri));
+            }
+        }
+        finally
+        {
+            settingsTransferStatus = null;
+            if (!disposed)
+            {
+                Refresh();
+            }
+        }
+    }
+
     private async Task ImportSettings(Uri uri)
     {
         var file = await Task.Run(() => documents.LocalCopy(uri));
+        if (disposed)
+        {
+            return;
+        }
         var package = InspectSettings(file);
         using var input = File.OpenRead(file);
         DocumentStore.AtomicWrite(settingsFile, input.CopyTo);
@@ -198,10 +250,13 @@ internal sealed partial class WorkbenchHost
         })));
         preferences = DisplaySettings(package);
         media.SetVolume((double?)preferences["Volume"] ?? 1);
-        Refresh();
-        new AlertDialog.Builder(activity).SetTitle(L("已导入设置"))!
+        var acknowledged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var dialog = new AlertDialog.Builder(activity).SetTitle(L("已导入设置"))!
             .SetMessage(L("移动端支持的设置已应用，桌面专属配置会随设置包导回 PC。"))!
-            .SetPositiveButton(L("好"), (_, _) => { })!.Show();
+            .SetPositiveButton(L("好"), (_, _) => { })!.Create()!;
+        dialog.DismissEvent += (_, _) => acknowledged.TrySetResult();
+        dialog.Show();
+        await acknowledged.Task;
     }
 
     private void ExportSettings(Uri uri)
@@ -210,18 +265,17 @@ internal sealed partial class WorkbenchHost
         documents.Write(uri, input.CopyTo);
     }
 
-    private async Task ResourceEdit(string kind, IReadOnlyList<Uri> uris, JsonObject options)
+    private async Task MergeProjectResources(IReadOnlyList<Uri> uris, JsonObject options)
     {
         var generation = documentGeneration;
         var bytes = core.Save();
         var directory = projectDirectory;
-        var currentTree = treeUri;
         var history = recent.DeepClone().AsArray();
         using var prepare = new MobileEngineSession();
         var request = options.DeepClone().AsObject();
-        request["kind"] = kind switch { "mergeProjects" => "prepareProjectMerge", "importImages" => "prepareImageImport", _ => "prepareImageRelink" };
+        request["kind"] = "prepareProjectMerge";
         request["projectDirectory"] = directory;
-        if (kind == "mergeProjects" && uris.Any(uri => uri.ToString() == projectUri))
+        if (uris.Any(uri => uri.ToString() == projectUri))
         {
             throw new IOException("不能合并当前工程。");
         }
@@ -230,16 +284,12 @@ internal sealed partial class WorkbenchHost
             var paths = new JsonArray();
             foreach (var uri in uris)
             {
-                var file = kind == "mergeProjects" ? documents.LocalCopy(uri) :
-                    documents.LocalAsset(uri, currentTree is null ? null : Uri.Parse(currentTree), directory);
-                if (kind == "mergeProjects")
+                var file = documents.LocalCopy(uri);
+                var grant = (string?)history.FirstOrDefault(row => (string?)row?["uri"] == uri.ToString())?["tree"] ??
+                    documents.ParentGrant(uri, Path.GetFileName(file))?.ToString();
+                if (grant is not null)
                 {
-                    var grant = (string?)history.FirstOrDefault(row => (string?)row?["uri"] == uri.ToString())?["tree"] ??
-                        documents.ParentGrant(uri, Path.GetFileName(file))?.ToString();
-                    if (grant is not null)
-                    {
-                        documents.PullResources(Uri.Parse(grant)!, Path.GetDirectoryName(file)!, File.ReadAllBytes(file));
-                    }
+                    documents.PullResources(Uri.Parse(grant)!, Path.GetDirectoryName(file)!, File.ReadAllBytes(file));
                 }
                 paths.Add(file);
             }

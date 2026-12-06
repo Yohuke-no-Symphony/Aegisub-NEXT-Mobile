@@ -122,6 +122,9 @@ internal sealed partial class WorkbenchToolbar(WorkbenchScreen screen)
             7 => Host.State.Flag("canUndo"),
             8 => Host.State.Flag("canRedo"),
             10 or 11 or 12 or 65 or 66 => Host.State.Flag("mediaAttached"),
+            16 or 39 => screen.Selection.Count > 0 && screen.Clip is not null,
+            17 => screen.Selection.Count == 1 && screen.Cue is not null,
+            40 => Host.CanPasteClips && Host.State.Rows("sceneTracks").Any(track => track.Text("id") == screen.SelectedTrack),
             41 or 42 or 43 or 44 or 64 => screen.Cue is not null && Host.State.Flag("canAuditionSubtitle"),
             49 or 50 => screen.Clip is not null,
             _ => true

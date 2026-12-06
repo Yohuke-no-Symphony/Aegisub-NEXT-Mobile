@@ -5,13 +5,14 @@ namespace AegiNext.Mobile.AndroidApp;
 
 internal sealed class MediaStreamSelectionPanel(WorkbenchUi ui)
 {
-    internal Task Show(string path, string? issue, IReadOnlyList<MediaStreamInfo> streams, int? initialVideo, int? initialAudio,
-        Func<int?, int?, Task> connect)
+    internal async Task Show(string name, string? issue, IReadOnlyList<MediaStreamInfo> streams, int? initialVideo, int? initialAudio,
+        Func<int?, int?, Task> connect, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var form = new WorkbenchForm(ui, "选择媒体流", close: "取消");
         var source = form.Section();
-        form.AddRow(source, ui.Label(Path.GetFileName(path), 15, true));
+        form.AddRow(source, ui.Label(name, 15, true));
         if (issue is not null)
         {
             form.AddRow(source, ui.Label(issue));
@@ -35,7 +36,8 @@ internal sealed class MediaStreamSelectionPanel(WorkbenchUi ui)
         form.Closed += () => completion.TrySetResult();
         Update();
         form.Show();
-        return completion.Task;
+        using var registration = token.Register(() => ui.Activity.RunOnUiThread(form.Dismiss));
+        await completion.Task;
 
         Spinner Picker(string name, MediaStreamInfo[] options, int? initial)
         {
@@ -44,9 +46,10 @@ internal sealed class MediaStreamSelectionPanel(WorkbenchUi ui)
             return picker;
         }
 
-        static string Label(MediaStreamInfo item)
+        string Label(MediaStreamInfo item)
         {
-            return $"#{item.Index} · {item.Mime}" + (item.Language.Length == 0 ? "" : " · " + item.Language);
+            var stream = ui.L("流 %lld").Replace("%lld", item.Index.ToString(System.Globalization.CultureInfo.CurrentCulture), StringComparison.Ordinal);
+            return item.Language.Length == 0 ? stream : stream + " · " + item.Language;
         }
 
         void Update()
@@ -69,9 +72,13 @@ internal sealed class MediaStreamSelectionPanel(WorkbenchUi ui)
                 await connect(selectedVideo > 0 ? video[selectedVideo - 1].Index : null, selectedAudio > 0 ? audio[selectedAudio - 1].Index : null);
                 form.Dismiss();
             }
+            catch (OperationCanceledException)
+            {
+                form.Dismiss();
+            }
             catch (Exception error)
             {
-                detail.Text = ui.L(error.GetBaseException().Message);
+                detail.Text = ui.L(error.Message);
             }
             finally
             {

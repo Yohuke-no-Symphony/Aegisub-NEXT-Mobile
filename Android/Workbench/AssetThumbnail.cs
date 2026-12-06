@@ -1,7 +1,6 @@
 using System.Threading;
 using Android.Graphics;
 using Android.Widget;
-using System.Text.Json.Nodes;
 
 namespace AegiNext.Mobile.AndroidApp;
 
@@ -11,22 +10,25 @@ internal sealed class AssetThumbnail : ImageView
     private readonly WorkbenchUi ui;
     private readonly string id;
     private readonly int size;
+    private readonly Action<bool>? availabilityChanged;
     private Bitmap? shown;
     private CancellationTokenSource? loading;
 
-    internal AssetThumbnail(WorkbenchUi ui, string id, int size, string label) : base(ui.Activity)
+    internal AssetThumbnail(WorkbenchUi ui, string id, int size, string label, Action<bool>? availabilityChanged = null) : base(ui.Activity)
     {
         this.ui = ui;
         this.id = id;
         this.size = size;
+        this.availabilityChanged = availabilityChanged;
         ContentDescription = label;
         SetScaleType(ScaleType.FitCenter);
-        Background = ui.Background(ui.Inset);
+        SetPlaceholder(false);
     }
 
     protected override void OnAttachedToWindow()
     {
         base.OnAttachedToWindow();
+        SetPlaceholder(false);
         loading = new();
         Load(loading.Token);
     }
@@ -66,15 +68,17 @@ internal sealed class AssetThumbnail : ImageView
                 result?.Dispose();
                 return;
             }
-            if (result == null)
+            if (result is null)
             {
-                SetImageResource(Android.Resource.Drawable.IcDialogAlert);
+                SetPlaceholder(true);
             }
             else
             {
                 shown = result;
+                ClearColorFilter();
                 SetImageBitmap(result);
             }
+            availabilityChanged?.Invoke(result is not null);
         }
         catch (OperationCanceledException)
         {
@@ -83,9 +87,16 @@ internal sealed class AssetThumbnail : ImageView
         {
             if (!token.IsCancellationRequested)
             {
-                SetImageResource(Android.Resource.Drawable.IcDialogAlert);
+                SetPlaceholder(true);
+                availabilityChanged?.Invoke(false);
             }
         }
+    }
+
+    private void SetPlaceholder(bool unavailable)
+    {
+        SetImageResource(unavailable ? Resource.Drawable.assets_warning : Resource.Drawable.assets_image);
+        SetColorFilter(unavailable ? WorkbenchDesign.Color("warning", ui.Dark) : ui.Secondary);
     }
 
     private static Bitmap? Decode(string path, int pixels, CancellationToken token)

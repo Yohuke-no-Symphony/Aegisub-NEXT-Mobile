@@ -1,11 +1,13 @@
 {
-  "iosBaseline": "1e0af892ee7af4b328873984db917bf4a8fb23aa",
+  "iosBaseline": "91452ac4089a6e9e9f05a662cf2c5ce3dae8d5d2",
   "automated": [
     {"id": "welcome", "title": "欢迎页", "geometry": ["welcome.new", "welcome.open"]},
     {"id": "workbench", "title": "工作台", "geometry": ["workbench.project", "workbench.export", "workbench.preview", "workbench.timeline"]},
     {"id": "styles", "title": "样式面板", "geometry": ["workbench.preview"]},
+    {"id": "effects", "title": "特效面板", "geometry": ["workbench.preview"]},
     {"id": "export", "title": "导出面板", "geometry": ["export.close", "export.sheet"]},
     {"id": "settings", "title": "设置", "geometry": ["settings.close", "settings.sheet"]},
+    {"id": "settingdetails", "title": "外观和语言", "geometry": ["settings.sheet"]},
     {"id": "tasks", "title": "任务中心", "geometry": ["tasks.close", "tasks.sheet"]}
   ],
   "manual": [
@@ -13,9 +15,9 @@
       "id": "recent-projects",
       "title": "最近工程",
       "entry": "欢迎页 → 最近工程",
-      "states": "空列表、多个日期分组、搜索有结果或无结果",
+      "states": "空列表、最近记录、搜索有结果或无结果",
       "gesture": "搜索并清空，向左拖动记录，分别收起操作和移除记录",
-      "verify": "核对分组、操作顺序、滚动位置和移除结果，原工程仍可重新打开。",
+      "verify": "核对最近使用顺序、操作顺序、滚动位置和移除结果，原工程仍可重新打开。",
       "capture": "搜索、左滑菜单和移除后的列表"
     },
     {

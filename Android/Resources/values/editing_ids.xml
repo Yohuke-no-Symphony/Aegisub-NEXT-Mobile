@@ -16,6 +16,7 @@
   <item type="id" name="scene_animation_value" />
   <item type="id" name="scene_animation_add_key" />
   <item type="id" name="scene_animation_update_key" />
+  <item type="id" name="scene_animation_key_options" />
   <item type="id" name="scene_animation_key_details" />
   <item type="id" name="koumori_apply" />
   <item type="id" name="assets_panel" />

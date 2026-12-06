@@ -106,11 +106,17 @@ class WorkbenchDevice:
             self.capture("workbench", anchors)
             self.tap(panel_selector)
             self.capture("styles", ["workbench.preview", "styles.panel", panel_selector])
+            effects_selector = "phone.effects" if compact else "dock.effects"
+            self.tap(effects_selector)
+            self.capture("effects", ["workbench.preview", "effects.panel", effects_selector])
             self.tap("workbench.export")
             self.capture("export", ["export.sheet", "export.close"])
             self.tap("export.close")
             self.tap_project_action("workbench.settings")
             self.capture("settings", ["settings.sheet", "settings.close"])
+            self.tap("settings.appearance")
+            self.capture("settingdetails", ["settings.sheet", "settings.appearance.language"], modal="settings")
+            self.tap("settings.back")
             self.tap("settings.close")
             self.tap_project_action("workbench.tasks")
             self.capture("tasks", ["tasks.sheet", "tasks.close"])
@@ -191,14 +197,16 @@ class WorkbenchDevice:
                     break
         self.tap(identifier)
 
-    def capture(self, name, identifiers):
-        workbench = name in {"welcome", "workbench", "styles"}
+    def capture(self, name, identifiers, modal=None):
+        workbench = name in {"welcome", "workbench", "styles", "effects"}
         nodes = self.wait_for(identifiers + (["workbench.screen"] if workbench else []))
         screenshot, screen = self.screenshot()
-        viewport = nodes["workbench.screen" if workbench else f"{name}.sheet"]
+        viewport = nodes["workbench.screen" if workbench else f"{modal or name}.sheet"]
+        if workbench:
+            self.window_viewport = viewport
         (self.output / f"{name}.png").write_bytes(screenshot)
         data = {
-            "screen": screen, "viewport": viewport, "pixelsPerUnit": self.pixels_per_unit,
+            "screen": screen, "viewport": viewport, "windowViewport": self.window_viewport, "pixelsPerUnit": self.pixels_per_unit,
             "nodes": {key: nodes[key] for key in identifiers},
         }
         (self.output / f"{name}.json").write_text(json.dumps(data, sort_keys=True) + "\n", encoding="utf-8")

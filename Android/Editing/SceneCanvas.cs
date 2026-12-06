@@ -25,10 +25,10 @@ internal sealed class SceneCanvas : FrameLayout
     private (Vector2 Start, Vector2 End)[] guides = [];
     private double lastQuery = double.NaN;
     private string? lastLayer;
-    private string? selectedNode;
     private string? activeLayer;
 
     internal string Mode { get; private set; } = "";
+    internal event Action? ToolChanged;
     private bool ContourTool => Mode is "vector" or "contour" or "hole";
     private bool EditTool => Mode is "select" or "mask";
     private WorkbenchUi Ui => screen.Ui;
@@ -67,7 +67,17 @@ internal sealed class SceneCanvas : FrameLayout
             var to = clip["end"].Seconds();
             if (Host.PositionSeconds < from || Host.PositionSeconds >= to)
             {
-                Host.Seek(from);
+                var origin = Host.State["media"]?["playbackOrigin"].Seconds() ?? 0;
+                var attached = Host.State.Flag("mediaAttached");
+                var lower = Math.Max(from, attached ? -origin : 0);
+                var upper = Math.Min(to, attached ? Host.State.Number("mediaDuration") - origin : Host.DurationSeconds);
+                if (lower >= upper)
+                {
+                    Ui.Error(Ui.L("所选字幕位于媒体可预览范围外。"));
+                    return;
+                }
+                var time = Math.Ceiling(lower * 1000) / 1000;
+                Host.Seek(time < upper ? time : (lower + upper) / 2);
             }
         }
         if (mode != "" && Host.IsPlaying)
@@ -76,11 +86,35 @@ internal sealed class SceneCanvas : FrameLayout
         }
         Mode = mode;
         activeLayer = screen.SelectedLayer;
-        selectedNode = null;
         vertices.Clear();
         ResetGesture();
         lastQuery = double.NaN;
         BuildControls();
+        Invalidate();
+        ToolChanged?.Invoke();
+    }
+
+    protected override void OnAttachedToWindow()
+    {
+        base.OnAttachedToWindow();
+        Host.PausedPositionChanged += PlayheadChanged;
+        Host.Changed += Invalidate;
+    }
+
+    protected override void OnDetachedFromWindow()
+    {
+        Host.Changed -= Invalidate;
+        Host.PausedPositionChanged -= PlayheadChanged;
+        base.OnDetachedFromWindow();
+    }
+
+    private void PlayheadChanged()
+    {
+        if (Mode is not ("" or "select") && screen.Clip is { } clip &&
+            (Host.PositionSeconds < clip["start"].Seconds() || Host.PositionSeconds >= clip["end"].Seconds()))
+        {
+            Activate("");
+        }
         Invalidate();
     }
 
@@ -98,6 +132,7 @@ internal sealed class SceneCanvas : FrameLayout
         {
             controls.AddView(Ui.Label(Ui.L("点按添加节点"), 12));
             closeContour = Ui.Button("闭合", CommitContour, symbol: "✓");
+            closeContour.Id = Resource.Id.scene_canvas_close_contour;
             undoVertex = Ui.Button("撤回", () =>
             {
                 if (vertices.Count > 0)
@@ -107,13 +142,16 @@ internal sealed class SceneCanvas : FrameLayout
                 RefreshVertexButtons();
                 Invalidate();
             }, symbol: "↶");
+            undoVertex.Id = Resource.Id.scene_canvas_undo_vertex;
             controls.AddView(closeContour);
             controls.AddView(undoVertex);
             RefreshVertexButtons();
         }
         if (Mode.Length > 0)
         {
-            controls.AddView(Ui.Button("退出画布编辑", () => Activate(""), symbol: "×"));
+            var exit = Ui.Button("退出画布编辑", () => Activate(""), symbol: "×");
+            exit.Id = Resource.Id.scene_canvas_exit;
+            controls.AddView(exit);
             ContentDescription = Ui.L("编辑画布");
         }
         else
@@ -214,10 +252,6 @@ internal sealed class SceneCanvas : FrameLayout
         if (lastState != null && (!ReferenceEquals(Host.State, lastState) || lastLayer != layer))
         {
             ResetGesture();
-            if (lastLayer != layer)
-            {
-                selectedNode = null;
-            }
         }
         lastQuery = position;
         lastLayer = layer;
@@ -225,6 +259,10 @@ internal sealed class SceneCanvas : FrameLayout
         try
         {
             geometry = Query();
+            if (geometry["mask"] is JsonObject mask)
+            {
+                screen.SynchronizeMaskSelection(mask);
+            }
             return true;
         }
         catch (Exception error)
@@ -284,7 +322,7 @@ internal sealed class SceneCanvas : FrameLayout
             var position = Point(node["position"]);
             var id = node.Text("id");
             handles.Add(new("MASK_NODE_POSITION", position, matrix, id));
-            if (selectedNode != id || Project(position, matrix) is not { } world)
+            if (screen.MaskNode != id || Project(position, matrix) is not { } world)
             {
                 continue;
             }
@@ -379,7 +417,7 @@ internal sealed class SceneCanvas : FrameLayout
             {
                 DrawSegment(canvas, ToView(parent), point, WorkbenchUi.WithOpacity(Color.Orange, .7f), Ui.Unit(1));
             }
-            var selected = handle.NodeId != null && handle.NodeId == selectedNode;
+            var selected = handle.NodeId != null && handle.NodeId == screen.MaskNode;
             Dot(canvas, point, Ui.Unit(selected && handle.Parent == null ? 6 : 4), selected ? Color.Cyan : Color.Orange);
         }
     }
@@ -523,9 +561,9 @@ internal sealed class SceneCanvas : FrameLayout
                 rawStart = location;
                 pressed = true;
                 drag = EditTool ? HitDrag(location) : null;
-                if (drag?.NodeId is { } id)
+                if (drag?.NodeId is { } id && geometry["mask"] is JsonObject mask)
                 {
-                    selectedNode = id;
+                    screen.SelectMaskNode(mask, id);
                 }
                 start = end = Mode == "rectangle" ? ToProject(Snap(location)) : point;
                 break;

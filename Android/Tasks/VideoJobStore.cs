@@ -16,7 +16,41 @@ internal static class VideoJobStore
 
     internal static JsonObject Read(string folder) => EngineJson.Object(File.ReadAllBytes(Path.Combine(folder, "job.json")));
 
-    internal static void BeginPreparing(string id, CancellationTokenSource cancellation) => Preparing.TryAdd(id, cancellation);
+    internal static bool IsActive(string state) => state is "queued" or "running" or "preparing" or "cancelling";
+
+    internal static bool MatchesProject(JsonObject job, string resource, string recoveryResource, string projectId) =>
+        job.Text("projectId", projectId) == projectId &&
+        (job.Text("resource") == resource || job.Text("resource") == recoveryResource || job.Text("recoveryResource") == recoveryResource);
+
+    internal static bool TryReserve(Context context, JsonObject job, string? previousState = null, CancellationTokenSource? preparation = null)
+    {
+        var id = job.Text("id");
+        var folder = Folder(context, id);
+        lock (gate)
+        {
+            var exists = File.Exists(Path.Combine(folder, "job.json"));
+            if ((previousState is null && exists) || (previousState is not null && (!exists || Read(folder).Text("state") != previousState)))
+            {
+                return false;
+            }
+            var resource = job.Text("resource");
+            var recovery = job.Text("recoveryResource", resource);
+            var project = job.Text("projectId");
+            if (resource.Length > 0 && List(context).OfType<JsonObject>().Any(other => other.Text("id") != id &&
+                IsActive(other.Text("state")) && MatchesProject(other, resource, recovery, project)))
+            {
+                return false;
+            }
+            Directory.CreateDirectory(folder);
+            DocumentStore.AtomicWrite(Path.Combine(folder, "job.json"), stream => stream.Write(EngineJson.Bytes(job)));
+            if (preparation is not null)
+            {
+                Preparing.TryAdd(id, preparation);
+            }
+        }
+        Changed?.Invoke();
+        return true;
+    }
 
     internal static void EndPreparing(string id) => Preparing.TryRemove(id, out _);
 
@@ -39,12 +73,39 @@ internal static class VideoJobStore
             {
                 if (File.Exists(Path.Combine(folder, "job.json")))
                 {
-                    entries.Add(Read(folder));
+                    var job = Read(folder);
+                    job["outputAvailable"] = job.Text("state") == "completed" && File.Exists(Path.Combine(folder, "output.mp4"));
+                    entries.Add(job);
                 }
             }
         }
         return new JsonArray(entries.OrderByDescending(row => (long?)row?["started"] ?? 0)
             .Select(row => row?.DeepClone()).ToArray());
+    }
+
+    internal static string CompletedOutput(Context context, string id)
+    {
+        var folder = Folder(context, id);
+        var file = Path.Combine(folder, "output.mp4");
+        if (!File.Exists(file) || Read(folder).Text("state") != "completed")
+        {
+            throw new IOException("视频尚未完成。");
+        }
+        return file;
+    }
+
+    internal static void DeleteInactive(Context context, string id)
+    {
+        var folder = Folder(context, id);
+        lock (gate)
+        {
+            if (!Directory.Exists(folder) || IsActive(Read(folder).Text("state")) || ExportService.IsActive(id))
+            {
+                return;
+            }
+            Directory.Delete(folder, true);
+        }
+        Changed?.Invoke();
     }
 
     internal static void Save(string folder, JsonObject job)

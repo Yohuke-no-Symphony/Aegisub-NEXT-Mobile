@@ -42,6 +42,11 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     private bool projectAccessNeedsRenewal;
     private bool projectRecovered;
     private bool projectBusy;
+    private (Uri Uri, ActivityFlags Flags)? deferredProjectOpen;
+    private MobileEngineSession? clipboardCore;
+    private string? clipboardProject;
+    private string? settingsTransferStatus;
+    private string? authorizingVideoJob;
     private CancellationTokenSource audioWork = new();
     private CancellationTokenSource? timingWork;
     private int mediaGeneration;
@@ -86,6 +91,11 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         {
             main.Post(() => OnNewIntent(activity.Intent));
         }
+        if (savedInstanceState?.GetString("workbench.deferredOpen") is { } deferred)
+        {
+            deferredProjectOpen = (Uri.Parse(deferred)!, (ActivityFlags)savedInstanceState.GetInt("workbench.deferredFlags"));
+            main.Post(DrainProjectOpen);
+        }
         Decorate();
     }
 
@@ -110,13 +120,30 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     private string L(string key) => WorkbenchUi.Translate(key, preferences);
     public JsonObject State => state;
     public JsonObject Settings => preferences;
-    public JsonArray Tasks => new(timingTasks.Concat(VideoJobStore.List(activity)).Select(n => n?.DeepClone()).ToArray());
+    public JsonArray Tasks
+    {
+        get
+        {
+            var jobs = VideoJobStore.List(activity);
+            if (authorizingVideoJob is { } id && jobs.OfType<JsonObject>().FirstOrDefault(job => job.Text("id") == id) is { } checking)
+            {
+                checking["checkingMedia"] = true;
+            }
+            return new(timingTasks.Concat(jobs).Select(row => row?.DeepClone()).ToArray());
+        }
+    }
     public double PositionSeconds => mediaFile is null ? media.Position : media.Position - Origin;
     public double DurationSeconds => Math.Max(Math.Max(10, media.Duration - Origin), (state["sceneTracks"]?.AsArray() ?? [])
         .SelectMany(track => track?["clips"]?.AsArray() ?? []).Select(clip => EngineJson.Seconds(clip?["end"])).DefaultIfEmpty(0).Max());
     public bool IsPlaying => media.Playing;
+    public bool CanPasteClips => !projectBusy && ReferenceEquals(clipboardCore, core) && clipboardProject == state.Text("id");
     public View Preview => media.View;
     public event Action? Changed;
+    public event Action? PausedPositionChanged
+    {
+        add => media.PausedPositionChanged += value;
+        remove => media.PausedPositionChanged -= value;
+    }
 
     public void Seek(double seconds) => media.Seek(mediaFile is null ? Math.Clamp(seconds, 0, DurationSeconds) : seconds + Origin);
     public void TogglePlayback() => media.Toggle();
@@ -144,6 +171,8 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         state["projectAccessNeedsRenewal"] = projectAccessNeedsRenewal;
         state["projectRecovered"] = projectRecovered;
         state["projectBusy"] = projectBusy;
+        state["settingsTransferring"] = settingsTransferStatus is not null;
+        state["settingsTransferStatus"] = settingsTransferStatus;
         state["mediaAttached"] = mediaFile is not null;
         state["mediaDisplayName"] = Path.GetFileName(mediaFile);
         state["mediaDuration"] = media.Duration;
@@ -181,6 +210,12 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         Scope(command);
         var kind = (string?)command["kind"];
         var value = EngineJson.Object(core.Command(EngineJson.Bytes(command)));
+        if (kind == "copyClips" && value["projectId"] is not null)
+        {
+            clipboardCore = core;
+            clipboardProject = value.Text("projectId");
+            Changed?.Invoke();
+        }
         if (value["tracks"] is not null)
         {
             state = value;
@@ -193,6 +228,10 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
 
     public JsonObject Query(JsonObject request)
     {
+        if ((string?)request["kind"] == "assetOperation")
+        {
+            return AssetOperationState();
+        }
         if ((string?)request["kind"] == "karaokePlayback")
         {
             return new JsonObject { ["active"] = media.AuditioningKaraoke };
@@ -210,7 +249,8 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         if ((string?)request["kind"] == "audioGraph")
         {
             return AudioAnalysis.Graph(pcmFile, (double?)request["start"] ?? 0, (double?)request["end"] ?? DurationSeconds,
-                (int?)request["width"] ?? 320, Settings.At("AudioAnalysis.Recipe"), audioWork.Token);
+                (int?)request["width"] ?? 320, Settings.At("AudioAnalysis.Recipe"), audioWork.Token,
+                request.Flag("includeEnergyBoundaries"));
         }
         Scope(request);
         return EngineJson.Object(core.Query(EngineJson.Bytes(request)));
@@ -242,18 +282,50 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         bundle.PutBoolean("workbench.active", !welcome);
         bundle.PutString("picker.action", pendingAction);
         bundle.PutString("picker.options", pendingOptions.ToJsonString());
+        if (deferredProjectOpen is { } pending)
+        {
+            bundle.PutString("workbench.deferredOpen", pending.Uri.ToString());
+            bundle.PutInt("workbench.deferredFlags", (int)pending.Flags);
+        }
     }
 
     internal void OnNewIntent(Intent? intent)
     {
         if (intent?.Action == Intent.ActionView && intent.Data is { } uri)
         {
-            SwitchProject(() =>
-            {
-                documents.Remember(uri, intent.Flags);
-                return OpenDocument(uri);
-            });
+            deferredProjectOpen = (uri, intent.Flags);
+            DrainProjectOpen();
         }
+    }
+
+    private void DrainProjectOpen()
+    {
+        if (disposed || projectBusy || pendingAction is "saveProjectAs" or "reauthorizeProject" || deferredProjectOpen is not { } pending)
+        {
+            return;
+        }
+        deferredProjectOpen = null;
+        if (!welcome && pending.Uri.ToString() == projectUri)
+        {
+            if (projectAccessNeedsRenewal)
+            {
+                Guard(() => RunProjectOperation(() =>
+                {
+                    documents.Remember(pending.Uri, pending.Flags);
+                    return Reauthorize(pending.Uri);
+                }));
+            }
+            else if (treeUri is null)
+            {
+                OfferProjectFolder();
+            }
+            return;
+        }
+        SwitchProject(() =>
+        {
+            documents.Remember(pending.Uri, pending.Flags);
+            return OpenDocument(pending.Uri);
+        });
     }
 
     internal void OnPause()
@@ -262,15 +334,17 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         SaveDraft();
     }
 
-    private void ShowError(Exception error)
+    private void ShowError(Exception error) => ShowError("AegiNext", error);
+
+    private void ShowError(string title, Exception error)
     {
         if (!disposed && !activity.IsFinishing)
         {
-            new AlertDialog.Builder(activity).SetTitle("AegiNext")!.SetMessage(L(error.Message))!.SetPositiveButton(global::Android.Resource.String.Ok, (_, _) => { })!.Show();
+            new AlertDialog.Builder(activity).SetTitle(L(title))!.SetMessage(L(error.Message))!.SetPositiveButton(global::Android.Resource.String.Ok, (_, _) => { })!.Show();
         }
     }
 
-    private async void Guard(Func<Task> action)
+    private async void Guard(Func<Task> action, string errorTitle = "AegiNext")
     {
         try
         {
@@ -281,42 +355,50 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         }
         catch (Exception error)
         {
-            ShowError(error);
+            ShowError(errorTitle, error);
         }
     }
 
     private void SwitchProject(Func<Task> action, bool resume = false)
     {
-        if (projectBusy)
+        Guard(() => RunProjectOperation(async () =>
+        {
+            if (!resume && (welcome ? session.Flag("dirty") && session["projectUri"] is null : dirty))
+            {
+                var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var dialog = new AlertDialog.Builder(activity).SetTitle(L("放弃当前工程的未保存修改？"))!
+                    .SetNegativeButton(L("取消"), (_, _) => answer.TrySetResult(false))!
+                    .SetPositiveButton(L("放弃修改"), (_, _) => answer.TrySetResult(true))!.Create()!;
+                dialog.DismissEvent += (_, _) => answer.TrySetResult(false);
+                dialog.Show();
+                if (!await answer.Task || disposed)
+                {
+                    return;
+                }
+            }
+            await action();
+        }));
+    }
+
+    private async Task RunProjectOperation(Func<Task> action)
+    {
+        if (projectBusy || disposed)
         {
             return;
         }
-        if (resume || !(welcome ? session.Flag("dirty") && session["projectUri"] is null : dirty))
+        projectBusy = true;
+        try
         {
-            Guard(Run);
-        }
-        else
-        {
-            new AlertDialog.Builder(activity).SetTitle(L("放弃当前工程的未保存修改？"))!
-                .SetNegativeButton(L("取消"), (_, _) => { })!.SetPositiveButton(L("放弃修改"), (_, _) => Guard(Run))!.Show();
-        }
-
-        async Task Run()
-        {
-            if (projectBusy || disposed)
-            {
-                return;
-            }
-            projectBusy = true;
             Refresh();
-            try
+            await action();
+        }
+        finally
+        {
+            projectBusy = false;
+            if (!disposed)
             {
-                await action();
-            }
-            finally
-            {
-                projectBusy = false;
-                if (!disposed) { Refresh(); }
+                Refresh();
+                main.Post(DrainProjectOpen);
             }
         }
     }
@@ -324,10 +406,12 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     public void Dispose()
     {
         disposed = true;
+        CancelMediaSelection();
         VideoJobStore.Changed -= OnJobChanged;
         main.RemoveCallbacksAndMessages(null);
         audioWork.Cancel();
         timingWork?.Cancel();
+        imageOperation?.Cancel();
         media.Dispose();
         if (selectedFile is not null && selectedFile != mediaFile)
         {

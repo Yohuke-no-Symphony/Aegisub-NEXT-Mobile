@@ -195,10 +195,10 @@ internal sealed class WorkbenchUi
         return button;
     }
 
-    internal View Separator()
+    internal View Separator(Color? tint = null)
     {
         var separator = new View(Activity);
-        separator.SetBackgroundColor(Line);
+        separator.SetBackgroundColor(tint ?? Line);
         return separator;
     }
 
@@ -250,6 +250,18 @@ internal sealed class WorkbenchUi
             (_, e) => Run(options[e.Which].Select))!.SetNegativeButton(L("取消"), (_, _) =>
             {
             })!.Show();
+    }
+
+    internal void Menu(View anchor, IEnumerable<(string Label, Action Select)> entries)
+    {
+        var menu = new PopupMenu(Activity, anchor);
+        var options = entries.ToArray();
+        for (var index = 0; index < options.Length; index++)
+        {
+            menu.Menu!.Add(0, index + 1, index, L(options[index].Label));
+        }
+        menu.MenuItemClick += (_, e) => Run(options[e.Item!.ItemId - 1].Select);
+        menu.Show();
     }
 
     internal void Fields(string title, IEnumerable<(string Label, string Value)> rows, Action<string[]> submit)

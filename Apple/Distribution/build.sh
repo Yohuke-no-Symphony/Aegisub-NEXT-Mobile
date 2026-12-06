@@ -7,6 +7,8 @@ configuration=Debug
 destination=''
 test_selection=''
 test_filters=()
+test_bundle=''
+build_test_bundle=false
 result_bundle=''
 simulator_appearance=''
 device=''
@@ -27,6 +29,8 @@ usage() {
 默认使用免签名的 iOS 模拟器构建。模拟器测试使用本次创建的临时设备。
 --device UDID                     指定真机用于构建、测试或安装
 --only-testing IDENTIFIER          仅运行指定 XCTest 类或方法，可重复指定
+--build-test-bundle                只为 iOS 模拟器构建 XCTest 测试包
+--use-test-bundle PATH             复用已构建的 .xctestrun，须与 --test 同用
 --result-bundle PATH               写入指定的 .xcresult，父目录须已存在
 --simulator-appearance light|dark   为本次测试的临时模拟器设置外观
 --team TEAM_ID --bundle-id ID     真机签名参数
@@ -43,6 +47,8 @@ while (( $# )); do
         --destination) require_value "$@"; destination=$2; shift 2 ;;
         --test) require_value "$@"; test_selection=$2; shift 2 ;;
         --only-testing) require_value "$@"; test_filters+=("$2"); shift 2 ;;
+        --build-test-bundle) build_test_bundle=true; shift ;;
+        --use-test-bundle) require_value "$@"; test_bundle=$2; shift 2 ;;
         --result-bundle) require_value "$@"; result_bundle=$2; shift 2 ;;
         --simulator-appearance) require_value "$@"; simulator_appearance=$2; shift 2 ;;
         --device) require_value "$@"; device=$2; shift 2 ;;
@@ -63,6 +69,13 @@ case $test_selection in
     ''|unit|ui|all) ;;
     *) fail '--test 必须为 unit、ui 或 all。' ;;
 esac
+
+if $build_test_bundle && { [[ -n $test_selection$test_bundle ]] || $install; }; then
+    fail '--build-test-bundle 仅执行构建。'
+fi
+if [[ -n $test_bundle && ( -z $test_selection || $test_bundle != *.xctestrun || ! -f $test_bundle ) ]]; then
+    fail '--use-test-bundle 需要 --test 和已有的 .xctestrun 文件。'
+fi
 case $simulator_appearance in
     ''|light|dark) ;;
     *) fail '--simulator-appearance 必须为 light 或 dark。' ;;
@@ -86,6 +99,9 @@ case $destination in
 esac
 
 signing_arguments=()
+if $build_test_bundle && [[ $platform != simulator ]]; then
+    fail '--build-test-bundle 需要 iOS 模拟器目标。'
+fi
 if [[ $platform == device ]]; then
     [[ -z $simulator_appearance ]] || fail '真机测试无法设置模拟器外观。'
     validate_signing "$team" "$bundle_id"
@@ -118,7 +134,9 @@ if $shared_renderer; then
 else
     core_arguments+=(--system-renderer)
 fi
-"$project_root/Distribution/build-core.sh" "${core_arguments[@]}"
+if [[ -z $test_bundle ]]; then
+    "$project_root/Distribution/build-core.sh" "${core_arguments[@]}"
+fi
 
 derived_data="$project_root/build/DerivedData/$output_configuration/$platform"
 lock_dir="$project_root/build/XcodeLocks"
@@ -197,6 +215,11 @@ if (( ${#signing_arguments[@]} != 0 )); then arguments+=("${signing_arguments[@]
 build_arguments=("${arguments[@]}")
 
 if [[ -n $test_selection ]]; then
+    test_action=test
+    if [[ -n $test_bundle ]]; then
+        test_action=test-without-building
+        arguments=(-xctestrun "$test_bundle" -destination "$destination")
+    fi
     result_dir=''
     if [[ -n $result_bundle ]]; then
         result=$result_bundle
@@ -219,14 +242,16 @@ if [[ -n $test_selection ]]; then
             ui) arguments+=("-only-testing:${project_name}UITests") ;;
         esac
     fi
-    if ! xcodebuild "${arguments[@]}" test; then
+    if ! xcodebuild "${arguments[@]}" "$test_action"; then
         [[ ! -d $result ]] || printf '测试结果：%s\n' "$result" >&2
         if [[ ! -d $result && -n $result_dir ]]; then rmdir -- "$result_dir"; fi
         exit 1
     fi
     printf '测试结果：%s\n' "$result"
 else
-    xcodebuild "${arguments[@]}" build
+    action=build
+    if $build_test_bundle; then action=build-for-testing; fi
+    xcodebuild "${arguments[@]}" "$action"
 fi
 
 if $install; then

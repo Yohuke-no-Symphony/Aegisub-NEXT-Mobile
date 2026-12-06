@@ -16,6 +16,7 @@ struct SettingsPanel: View {
                 NavigationLink("快捷键", destination: ShortcutSettingsPanel())
                 NavigationLink("配色", destination: colors)
                 NavigationLink("外观和语言", destination: appearance)
+                    .accessibilityIdentifier("settings.appearance")
                 NavigationLink("事件后续处理器", destination: TimingSettingsPanel())
                 NavigationLink("音频分析", destination: audioAnalysis)
                 NavigationLink("预览", destination: preview)
@@ -76,6 +77,7 @@ struct SettingsPanel: View {
                     Text(settings.language).tag(settings.language)
                 }
             }
+            .accessibilityIdentifier("settings.appearance.language")
         }
         .navigationTitle("外观和语言")
     }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <item type="id" name="assets_search" />
+  <item type="id" name="assets_import" />
+  <item type="id" name="assets_actions" />
+  <item type="id" name="assets_folders" />
+  <item type="id" name="assets_add_folder" />
+  <item type="id" name="assets_view_mode" />
+  <item type="id" name="assets_view_list" />
+  <item type="id" name="assets_view_icons" />
+  <item type="id" name="assets_entries" />
+  <item type="id" name="assets_entry" />
+  <item type="id" name="assets_cancel_operation" />
+</resources>

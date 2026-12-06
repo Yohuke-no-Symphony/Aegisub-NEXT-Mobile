@@ -19,6 +19,7 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
     private string? expandedGroup = "变换";
     private (string Property, string State, string Range, string Node)? selectedProperty;
     private EditingTimestamp? selectedKey;
+    private bool detailsExpanded;
 
     private WorkbenchUi Ui => screen.Ui;
     private IWorkbenchHost Host => screen.Host;
@@ -30,6 +31,7 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
         expandedGroup = "变换";
         selectedProperty = null;
         selectedKey = null;
+        detailsExpanded = false;
     }
 
     internal View Build(JsonObject clip, Action<string> openEffect)
@@ -38,8 +40,19 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
         panel.Id = Resource.Id.scene_animation_panel;
         var layerId = clip.Text("id");
         var phone = Ui.Activity.Resources!.Configuration!.SmallestScreenWidthDp < 600;
+        var observedPosition = Host.PositionSeconds;
+        panel.ViewAttachedToWindow += (_, _) => Host.PausedPositionChanged += PlayheadChanged;
+        panel.ViewDetachedFromWindow += (_, _) => Host.PausedPositionChanged -= PlayheadChanged;
         Redraw();
         return panel;
+
+        void PlayheadChanged()
+        {
+            if (selectedKey == null && panel.FindFocus() is not EditText && observedPosition != Host.PositionSeconds)
+            {
+                Ui.Run(Redraw);
+            }
+        }
 
         void Redraw()
         {
@@ -47,11 +60,12 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
             {
                 return;
             }
+            observedPosition = Host.PositionSeconds;
             var details = Host.Query(new()
             {
                 ["kind"] = "sceneDetails",
                 ["layerId"] = layerId,
-                ["time"] = EditingTimestamp.FromSeconds(Host.PositionSeconds).Write(),
+                ["time"] = EditingTimestamp.FromSeconds(observedPosition).Write(),
                 ["rangeId"] = range,
                 ["state"] = state
             });
@@ -74,17 +88,31 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
                 chosen = properties.FirstOrDefault(item => Group(item) == expandedGroup) ?? properties.FirstOrDefault();
                 selectedProperty = chosen == null ? null : Identity(chosen);
                 selectedKey = null;
+                detailsExpanded = false;
             }
             if (phone && chosen != null)
             {
                 var section = Section();
-                var picker = RowButton(PropertyName(chosen, mask), () => Ui.Choose("动画属性",
+                var name = PropertyName(chosen, mask);
+                var picker = Ui.Stack(true);
+                picker.SetGravity(GravityFlags.CenterVertical);
+                picker.ContentDescription = $"{Ui.L("动画属性")}, {name}";
+                picker.Focusable = true;
+                picker.Click += (_, _) => Ui.Run(() => new WorkbenchSelectionMenu(Ui,
                     groups.SelectMany(group => properties.Where(item => Group(item) == group)
-                        .Select(item => ($"{Ui.L(group)} · {PropertyName(item, mask)}", (Action)(() => ChooseProperty(item)))))));
+                        .Select(item => (PropertyName(item, mask), Identity(item) == selectedProperty, (Action)(() => ChooseProperty(item)))))
+                        .ToArray()).Show(picker));
+                picker.AddView(Ui.Icon(GroupIcon(Group(chosen)), Ui.Foreground, 17), Ui.Unit(20), Ui.Unit(23));
+                var title = Ui.Label(name, 15, true);
+                title.SetSingleLine(true);
+                title.Ellipsize = TextUtils.TruncateAt.End;
+                title.ImportantForAccessibility = ImportantForAccessibility.No;
+                picker.AddView(title, WorkbenchUi.Grow(true));
+                picker.AddView(Ui.Icon("picker", Ui.Foreground, 14), Ui.Unit(18), Ui.Unit(22));
                 picker.Id = Resource.Id.scene_animation_choose_property;
                 section.AddView(picker, -1, Ui.Unit(44));
-                section.AddView(Ui.Separator(), -1, Ui.Unit(1));
-                section.AddView(Editor(chosen));
+                section.AddView(Ui.Separator(WorkbenchDesign.Color("formSeparator", Ui.Dark)), -1, Ui.Unit(1));
+                section.AddView(CreateEditor(chosen).Build());
                 AddSection(panel, section);
             }
             else
@@ -98,16 +126,25 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
                     }
                     var section = Section();
                     var expanded = expandedGroup == group;
-                    var heading = RowButton((expanded ? "⌄  " : "›  ") + Ui.L(group), () =>
+                    var heading = Ui.Stack(true);
+                    heading.SetGravity(GravityFlags.CenterVertical);
+                    heading.Focusable = true;
+                    heading.Click += (_, _) => Ui.Run(() =>
                     {
                         expandedGroup = expanded ? null : group;
                         if (expanded || members.All(item => Identity(item) != selectedProperty))
                         {
                             selectedProperty = expanded ? null : Identity(members[0]);
                             selectedKey = null;
+                            detailsExpanded = false;
                         }
                         Redraw();
-                    }, true);
+                    });
+                    heading.AddView(Ui.Icon(GroupIcon(group), Ui.Foreground, 17), Ui.Unit(22), Ui.Unit(23));
+                    var title = Ui.Label(Ui.L(group), 14, true);
+                    title.ImportantForAccessibility = ImportantForAccessibility.No;
+                    heading.AddView(title, WorkbenchUi.Grow(true));
+                    heading.AddView(Ui.Icon(expanded ? "chevron" : "chevronForward", Ui.Secondary, 15), Ui.Unit(18), Ui.Unit(22));
                     heading.ContentDescription = Ui.L(group);
                     heading.Selected = expanded;
                     section.AddView(heading, -1, Ui.Unit(43));
@@ -118,10 +155,10 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
                             var selected = Identity(item) == selectedProperty;
                             section.AddView(Ui.Separator(), -1, Ui.Unit(1));
                             var name = PropertyName(item, mask);
-                            var title = RowButton(name, () => ChooseProperty(item), selected);
-                            title.Selected = selected;
+                            var propertyButton = RowButton(name, () => ChooseProperty(item), selected);
+                            propertyButton.Selected = selected;
                             var row = Ui.Stack(true);
-                            row.AddView(title, WorkbenchUi.Grow(true));
+                            row.AddView(propertyButton, WorkbenchUi.Grow(true));
                             if (!selected && item["values"] is JsonArray values)
                             {
                                 var preview = Ui.Label(string.Join(", ", values.Select(value => value?.ToString())), 12);
@@ -131,10 +168,16 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
                                 preview.Ellipsize = TextUtils.TruncateAt.End;
                                 row.AddView(preview, -2, -1);
                             }
+                            if (!selected && !item.Flag("ordered"))
+                            {
+                                var addKey = Ui.IconButton("添加关键帧", "diamondAdd", () => CreateEditor(item).AddCurrentKey(), Ui.Foreground);
+                                addKey.ContentDescription = $"{Ui.L("添加关键帧")}, {name}";
+                                row.AddView(addKey, Ui.Unit(44), -1);
+                            }
                             section.AddView(row, -1, Ui.Unit(38));
                             if (selected)
                             {
-                                section.AddView(Editor(item));
+                                section.AddView(CreateEditor(item).Build());
                             }
                         }
                     }
@@ -150,17 +193,23 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
             {
                 selectedProperty = Identity(item);
                 selectedKey = null;
+                detailsExpanded = false;
             }
             Redraw();
         }
 
-        View Editor(JsonObject item)
+        ScenePropertyEditor CreateEditor(JsonObject item)
         {
             return new ScenePropertyEditor(screen, clip, item, selectedKey, key =>
             {
+                if (key != selectedKey || Identity(item) != selectedProperty)
+                {
+                    detailsExpanded = false;
+                }
+                selectedProperty = Identity(item);
                 selectedKey = key;
                 Redraw();
-            }).Build();
+            }, detailsExpanded, expanded => detailsExpanded = expanded);
         }
     }
 
@@ -170,19 +219,21 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
         var rangeRow = LabeledRow("文字范围");
         var options = ranges.Select(item => (item.Text("text"), (Action)(() => SetRange(item.Text("id")))))
             .Prepend(("整行", () => SetRange(null)));
-        rangeRow.AddView(Choice("文字范围", rangeName, options), WorkbenchUi.Grow(true));
-        var create = Ui.Button("使用选中文字", () => ChooseText(cue, redraw), symbol: "＋");
-        create.Enabled = cue.Text("text").Length > 0;
-        rangeRow.AddView(create);
+        rangeRow.AddView(Choice("文字范围", rangeName, options), -2, -1);
+        if (cue.Text("text").Length > 0)
+        {
+            var create = Ui.IconButton("使用选中文字", "textSelection", () => ChooseText(cue, redraw), Ui.Accent);
+            rangeRow.AddView(create, Ui.Unit(32), -1);
+        }
         if (range is { } current)
         {
-            rangeRow.AddView(Ui.Button("删除范围", () =>
+            rangeRow.AddView(Ui.IconButton("删除范围", "trash", () =>
             {
                 Ui.Command("sceneRemoveRange", new() { ["subtitleId"] = cue.Text("id"), ["rangeId"] = current });
                 SetRange(null);
-            }, symbol: "−"));
+            }, Ui.Foreground), Ui.Unit(32), -1);
         }
-        panel.AddView(rangeRow, -1, Ui.Unit(44));
+        panel.AddView(rangeRow, -1, Ui.Unit(37));
 
         var stateRow = LabeledRow("绘制状态");
         stateRow.AddView(Choice("绘制状态", Ui.L(states.First(item => item.Value == state).Name),
@@ -191,15 +242,17 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
                 state = item.Value;
                 selectedProperty = null;
                 selectedKey = null;
+                detailsExpanded = false;
                 redraw();
-            })))), WorkbenchUi.Grow(true));
-        panel.AddView(stateRow, -1, Ui.Unit(44));
+            })))), -2, -1);
+        panel.AddView(stateRow, -1, Ui.Unit(37));
 
         void SetRange(string? id)
         {
             range = id;
             selectedProperty = null;
             selectedKey = null;
+            detailsExpanded = false;
             redraw();
         }
     }
@@ -234,6 +287,7 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
             range = id;
             selectedProperty = null;
             selectedKey = null;
+            detailsExpanded = false;
             redraw();
             dialog.Dismiss();
         });
@@ -264,6 +318,7 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
                 expandedGroup = Group(row);
                 selectedProperty = Identity(row);
                 selectedKey = null;
+                detailsExpanded = false;
                 redraw();
             });
             var actions = new List<(string, Action)>();
@@ -276,6 +331,8 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
                 actions.Add(("下移", () => Move(row, rows.ElementAtOrDefault(entryIndex + 2))));
             }
             var line = Ui.Stack(true);
+            line.SetGravity(GravityFlags.CenterVertical);
+            line.AddView(Ui.Icon(row["instanceId"] == null ? "diamond" : "effects", Ui.Foreground, 16), Ui.Unit(22), Ui.Unit(24));
             line.AddView(item, WorkbenchUi.Grow(true));
             if (actions.Count > 0)
             {
@@ -296,14 +353,27 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
     private LinearLayout LabeledRow(string label)
     {
         var row = Ui.Stack(true);
-        row.AddView(Ui.Label(Ui.L(label), 13), -2, -1);
+        var title = Ui.Label(Ui.L(label), 14);
+        title.SetPadding(0, 0, 0, 0);
+        row.AddView(title, WorkbenchUi.Grow(true));
         return row;
     }
 
-    private TextView Choice(string label, string value, IEnumerable<(string, Action)> options)
+    private LinearLayout Choice(string label, string value, IEnumerable<(string, Action)> options)
     {
-        var button = RowButton(value, () => Ui.Choose(label, options));
+        var button = Ui.Stack(true);
+        button.SetGravity(GravityFlags.CenterVertical);
+        button.Focusable = true;
         button.ContentDescription = $"{Ui.L(label)}, {value}";
+        button.Click += (_, _) => Ui.Menu(button, options);
+        var caption = Ui.Label(value, 14);
+        caption.SetTextColor(Ui.Accent);
+        caption.SetSingleLine(true);
+        caption.SetMaxWidth(Ui.Unit(164));
+        caption.Ellipsize = TextUtils.TruncateAt.End;
+        caption.ImportantForAccessibility = ImportantForAccessibility.No;
+        button.AddView(caption, -2, -1);
+        button.AddView(Ui.Icon("picker", Ui.Accent, 13), Ui.Unit(16), Ui.Unit(18));
         return button;
     }
 
@@ -320,7 +390,7 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
     {
         var section = Ui.Stack();
         section.Background = Ui.Background(Ui.Inset, 8);
-        section.SetPadding(Ui.Unit(8), Ui.Unit(3), Ui.Unit(8), Ui.Unit(5));
+        section.SetPadding(Ui.Unit(10), 0, Ui.Unit(10), Ui.Unit(6));
         return section;
     }
 
@@ -348,6 +418,17 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
             _ => "其他属性"
         };
     }
+
+    private static string GroupIcon(string group) => group switch
+    {
+        "变换" => "transform",
+        "排版" => "typography",
+        "填充" or "描边" => "styles",
+        "阴影" or "合成" => "layers",
+        "蒙版" => "mask",
+        "路径" => "path",
+        _ => "settings"
+    };
 
     private string PropertyName(JsonObject item, JsonNode? mask)
     {

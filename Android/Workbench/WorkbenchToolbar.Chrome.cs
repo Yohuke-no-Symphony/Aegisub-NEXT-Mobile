@@ -21,29 +21,42 @@ internal sealed partial class WorkbenchToolbar
     internal View Welcome(bool landscapePhone)
     {
         var page = Ui.Stack();
-        var canvas = Color.ParseColor(Ui.Dark ? "#000000" : "#F2F2F7");
-        var card = Color.ParseColor(Ui.Dark ? "#1C1C1E" : "#FFFFFF");
-        var caption = Color.ParseColor(Ui.Dark ? "#98989D" : "#85858C");
+        var canvas = WorkbenchDesign.Color("formCanvas", Ui.Dark);
+        var card = WorkbenchDesign.Color("formCard", Ui.Dark);
+        var caption = WorkbenchDesign.Color("formLabel", Ui.Dark);
         page.SetBackgroundColor(canvas);
         var horizontalInset = Ui.Unit(WorkbenchDesign.Metric(landscapePhone
             ? "welcomeLandscapePhoneHorizontalInset" : "welcomeHorizontalInset"));
         page.SetPadding(horizontalInset, 0, horizontalInset, 0);
-        var top = Ui.Stack(true);
-        top.SetGravity(GravityFlags.End | GravityFlags.CenterVertical);
+        var top = new FrameLayout(Ui.Activity);
         var settings = Ui.Identify(Ui.IconButton("设置", "settings", screen.Settings.Show, Ui.Accent), "workbench_settings");
         settings.Background = Ui.Background(card, 22);
-        top.AddView(settings, Ui.Unit(44), Ui.Unit(44));
-        page.AddView(top, -1, Ui.Unit(WorkbenchDesign.Metric(landscapePhone
-            ? "welcomeLandscapePhoneHeaderHeight" : "welcomeHeaderHeight")));
-        var title = Ui.Label(Ui.L("欢迎使用 AegiNext"), 34, true);
+        top.AddView(settings, new FrameLayout.LayoutParams(Ui.Unit(44), Ui.Unit(44), GravityFlags.End | GravityFlags.CenterVertical));
+        var title = Ui.Identify(Ui.Label(Ui.L("欢迎使用 AegiNext"), landscapePhone ? 17 : 34, true), "welcome_title");
         title.SetPadding(0, 0, 0, 0);
-        title.SetTextColor(Ui.Dark ? Color.White : Color.Black);
+        title.SetTextColor(WorkbenchDesign.Color("formForeground", Ui.Dark));
         title.SetIncludeFontPadding(false);
         title.SetSingleLine();
         title.Ellipsize = TextUtils.TruncateAt.End;
-        page.AddView(title, -1, Ui.Unit(53));
+        var titleHeight = Ui.Unit(53 * Math.Max(1, Ui.Activity.Resources!.Configuration!.FontScale));
+        if (landscapePhone)
+        {
+            title.Gravity = GravityFlags.Center;
+            top.AddView(title, new FrameLayout.LayoutParams(-1, -1, GravityFlags.Center)
+            {
+                LeftMargin = Ui.Unit(52),
+                RightMargin = Ui.Unit(52)
+            });
+        }
+        page.AddView(top, -1, Ui.Unit(WorkbenchDesign.Metric(landscapePhone
+            ? "welcomeLandscapePhoneHeaderHeight" : "welcomeHeaderHeight")));
+        if (!landscapePhone)
+        {
+            page.AddView(title, -1, titleHeight);
+        }
 
-        var searchRow = Ui.Stack(true);
+        var searchRow = Ui.Identify(Ui.Stack(true), "welcome_search_container");
+        searchRow.ImportantForAccessibility = ImportantForAccessibility.Yes;
         searchRow.SetGravity(GravityFlags.CenterVertical);
         searchRow.SetPadding(Ui.Unit(17), 0, Ui.Unit(16), 0);
         searchRow.Background = Ui.Background(Color.ParseColor(Ui.Dark ? "#202024" : "#FBFBFF"), 24);
@@ -65,7 +78,9 @@ internal sealed partial class WorkbenchToolbar
         searchRow.AddView(filter, WorkbenchUi.Grow(true));
 
         var body = Ui.Stack();
-        body.SetPadding(0, Ui.Unit(3), 0, Ui.Unit(20));
+        body.SetPadding(0, landscapePhone
+            ? Ui.Unit(WorkbenchDesign.Metric("welcomeLandscapePhoneContentTop"))
+            : Ui.Unit(3), 0, Ui.Unit(20));
         var label = Ui.Label(Ui.L("最近工程"), 17, true);
         label.SetTextColor(caption);
         label.SetPadding(Ui.Unit(20), Ui.Unit(27), 0, Ui.Unit(10));
@@ -74,14 +89,47 @@ internal sealed partial class WorkbenchToolbar
         body.AddView(actions, -1, -2);
         body.AddView(label, -1, -2);
         body.AddView(recentRows, -1, -2);
-        page.AddView(Ui.Scroll(body), WorkbenchUi.Grow());
+        var list = Ui.Scroll(body);
+        page.AddView(list, WorkbenchUi.Grow());
         page.AddView(searchRow, new LinearLayout.LayoutParams(-1, Ui.Unit(48))
         {
+            Gravity = GravityFlags.CenterHorizontal,
             LeftMargin = Ui.Unit(8),
             RightMargin = Ui.Unit(8),
             TopMargin = Ui.Unit(8),
             BottomMargin = Ui.Unit(4)
         });
+        if (landscapePhone)
+        {
+            void UpdateListInset()
+            {
+                if (list.Height == 0 || recentRows.GetChildAt(0) is not { Height: > 0 } firstRecent)
+                {
+                    return;
+                }
+                var maximum = Ui.Unit(WorkbenchDesign.Metric("welcomeLandscapePhoneContentTop"));
+                var inset = Math.Clamp(list.Height - actions.Height - label.Height - firstRecent.Height, 0, maximum);
+                if (body.PaddingTop != inset)
+                {
+                    body.SetPadding(0, inset, 0, body.PaddingBottom);
+                }
+            }
+            list.LayoutChange += (_, _) => UpdateListInset();
+            recentRows.LayoutChange += (_, _) => UpdateListInset();
+            page.LayoutChange += (_, args) =>
+            {
+                var available = args.Right - args.Left - page.PaddingLeft - page.PaddingRight - Ui.Unit(16);
+                if (available > 0 && searchRow.LayoutParameters is LinearLayout.LayoutParams layout)
+                {
+                    var width = Math.Min(available, Ui.Unit(WorkbenchDesign.Metric("welcomeLandscapePhoneSearchWidth")));
+                    if (layout.Width != width)
+                    {
+                        layout.Width = width;
+                        searchRow.LayoutParameters = layout;
+                    }
+                }
+            };
+        }
 
         void FilterRecents()
         {
@@ -178,7 +226,7 @@ internal sealed partial class WorkbenchToolbar
         if (group.ChildCount > 0 && group.GetChildAt(group.ChildCount - 1) is FrameLayout previous)
         {
             var divider = new View(Ui.Activity);
-            divider.SetBackgroundColor(Color.ParseColor(Ui.Dark ? "#38383A" : "#E8E8E8"));
+            divider.SetBackgroundColor(WorkbenchDesign.Color("formSeparator", Ui.Dark));
             previous.AddView(divider, new FrameLayout.LayoutParams(-1, Ui.Unit(1), GravityFlags.Bottom)
             {
                 LeftMargin = Ui.Unit(60),
@@ -187,7 +235,8 @@ internal sealed partial class WorkbenchToolbar
         }
         var item = new FrameLayout(Ui.Activity);
         item.AddView(view, -1, -1);
-        group.AddView(item, -1, Ui.Unit(52));
+        var rowHeight = Ui.Unit(WorkbenchDesign.Metric("formRowHeight") * Math.Max(1, Ui.Activity.Resources!.Configuration!.FontScale));
+        group.AddView(item, -1, rowHeight);
     }
 
     private LinearLayout WelcomeRow(string label, string icon, Action action, string? path = null)
@@ -385,11 +434,10 @@ internal sealed partial class WorkbenchToolbar
         status.SetSingleLine();
         status.Ellipsize = TextUtils.TruncateAt.End;
         status.SetTextColor(WorkbenchUi.WithOpacity(Ui.Accent, 0.52f));
-        if (!compact || Ui.IsChinese)
-        {
-            title.SetIncludeFontPadding(false);
-            status.SetIncludeFontPadding(false);
-        }
+        title.SetIncludeFontPadding(false);
+        status.SetIncludeFontPadding(false);
+        title.FallbackLineSpacing = false;
+        status.FallbackLineSpacing = false;
         caption.AddView(status, new LinearLayout.LayoutParams(-2, -2) { TopMargin = Ui.Unit(2) });
         project.AddView(caption, -2, -2);
         project.Focusable = true;
@@ -537,12 +585,19 @@ internal sealed partial class WorkbenchToolbar
         var empty = Ui.Stack();
         empty.SetGravity(GravityFlags.Center);
         var foreground = Color.ParseColor(Ui.Dark ? "#98989D" : "#242428");
-        empty.AddView(Ui.Icon("film", foreground, 60), Ui.Unit(60), Ui.Unit(56));
-        var title = Ui.Label(Ui.L("暂无媒体"), 22, true);
+        var icon = Ui.Icon("film", foreground, 44);
+        empty.AddView(icon, Ui.Unit(44), Ui.Unit(44));
+        var title = Ui.Label(Ui.L("暂无媒体"), 20, true);
         title.SetTextColor(foreground);
         title.SetIncludeFontPadding(false);
         title.SetPadding(0, 0, 0, 0);
-        empty.AddView(title, new LinearLayout.LayoutParams(-2, -2) { TopMargin = Ui.Unit(14) });
+        empty.AddView(title, new LinearLayout.LayoutParams(-2, -2) { TopMargin = Ui.Unit(8) });
+        empty.SetPadding(0, Ui.Unit(10), 0, Ui.Unit(10));
+        empty.LayoutChange += (_, _) =>
+        {
+            var visible = empty.Height >= Ui.Unit(100);
+            icon.Visibility = visible ? ViewStates.Visible : ViewStates.Gone;
+        };
         return empty;
     }
 

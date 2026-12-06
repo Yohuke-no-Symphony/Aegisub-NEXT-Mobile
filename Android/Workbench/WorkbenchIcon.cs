@@ -84,10 +84,17 @@ internal sealed class WorkbenchIcon(Context context, string name, Color color, i
                 }
                 break;
             case "project":
-                Rectangle(canvas, 3, 6, 18, 20);
-                Shape(canvas, false, 7, 3, 21, 3, 21, 16);
-                Line(canvas, 6, 6, 6, 20);
-                Line(canvas, 15, 6, 15, 20);
+                Line(canvas, 5, 2, 19, 2);
+                Line(canvas, 3, 5, 21, 5);
+                Rectangle(canvas, 2, 8, 22, 22, 1.5f);
+                Line(canvas, 6, 8, 6, 22);
+                Line(canvas, 18, 8, 18, 22);
+                Line(canvas, 6, 15, 18, 15);
+                for (var row = 11.5f; row < 22; row += 3.5f)
+                {
+                    Line(canvas, 2, row, 6, row);
+                    Line(canvas, 18, row, 22, row);
+                }
                 break;
             case "document":
             case "create":
@@ -192,6 +199,132 @@ internal sealed class WorkbenchIcon(Context context, string name, Color color, i
             case "picker":
                 Shape(canvas, false, 6, 10, 12, 4, 18, 10);
                 Shape(canvas, false, 6, 14, 12, 20, 18, 14);
+                break;
+            case "plus":
+            case "minus":
+                Line(canvas, 5, 12, 19, 12);
+                if (symbol == "plus")
+                {
+                    Line(canvas, 12, 5, 12, 19);
+                }
+                break;
+            case "check":
+                Shape(canvas, false, 5, 12, 10, 17, 19, 7);
+                break;
+            case "diamond":
+            case "diamondAdd":
+            case "diamondUpdate":
+                Shape(canvas, false, 12, 2, 22, 12, 12, 22, 2, 12, 12, 2);
+                if (symbol == "diamondAdd")
+                {
+                    Line(canvas, 8, 12, 16, 12);
+                    Line(canvas, 12, 8, 12, 16);
+                }
+                else if (symbol == "diamondUpdate")
+                {
+                    Shape(canvas, false, 8, 12, 11, 15, 16, 10);
+                }
+                break;
+            case "transform":
+                Shape(canvas, false, 12, 3, 12, 21, 12, 12, 4, 16);
+                Line(canvas, 12, 12, 20, 16);
+                Shape(canvas, false, 9, 6, 12, 3, 15, 6);
+                Shape(canvas, false, 4, 12, 4, 16, 8, 17);
+                Shape(canvas, false, 20, 12, 20, 16, 16, 17);
+                break;
+            case "typography":
+                Shape(canvas, false, 3, 8, 3, 4, 21, 4, 21, 8);
+                Line(canvas, 12, 4, 12, 20);
+                Line(canvas, 8, 20, 16, 20);
+                break;
+            case "textSelection":
+                Shape(canvas, false, 3, 8, 3, 4, 7, 4);
+                Shape(canvas, false, 17, 4, 21, 4, 21, 8);
+                Shape(canvas, false, 21, 16, 21, 20, 17, 20);
+                Shape(canvas, false, 7, 20, 3, 20, 3, 16);
+                Line(canvas, 7, 10, 17, 10);
+                Line(canvas, 7, 14, 15, 14);
+                break;
+            case "layers":
+                Rectangle(canvas, 3, 3, 15, 15, 2);
+                Shape(canvas, false, 18, 6, 21, 6, 21, 21, 6, 21, 6, 18);
+                break;
+            case "mask":
+                Rectangle(canvas, 3, 5, 21, 19, 2);
+                Shape(canvas, false, 5, 16, 11, 10, 15, 14, 18, 11);
+                break;
+            case "path":
+                path.Reset();
+                path.MoveTo(5, 18);
+                path.CubicTo(8, 5, 16, 18, 19, 5);
+                canvas.DrawPath(path, paint);
+                Rectangle(canvas, 3, 16, 7, 20);
+                Rectangle(canvas, 17, 3, 21, 7);
+                break;
+            case "trash":
+                Shape(canvas, false, 6, 7, 7, 21, 17, 21, 18, 7);
+                Line(canvas, 4, 7, 20, 7);
+                Line(canvas, 9, 4, 15, 4);
+                Line(canvas, 10, 10, 10, 18);
+                Line(canvas, 14, 10, 14, 18);
+                break;
+            case "close":
+                Line(canvas, 7, 7, 17, 17);
+                Line(canvas, 17, 7, 7, 17);
+                break;
+            case "snap":
+                Shape(canvas, false, 3, 15, 8, 8, 8, 13, 15, 17, 15, 12, 21, 9);
+                break;
+            case "ruler":
+                Line(canvas, 5, 12, 20, 12);
+                Line(canvas, 19, 4, 19, 20);
+                Line(canvas, 9, 12, 9, 16);
+                break;
+            case "waveform":
+            case "energy":
+                path.Reset();
+                path.MoveTo(3, 13);
+                path.CubicTo(5, 4, 7, 4, 9, 12);
+                path.CubicTo(11, 20, 13, 20, 15, 12);
+                path.CubicTo(17, 4, 19, 4, 21, 11);
+                canvas.DrawPath(path, paint);
+                if (symbol == "energy")
+                {
+                    Line(canvas, 4, 18, 20, 18);
+                }
+                break;
+            case "spectrum":
+                Rectangle(canvas, 4, 5, 20, 19);
+                Line(canvas, 8, 6, 8, 18);
+                Line(canvas, 12, 6, 12, 18);
+                Line(canvas, 16, 6, 16, 18);
+                break;
+            case "scope":
+            case "follow":
+                canvas.DrawCircle(12, 12, 6, paint);
+                canvas.DrawCircle(12, 12, 2.5f, paint);
+                if (symbol == "scope")
+                {
+                    Line(canvas, 12, 2, 12, 7);
+                    Line(canvas, 12, 17, 12, 22);
+                    Line(canvas, 2, 12, 7, 12);
+                    Line(canvas, 17, 12, 22, 12);
+                }
+                break;
+            case "expand":
+            case "collapse":
+                canvas.Save();
+                if (symbol == "collapse")
+                {
+                    canvas.Rotate(180, 12, 12);
+                }
+                Shape(canvas, false, 7, 6, 12, 11, 17, 6);
+                Shape(canvas, false, 7, 13, 12, 18, 17, 13);
+                canvas.Restore();
+                break;
+            case "clock":
+                canvas.DrawCircle(12, 12, 8, paint);
+                Shape(canvas, false, 12, 7, 12, 12, 16, 12);
                 break;
         }
         canvas.Restore();
