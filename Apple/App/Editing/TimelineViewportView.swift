@@ -72,6 +72,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
 
     private var content: TimelineViewportContent?
     private var viewport = TimelineViewportState()
+    private var tabState: TimelineTabState?
     private var previousZoom: TimelineViewport.ZoomRequest?
     private lazy var clipPointer = UIPointerInteraction(delegate: self)
     private let pointerMarks = TimelinePointerMarks()
@@ -170,7 +171,8 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         }
     }
 
-    func update(_ next: TimelineViewportContent, zoom: TimelineViewport.ZoomRequest) {
+    func update(_ next: TimelineViewportContent, zoom: TimelineViewport.ZoomRequest, tabState: TimelineTabState?) {
+        let restored = restoreViewport(from: tabState)
         let prior = content
         if prior?.revision != next.revision || prior?.tracks.count != next.tracks.count {
             snapPoints = regularSnapPoints(next, excluding: nil)
@@ -198,13 +200,13 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             accessibilityGeometryDirty = true
         }
         previousZoom = zoom
-        if prior?.seekGeneration != next.seekGeneration, next.seekGeneration != 0 {
+        if !restored, prior?.seekGeneration != next.seekGeneration, next.seekGeneration != 0 {
             let x = viewport.x(for: next.playhead)
             if x < 0 || x >= timeWidth {
                 viewport.horizontal = next.playhead * viewport.scale - timeWidth * 0.2
                 accessibilityGeometryDirty = true
             }
-        } else if next.follow, next.isPlaying, Date() >= userNavigatedUntil {
+        } else if !restored, next.follow, next.isPlaying, Date() >= userNavigatedUntil {
             let x = viewport.x(for: next.playhead)
             if x < 0 || x > timeWidth * 0.9 {
                 viewport.horizontal = next.playhead * viewport.scale - timeWidth * 0.15
@@ -226,11 +228,11 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         let actions: [TimelineMenuAction]
         if location.x >= labelWidth, let selected = clipHit(at: location)?.clip {
             actions = onClipMenu?(selected) ?? []
-        } else if let track = row(at: location.y) {
-            actions = onTrackMenu?(track.id) ?? []
         } else if location.x >= labelWidth, let track = row(at: location.y, clipsOnly: true) {
             let start = MediaTimestamp(seconds: max(0, timelineTime(at: location.x)))
             actions = onEmptyClipMenu?(track.id, start) ?? []
+        } else if let track = row(at: location.y) {
+            actions = onTrackMenu?(track.id) ?? []
         } else {
             actions = []
         }
@@ -468,9 +470,47 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         DispatchQueue.main.async { [weak self] in self?.onScale?(value) }
     }
 
+    private func restoreViewport(from state: TimelineTabState?) -> Bool {
+        guard tabState !== state else { return false }
+        tabState = state
+        previousZoom = nil
+        guard let state else { return false }
+        viewport = state.viewport ?? TimelineViewportState()
+        guard state.viewport != nil else { return false }
+        userNavigatedUntil = .now.addingTimeInterval(2)
+        reportScale()
+        return true
+    }
+
     private func clampViewport() {
+        guard let content, bounds.width > labelWidth, bounds.height > rulerHeight else { return }
+        revealPendingSubtitle(in: content)
         viewport.clamp(duration: duration, width: timeWidth,
                        contentHeight: contentRowsHeight, height: bounds.height - rulerHeight)
+        tabState?.viewport = viewport
+    }
+
+    private func revealPendingSubtitle(in content: TimelineViewportContent) {
+        guard let tabState, let layerID = tabState.pendingSubtitleLayerID else { return }
+        tabState.pendingSubtitleLayerID = nil
+        guard content.selectedLayer == layerID else { return }
+
+        let visibleHeight = bounds.height - rulerHeight
+        var top = audioHeight
+        for row in content.tracks {
+            if let clip = row.clips.first(where: { $0.id == layerID }) {
+                viewport.horizontal = ((clip.start + clip.end) / 2) * viewport.scale - timeWidth / 2
+                if top < viewport.vertical {
+                    viewport.vertical = top
+                } else if top + clipHeight > viewport.vertical + visibleHeight {
+                    viewport.vertical = max(top + clipHeight - visibleHeight, 0)
+                }
+                userNavigatedUntil = .now.addingTimeInterval(2)
+                accessibilityGeometryDirty = true
+                return
+            }
+            top += rowHeight(row)
+        }
     }
 
     private func updateViewport() {

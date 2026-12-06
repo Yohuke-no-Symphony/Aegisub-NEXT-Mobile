@@ -2,11 +2,12 @@ import SwiftUI
 
 struct TimelinePanel: View {
     let session: WorkbenchSession
+    let tabState: TimelineTabState?
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @SceneStorage("timeline.audioSnap") private var audioSnap = false
     @SceneStorage("timeline.follow") private var follow = true
-    @State private var trackProjection: (revision: UInt64, tracks: [TimelineViewportContent.Track]) = (0, [])
+    @State private var trackProjection: (revision: UInt64, tracks: [TimelineViewportContent.Track])?
     @State private var collapsed: Set<String> = []
     @State private var classicStart: MediaTimestamp?
     @State private var showPostProcessor = false
@@ -15,7 +16,11 @@ struct TimelinePanel: View {
     @State private var trackDialogs = TrackManagementDialogs()
 
     private var compact: Bool { sizeClass == .compact }
-    private var tracks: [TimelineViewportContent.Track] { trackProjection.tracks }
+    private var projection: (revision: UInt64, tracks: [TimelineViewportContent.Track]) {
+        let revision = session.previewRevision
+        if let trackProjection, trackProjection.revision == revision { return trackProjection }
+        return (revision, projectTracks())
+    }
     private var settings: MobileSettings { .shared }
     private var snap: Bool { preference("TimelineSnapEnabled", default: true) }
     private var step: Bool { preference("TimelineStepEnabled", default: false) }
@@ -23,6 +28,13 @@ struct TimelinePanel: View {
     private var spectrum: Bool { preference("TimelineSpectrumVisible", default: false) }
     private var autoSeek: Bool { preference("TimelineAutoSeekEnabled", default: true) }
     private var classic: Bool { preference("TimelineClassicTimingEnabled", default: false) }
+
+    init(session: WorkbenchSession, tabState: TimelineTabState?) {
+        self.session = session
+        self.tabState = tabState
+        _collapsed = State(initialValue: tabState?.collapsedTracks ?? [])
+        _scale = State(initialValue: Double(tabState?.viewport?.scale ?? 45))
+    }
 
     private func preference(_ key: String, default defaultValue: Bool) -> Bool {
         settings.value(key)?.boolean ?? defaultValue
@@ -95,8 +107,9 @@ struct TimelinePanel: View {
         } : nil
         view.onKeyboardFocus = { session.clipTrackState.timelineHasKeyboardFocus = $0 }
         view.onTrackMenu = trackContextActions
+        view.onEmptyClipMenu = emptyClipContextActions
         view.onClipMenu = { clipContextActions($0, selected: content.selectedLayers) }
-        view.update(content, zoom: zoom)
+        view.update(content, zoom: zoom, tabState: tabState)
     }
 
     private func projectTracks() -> [TimelineViewportContent.Track] {
@@ -107,7 +120,6 @@ struct TimelinePanel: View {
                 let cue = clip.subtitleId.flatMap { cues[$0] }
                 let title = cue.map { $0.text.isEmpty ? "空字幕" : $0.text } ?? clip.name
                 return TimelineViewportContent.Clip(id: clip.id, trackID: track.id, startTime: clip.start,
-        view.onEmptyClipMenu = emptyClipContextActions
                                                    endTime: clip.end, title: title, scene: clip)
             })
         } ?? subtitleTracks.map { track in
@@ -119,12 +131,13 @@ struct TimelinePanel: View {
     }
 
     private var viewportContent: TimelineViewportContent {
+        let (revision, tracks) = projection
         let layerEnd = tracks.lazy.flatMap(\.clips).map(\.end).max() ?? 0
         let palette = TimelineViewportContent.Palette(wave: settings.waveformColor, start: settings.clipStartColor,
                                                      end: settings.clipEndColor, selected: settings.selectedClipColor,
                                                      inactive: settings.inactiveClipColor, low: settings.spectrumLowColor,
                                                      middle: settings.spectrumMidColor, high: settings.spectrumHighColor)
-        return TimelineViewportContent(revision: trackProjection.revision, tracks: tracks, collapsed: collapsed, selectedLayer: session.selectedSceneLayerID,
+        return TimelineViewportContent(revision: revision, tracks: tracks, collapsed: collapsed, selectedLayer: session.selectedSceneLayerID,
                                       selectedTrack: session.trackID, selectedLayers: session.selectedTimelineClipIDs,
                                       disabledTracks: session.disabledPreviewTrackIDs, playhead: session.projectTime,
                                       seekGeneration: session.clipTrackState.timelineSeekGeneration,
@@ -158,11 +171,11 @@ struct TimelinePanel: View {
                 toggle("显示波形", icon: "waveform", active: wave) { settings.set("TimelineWaveformVisible", .bool(!wave)) }
                 toggle("选中片段时自动定位", icon: "scope", active: autoSeek) { settings.set("TimelineAutoSeekEnabled", .bool(!autoSeek)) }
                 toggle("时间线跟随播放", icon: "location.viewfinder", active: follow) { follow.toggle() }
-                button("展开所有轨道动画", icon: "chevron.down.2", enabled: !collapsed.isEmpty) { collapsed.removeAll() }
+                button("展开所有轨道动画", icon: "chevron.down.2", enabled: !collapsed.isEmpty) { setCollapsed([]) }
                 button("折叠所有轨道动画", icon: "chevron.up.2", enabled: content.tracks.contains {
                     !collapsed.contains($0.id) && $0.clips.contains { !$0.markers.isEmpty }
                 }) {
-                    collapsed = Set(content.tracks.map(\.id))
+                    setCollapsed(Set(content.tracks.map(\.id)))
                 }
                 toggle("经典打轴", icon: "cursorarrow.click.2", active: classic) {
                     settings.set("TimelineClassicTimingEnabled", .bool(!classic))
@@ -202,11 +215,14 @@ struct TimelinePanel: View {
     }
 
     private func toggleCollapsed(_ id: String) {
-        if collapsed.contains(id) {
-            collapsed.remove(id)
-        } else {
-            collapsed.insert(id)
-        }
+        var next = collapsed
+        if next.remove(id) == nil { next.insert(id) }
+        setCollapsed(next)
+    }
+
+    private func setCollapsed(_ tracks: Set<String>) {
+        collapsed = tracks
+        tabState?.collapsedTracks = tracks
     }
 
     private func select(trackID: String) {
@@ -278,22 +294,6 @@ struct TimelinePanel: View {
         ]
     }
 
-    private func pasteAction(on track: String) -> TimelineMenuAction {
-        TimelineMenuAction(title: String(localized: "在播放头粘贴片段"), symbol: "document.on.clipboard",
-                           enabled: session.canPasteClips) {
-            session.pasteClips(in: track)
-        }
-    }
-
-    private func toggleClipSelection(_ clip: TimelineViewportContent.Clip) {
-        var selected = session.selectedTimelineClipIDs
-        if selected.remove(clip.id) != nil {
-            if clip.id == session.selectedSceneLayerID,
-               let next = tracks.lazy.flatMap(\.clips).first(where: { selected.contains($0.id) }) {
-                selectPrimary(next)
-            }
-        } else {
-            selected.insert(clip.id)
     private func emptyClipContextActions(_ trackID: String, _ start: MediaTimestamp) -> [TimelineMenuAction] {
         guard let track = session.trackManagementTarget(trackID) else { return [] }
         let create = TimelineMenuAction(title: String(localized: "创建字幕片段"), symbol: "plus",
@@ -306,6 +306,22 @@ struct TimelinePanel: View {
         return [create] + trackContextActions(trackID)
     }
 
+    private func pasteAction(on track: String) -> TimelineMenuAction {
+        TimelineMenuAction(title: String(localized: "在播放头粘贴片段"), symbol: "document.on.clipboard",
+                           enabled: session.canPasteClips) {
+            session.pasteClips(in: track)
+        }
+    }
+
+    private func toggleClipSelection(_ clip: TimelineViewportContent.Clip) {
+        var selected = session.selectedTimelineClipIDs
+        if selected.remove(clip.id) != nil {
+            if clip.id == session.selectedSceneLayerID,
+               let next = projection.tracks.lazy.flatMap(\.clips).first(where: { selected.contains($0.id) }) {
+                selectPrimary(next)
+            }
+        } else {
+            selected.insert(clip.id)
             selectPrimary(clip)
         }
         session.rememberClipSelection(selected, primary: session.selectedSceneLayerID)

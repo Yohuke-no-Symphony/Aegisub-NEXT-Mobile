@@ -34,7 +34,8 @@ internal sealed class WorkbenchForm
     internal Android.Graphics.Color Foreground => WorkbenchDesign.Color("formForeground", ui.Dark);
     internal Android.Graphics.Color Label => WorkbenchDesign.Color("formLabel", ui.Dark);
 
-    private float TextSize => WorkbenchDesign.Metric("formTextSize");
+    internal float TextSize => WorkbenchDesign.Metric("formTextSize");
+    internal int HorizontalInset => Metric("formHorizontalInset");
     private int Metric(string key) => ui.Unit(WorkbenchDesign.Metric(key));
 
     internal WorkbenchForm(WorkbenchUi ui, string title, string? key = null, string close = "关闭", Action? onClose = null,
@@ -139,26 +140,39 @@ internal sealed class WorkbenchForm
         parent.AddView(view, -1, -2);
     }
 
+    internal LinearLayout FieldRow()
+    {
+        var row = ui.Stack(true);
+        row.SetGravity(GravityFlags.CenterVertical);
+        row.SetPaddingRelative(HorizontalInset, 0, HorizontalInset, 0);
+        return row;
+    }
+
+    internal TextView FieldLabel(string text)
+    {
+        var label = ui.Label(text, TextSize);
+        label.SetTextColor(Foreground);
+        label.SetPadding(0, 0, 0, 0);
+        return label;
+    }
+
     internal TextView ActionRow(string label, Action action)
     {
         var button = ui.Button(label, action);
         button.TextSize = TextSize;
         button.Gravity = GravityFlags.Start | GravityFlags.CenterVertical;
         button.SetTextColor(ui.Accent);
-        button.SetPadding(Metric("formHorizontalInset"), ui.Unit(5), Metric("formHorizontalInset"), ui.Unit(5));
+        button.SetPaddingRelative(HorizontalInset, ui.Unit(5), HorizontalInset, ui.Unit(5));
         return button;
     }
 
     internal View LabeledAction(string label, Action action, string icon, bool navigation = false)
     {
-        var row = ui.Stack(true);
-        row.SetGravity(GravityFlags.CenterVertical);
-        row.SetPadding(Metric("formHorizontalInset"), 0, Metric("formHorizontalInset"), 0);
+        var row = FieldRow();
         var tint = navigation ? Label : ui.Accent;
         var image = ui.Icon(icon, tint, navigation ? 16 : 22);
-        var caption = ui.Label(ui.L(label), TextSize);
+        var caption = FieldLabel(ui.L(label));
         caption.SetTextColor(navigation ? Foreground : ui.Accent);
-        caption.SetPadding(0, 0, 0, 0);
         caption.ImportantForAccessibility = ImportantForAccessibility.No;
         if (navigation)
         {

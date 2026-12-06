@@ -1,3 +1,4 @@
+using Android.Text;
 using Android.Views;
 using Android.Widget;
 using System.Text.Json.Nodes;
@@ -55,7 +56,7 @@ internal sealed class ExportPanel(WorkbenchUi ui)
             var card = form.Section();
             card.AddView(types, new LinearLayout.LayoutParams(-1, ui.Unit(32))
             {
-                TopMargin = ui.Unit(15), BottomMargin = ui.Unit(14), LeftMargin = ui.Unit(20), RightMargin = ui.Unit(20)
+                TopMargin = ui.Unit(15), BottomMargin = ui.Unit(14), LeftMargin = form.HorizontalInset, RightMargin = form.HorizontalInset
             });
             if (video)
             {
@@ -117,7 +118,9 @@ internal sealed class ExportPanel(WorkbenchUi ui)
                 export.Visibility = ViewStates.Gone;
                 foreach (var message in messages)
                 {
-                    form.AddRow(diagnostics, ui.Label(message));
+                    var label = form.FieldLabel(message);
+                    label.SetPaddingRelative(form.HorizontalInset, ui.Unit(8), form.HorizontalInset, ui.Unit(8));
+                    form.AddRow(diagnostics, label);
                 }
                 form.AddRow(diagnostics, form.ActionRow("继续导出", () => { Clear(); Save(); }));
                 form.AddRow(diagnostics, form.ActionRow("取消", Clear));
@@ -145,9 +148,9 @@ internal sealed class ExportPanel(WorkbenchUi ui)
         void Video()
         {
             var source = form.Section("媒体");
-            form.AddRow(source, ui.Label(ui.L("源文件") + "  " + Host.State.Text("mediaDisplayName", ui.L("未连接"))));
-            form.AddRow(source, ui.Label(ui.L("容器") + "  MP4"));
-            form.AddRow(source, ui.Label(ui.L("编码") + "  H.264／AAC · SDR"));
+            AddMediaInfo(source, "源文件", Host.State.Text("mediaDisplayName", ui.L("未连接")));
+            AddMediaInfo(source, "容器", "MP4");
+            AddMediaInfo(source, "编码", "H.264／AAC · SDR");
             var output = form.Section("输出");
             var preset = presets.Length == 0 ? null : BurnInOptionsForm.AddPicker(ui, form, output, "压制预设",
                 new[] { "自定义" }.Concat(presets.Select(row => row.Text("name"))).ToArray());
@@ -158,9 +161,14 @@ internal sealed class ExportPanel(WorkbenchUi ui)
             foreach (var row in tracks)
             {
                 var id = row.Text("id");
-                var toggle = new Switch(ui.Activity) { Text = row.Text("name"), Checked = burned.Contains(id) };
-                toggle.SetTextColor(ui.Foreground);
-                toggle.SetPadding(ui.Unit(10), 0, ui.Unit(10), 0);
+                var toggle = new Switch(ui.Activity)
+                {
+                    Text = row.Text("name"),
+                    TextSize = form.TextSize,
+                    Checked = burned.Contains(id)
+                };
+                toggle.SetTextColor(form.Foreground);
+                toggle.SetPaddingRelative(form.HorizontalInset, 0, form.HorizontalInset, 0);
                 toggle.CheckedChange += (_, e) =>
                 {
                     if (e.IsChecked)
@@ -183,7 +191,8 @@ internal sealed class ExportPanel(WorkbenchUi ui)
                 }
             }), "export_video_start");
             var progress = new ProgressBar(ui.Activity, null, global::Android.Resource.Attribute.ProgressBarStyleHorizontal) { Max = 1000 };
-            var status = ui.Label("");
+            var status = form.FieldLabel("");
+            status.SetPaddingRelative(form.HorizontalInset, ui.Unit(8), form.HorizontalInset, ui.Unit(8));
             var active = form.ActionRow("取消压制", () =>
             {
                 if (VideoJob() is { } current)
@@ -235,6 +244,19 @@ internal sealed class ExportPanel(WorkbenchUi ui)
                 UpdateJob();
             };
             UpdateJob();
+        }
+
+        void AddMediaInfo(LinearLayout section, string label, string value)
+        {
+            var row = form.FieldRow();
+            row.AddView(form.FieldLabel(ui.L(label)), -2, -2);
+            var detail = form.FieldLabel(value);
+            detail.SetTextColor(form.Label);
+            detail.Gravity = GravityFlags.End | GravityFlags.CenterVertical;
+            detail.SetSingleLine(true);
+            detail.Ellipsize = TextUtils.TruncateAt.Middle;
+            row.AddView(detail, new LinearLayout.LayoutParams(0, -2, 1) { MarginStart = ui.Unit(12) });
+            form.AddRow(section, row);
         }
 
         JsonObject? VideoJob()

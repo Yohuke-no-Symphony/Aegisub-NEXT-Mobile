@@ -31,6 +31,8 @@ internal sealed partial class TimelineSurface : View
     private Color endColor;
     private readonly HashSet<string> collapsed = [];
     private double origin;
+    private string? clipToCenter;
+    private bool viewportNeedsLayout = true;
     private const double MINIMUM_SCALE = 1d / 60;
     private const double MAXIMUM_SCALE = 48_000;
     private double zoom = 45;
@@ -87,6 +89,8 @@ internal sealed partial class TimelineSurface : View
         origin = 0;
         verticalOffset = 0;
         zoom = 45;
+        clipToCenter = null;
+        viewportNeedsLayout = true;
         collapsed.Clear();
         classicStart = null;
         UpdateScaleLabel();
@@ -110,8 +114,7 @@ internal sealed partial class TimelineSurface : View
         {
             dragBoundaries = Boundaries(pressed.Text("id"));
         }
-        origin = Math.Clamp(origin, 0, MaximumOrigin);
-        verticalOffset = Math.Clamp(verticalOffset, 0, MaximumVertical);
+        viewportNeedsLayout = true;
         selectedColor = SettingColor("TimelineClips.SelectedClip", "#4568DCB8");
         inactiveColor = SettingColor("TimelineClips.InactiveClip", "#8490A033");
         startColor = SettingColor("TimelineClips.StartLine", "#75D4A4");
@@ -119,6 +122,66 @@ internal sealed partial class TimelineSurface : View
         RefreshGraph();
         accessibility.InvalidateRoot();
         Invalidate();
+    }
+
+    internal void ReturnToViewport(string? clipId)
+    {
+        clipToCenter = clipId;
+        viewportNeedsLayout = true;
+        DelayPlaybackFollow();
+    }
+
+    protected override void OnSizeChanged(int width, int height, int oldWidth, int oldHeight)
+    {
+        base.OnSizeChanged(width, height, oldWidth, oldHeight);
+        viewportNeedsLayout = true;
+    }
+
+    private void LayoutViewport()
+    {
+        if (!viewportNeedsLayout || Width <= Header || Height <= Ruler)
+        {
+            return;
+        }
+        viewportNeedsLayout = false;
+        var previousOrigin = origin;
+        var previousVerticalOffset = verticalOffset;
+        origin = Math.Clamp(origin, 0, MaximumOrigin);
+        verticalOffset = Math.Clamp(verticalOffset, 0, MaximumVertical);
+        if (clipToCenter is { } id)
+        {
+            clipToCenter = null;
+            CenterClip(id);
+            DelayPlaybackFollow();
+        }
+        if (origin != previousOrigin || verticalOffset != previousVerticalOffset)
+        {
+            RefreshGraph();
+            accessibility.InvalidateRoot();
+        }
+    }
+
+    private void CenterClip(string id)
+    {
+        for (var index = 0; index < tracks.Length; index++)
+        {
+            if (tracks[index].Rows("clips").FirstOrDefault(clip => clip.Text("id") == id) is not { } clip)
+            {
+                continue;
+            }
+            var midpoint = (clip["start"].Seconds() + clip["end"].Seconds()) / 2;
+            origin = Math.Clamp(midpoint - (Width - Header) / (2 * Scale), 0, MaximumOrigin);
+            var top = TrackY(index);
+            if (top < Ruler)
+            {
+                verticalOffset = Math.Clamp(verticalOffset + top - Ruler, 0, MaximumVertical);
+            }
+            else if (top + ClipHeight > Height)
+            {
+                verticalOffset = Math.Clamp(verticalOffset + top + ClipHeight - Height, 0, MaximumVertical);
+            }
+            return;
+        }
     }
 
     private Color SettingColor(string key, string fallback)
@@ -371,6 +434,7 @@ internal sealed partial class TimelineSurface : View
     protected override void OnDraw(Canvas canvas)
     {
         base.OnDraw(canvas);
+        LayoutViewport();
         canvas.DrawColor(Ui.Canvas);
         canvas.Save();
         canvas.ClipRect(Header, 0, Width, Height);
@@ -1223,6 +1287,10 @@ internal sealed partial class TimelineSurface : View
                 ["end"] = end.Write(),
                 ["isEnabled"] = false
             });
+            if (result.Flag("clipEditRejected"))
+            {
+                return;
+            }
         }
         else
         {
@@ -1233,16 +1301,12 @@ internal sealed partial class TimelineSurface : View
                 ["end"] = end.Write(),
                 ["text"] = ""
             });
+            if (result.Flag("clipEditRejected"))
+            {
+                return;
+            }
         }
         classicStart = null;
         UpdateClassicHint();
     }
 }
-            if (result.Flag("clipEditRejected"))
-            {
-                return;
-            }
-            if (result.Flag("clipEditRejected"))
-            {
-                return;
-            }

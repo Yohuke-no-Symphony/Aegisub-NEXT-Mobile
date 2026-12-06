@@ -31,6 +31,7 @@ internal sealed class WorkbenchScreen : IDisposable
     }
     private DockLayout dock;
     private string tab;
+    private string? subtitleToCenter;
     private string projectId = "";
     private bool compact;
     private bool horizontalTimelineTools;
@@ -178,10 +179,23 @@ internal sealed class WorkbenchScreen : IDisposable
         if (tab != value)
         {
             DismissPanelKeyboard();
+            if (value == "timeline")
+            {
+                timeline.ReturnToViewport(subtitleToCenter == SelectedLayer ? subtitleToCenter : null);
+                subtitleToCenter = null;
+            }
         }
         tab = value;
         preferences.Edit()!.PutString(prefix + "tab", tab)!.Apply();
         Render();
+    }
+
+    internal void CenterSelectedSubtitleOnReturn()
+    {
+        if (compact && tab == "subtitles")
+        {
+            subtitleToCenter = SelectedLayer;
+        }
     }
 
     internal void FlushSubtitleDrafts() => editors.FlushSubtitleDrafts();
@@ -288,6 +302,7 @@ internal sealed class WorkbenchScreen : IDisposable
             SelectedTrack = null;
             SelectedLayer = null;
             SelectedCue = null;
+            subtitleToCenter = null;
             maskLayer = null;
             MaskContour = null;
             MaskNode = null;

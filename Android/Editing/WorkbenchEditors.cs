@@ -265,6 +265,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
                 var remaining = SelectedSubtitles().FirstOrDefault();
                 screen.SelectedCue = remaining?["id"]?.ToString();
                 screen.SelectedLayer = remaining?["layerId"]?.ToString();
+                screen.CenterSelectedSubtitleOnReturn();
             }
             return;
         }
@@ -276,6 +277,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
         screen.SelectedLayer = layer;
         screen.SelectedTrack = screen.Track?.Text("id");
         screen.Selection.Add(layer);
+        screen.CenterSelectedSubtitleOnReturn();
         if (seek)
         {
             Host.Seek(cue["start"].Seconds());
@@ -367,6 +369,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
         screen.SelectedTrack = screen.Track?.Text("id");
         screen.Selection.Clear();
         screen.Selection.UnionWith(visible.Select(cue => cue.Text("layerId")));
+        screen.CenterSelectedSubtitleOnReturn();
         screen.RequestRender();
     }
 

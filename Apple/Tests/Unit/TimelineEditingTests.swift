@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import AegiNextMobile
 
@@ -38,6 +39,50 @@ final class TimelineEditingTests: XCTestCase {
         viewport.clamp(duration: 100, width: 820, contentHeight: 300, height: 380)
         XCTAssertEqual(viewport.vertical, 0)
         XCTAssertEqual(viewport.time(at: 302), anchor, accuracy: 0.000_01)
+    }
+
+    @MainActor
+    func testPhoneTimelineReopensAtItsPreviousViewportUnlessSubtitleSelectionNeedsCentering() throws {
+        let tabState = TimelineTabState()
+        tabState.viewport = TimelineViewportState(scale: 60, horizontal: 800, vertical: 38)
+        let clip = TimelineViewportContent.Clip(id: "selected", trackID: "5", startTime: .init(seconds: 30),
+                                                endTime: .init(seconds: 34), title: "字幕", scene: nil)
+        let rows = (0..<9).map { index in
+            TimelineViewportContent.Track(id: String(index), name: "轨道 \(index)", clips: index == 5 ? [clip] : [])
+        }
+        let palette = TimelineViewportContent.Palette(wave: "", start: "", end: "", selected: "", inactive: "",
+                                                     low: "", middle: "", high: "")
+        let content = TimelineViewportContent(revision: 1, tracks: rows, collapsed: [], selectedLayer: clip.id,
+                                              selectedTrack: clip.trackID, playhead: 65, seekGeneration: 2,
+                                              duration: 100, audioOffset: 0, audio: nil, palette: palette,
+                                              wave: false, spectrum: false, waveformGain: 1, spectrumBrightness: 1,
+                                              spectrumContrast: 1, snap: true, audioSnap: false,
+                                              follow: true, step: false, isPlaying: true, classic: false, classicStart: nil)
+
+        func reopenTimeline() throws -> TimelineViewportState {
+            let view = TimelineViewportView()
+            view.update(content, zoom: .init(), tabState: tabState)
+            view.frame = CGRect(x: 0, y: 0, width: 400, height: 165)
+            view.layoutIfNeeded()
+            return try XCTUnwrap(tabState.viewport)
+        }
+
+        let restored = try reopenTimeline()
+        XCTAssertEqual(restored.scale, 60)
+        XCTAssertEqual(restored.horizontal, 800)
+        XCTAssertEqual(restored.vertical, 38)
+
+        tabState.pendingSubtitleLayerID = clip.id
+        let centered = try reopenTimeline()
+        XCTAssertNil(tabState.pendingSubtitleLayerID)
+        XCTAssertEqual(centered.scale, 60)
+        XCTAssertEqual(centered.time(at: 168), 32, accuracy: 0.000_01)
+        XCTAssertEqual(centered.vertical, 66)
+
+        tabState.viewport = TimelineViewportState(scale: 60, horizontal: 600, vertical: 45)
+        let reopenedWithoutNewSelection = try reopenTimeline()
+        XCTAssertEqual(reopenedWithoutNewSelection.horizontal, 600)
+        XCTAssertEqual(reopenedWithoutNewSelection.vertical, 45)
     }
 
     func testTimelineMoveAndPostProcessingUndoIndependently() throws {

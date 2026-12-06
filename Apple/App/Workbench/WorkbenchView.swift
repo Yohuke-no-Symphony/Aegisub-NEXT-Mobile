@@ -19,6 +19,7 @@ struct WorkbenchView: View {
     private let design = WorkbenchDesign.shared
     @State private var layout = DockNode.standard
     @State private var phoneTab = WorkbenchPanel.timeline
+    @State private var phoneTimeline = TimelineTabState()
     @State private var namedLayouts: [DockPreset] = []
     @State private var sheet: WorkbenchSheet?
     @State private var importer = ImportAction.project
@@ -46,6 +47,7 @@ struct WorkbenchView: View {
             }
         }
         .overlay { if switchingProject { ProgressView().controlSize(.large) } }
+        .onChange(of: session.snapshot?.id) { phoneTimeline = TimelineTabState() }
     }
 
     private var workspace: some View {
@@ -59,7 +61,7 @@ struct WorkbenchView: View {
                 if compact {
                     phoneLayout(size: geometry.size)
                 } else {
-                    DockSurface(node: layout, root: $layout, content: panel)
+                    DockSurface(node: layout, root: $layout) { panel($0) }
                         .padding(design.metric("dockOuterInset"))
                 }
             }
@@ -368,7 +370,7 @@ struct WorkbenchView: View {
             PreviewPanel(session: session, compact: true, showImport: showImport)
                 .frame(height: previewHeight)
             Divider().overlay(WorkbenchTheme.separator)
-            panel(phoneTab)
+            panel(phoneTab, compact: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(design.metric("phonePanelInset"))
                 .background(WorkbenchTheme.panel)
@@ -404,11 +406,18 @@ struct WorkbenchView: View {
         }
     }
 
-    private func panel(_ entry: WorkbenchPanel) -> AnyView {
-        switch entry {
+    private func panel(_ entry: WorkbenchPanel, compact: Bool = false) -> AnyView {
+        let tabState = compact ? phoneTimeline : nil
+        let onSelectCue: ((SubtitleCue?) -> Void)? = tabState.map { state in
+            { cue in state.pendingSubtitleLayerID = cue?.layerId }
+        }
+        return switch entry {
         case .preview: AnyView(PreviewPanel(session: session, showImport: showImport))
-        case .timeline: AnyView(TimelinePanel(session: session))
-        case .subtitles: AnyView(SubtitlesPanel(session: session, keyboard: keyboard))
+        case .timeline:
+            AnyView(TimelinePanel(session: session, tabState: tabState)
+                .id(tabState.map { ObjectIdentifier($0) }))
+        case .subtitles:
+            AnyView(SubtitlesPanel(session: session, keyboard: keyboard, onSelectCue: onSelectCue))
         case .styles: AnyView(StylesPanel(session: session) { showImport(.styles) })
         case .effects: AnyView(EffectsPanel(session: session))
         case .assets: AnyView(ProjectAssetsPanel(session: session))

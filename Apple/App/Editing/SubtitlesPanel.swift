@@ -3,6 +3,7 @@ import SwiftUI
 struct SubtitlesPanel: View {
     let session: WorkbenchSession
     let keyboard: WorkbenchKeyboardInteraction
+    var onSelectCue: ((SubtitleCue?) -> Void)?
 
     @State private var askingTrackName = false
     @State private var trackName = ""
@@ -367,11 +368,16 @@ struct SubtitlesPanel: View {
                 session.select(cue: cue, track: track)
             }
             rememberSelectedRows()
-        } else if session.cueID != cue.id, commitFocused() {
-            editingRow = nil
-            requestedFocus = nil
-            session.clipTrackState.clearClipSelection()
-            session.select(cue: cue, track: track)
+            onSelectCue?(focusedCue)
+        } else {
+            if session.cueID != cue.id {
+                guard commitFocused() else { return }
+                editingRow = nil
+                requestedFocus = nil
+                session.clipTrackState.clearClipSelection()
+                session.select(cue: cue, track: track)
+            }
+            onSelectCue?(cue)
         }
         if editingRow == nil { clipFocusRequest &+= 1 }
     }
@@ -380,6 +386,7 @@ struct SubtitlesPanel: View {
         if multiSelect { select(cue, in: track); return }
         guard commitFocused() else { return }
         if session.cueID != cue.id { session.select(cue: cue, track: track) }
+        onSelectCue?(cue)
         editingRow = cue.id
         requestedFocus = cue.id
     }

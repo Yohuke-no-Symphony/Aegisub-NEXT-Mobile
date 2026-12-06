@@ -27,22 +27,27 @@ internal sealed class BurnInOptionsForm
         this.ui = ui;
         height = AddPicker(ui, form, section, "分辨率", ["跟随素材", "1080p", "720p", "480p"]);
         encoder = AddPicker(ui, form, section, "编码方式", ["自动编码", "硬件编码"]);
-        var bitrateRow = ui.Stack(true);
-        bitrateRow.AddView(ui.Label(ui.L("目标视频码率（Mbps）")), WorkbenchUi.Grow(true));
+        var bitrateLabel = ui.L("目标视频码率（Mbps）");
+        var bitrateRow = form.FieldRow();
+        bitrateRow.AddView(form.FieldLabel(bitrateLabel), WorkbenchUi.Grow(true));
         bitrate = new EditText(ui.Activity)
         {
-            Hint = ui.L("自动"), InputType = InputTypes.ClassNumber | InputTypes.NumberFlagDecimal,
-            ContentDescription = ui.L("目标视频码率（Mbps）"), Gravity = GravityFlags.End | GravityFlags.CenterVertical
+            Hint = ui.L("自动"),
+            TextSize = form.TextSize,
+            InputType = InputTypes.ClassNumber | InputTypes.NumberFlagDecimal,
+            ContentDescription = bitrateLabel,
+            Gravity = GravityFlags.End | GravityFlags.CenterVertical
         };
         bitrate.SetSingleLine(true);
-        bitrate.SetTextColor(ui.Foreground);
-        bitrateRow.AddView(bitrate, ui.Unit(112), -1);
+        bitrate.SetTextColor(form.Foreground);
+        bitrateRow.AddView(bitrate, new LinearLayout.LayoutParams(ui.Unit(112), -2) { MarginStart = ui.Unit(12) });
         form.AddRow(section, bitrateRow);
         quality = AddPicker(ui, form, section, "质量", ["小文件", "均衡", "高质量"]);
         qualityRow = (View)quality.Parent!;
-        warning = ui.Label(ui.L("视频码率须在 0.1 到 200 Mbps 之间。"), 13);
+        warning = form.FieldLabel(ui.L("视频码率须在 0.1 到 200 Mbps 之间。"));
         warning.SetTextColor(WorkbenchDesign.Color("warning", ui.Dark));
-        section.AddView(warning);
+        warning.SetPaddingRelative(form.HorizontalInset, ui.Unit(8), form.HorizontalInset, ui.Unit(8));
+        section.AddView(warning, -1, -2);
         Load(null);
         bitrate.TextChanged += (_, _) => Update();
         height.ItemSelected += (_, _) => Update();
@@ -100,12 +105,8 @@ internal sealed class BurnInOptionsForm
 
     internal static Spinner AddPicker(WorkbenchUi ui, WorkbenchForm form, LinearLayout parent, string label, IReadOnlyList<string> options)
     {
-        var row = ui.Stack(true);
-        row.SetGravity(GravityFlags.CenterVertical);
-        row.SetPadding(ui.Unit(20), 0, ui.Unit(20), 0);
-        var title = ui.Label(ui.L(label), WorkbenchDesign.Metric("formTextSize"));
-        title.SetTextColor(form.Foreground);
-        title.SetPadding(0, 0, 0, 0);
+        var row = form.FieldRow();
+        var title = form.FieldLabel(ui.L(label));
         row.AddView(title, new LinearLayout.LayoutParams(0, -2, 1));
         var picker = new Spinner(ui.Activity) { ContentDescription = ui.L(label) };
         SetOptions(ui, picker, options);
