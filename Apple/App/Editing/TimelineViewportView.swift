@@ -67,6 +67,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     var onEdit: ((TimelineViewportContent.Drag) -> Void)?
     var onMoveMarker: ((SceneTimelineMarker, String, MediaTimestamp) -> Void)?
     var onTrackMenu: ((String) -> [TimelineMenuAction])?
+    var onEmptyClipMenu: ((String, MediaTimestamp) -> [TimelineMenuAction])?
     var onClipMenu: ((TimelineViewportContent.Clip) -> [TimelineMenuAction])?
 
     private var content: TimelineViewportContent?
@@ -227,6 +228,9 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             actions = onClipMenu?(selected) ?? []
         } else if let track = row(at: location.y) {
             actions = onTrackMenu?(track.id) ?? []
+        } else if location.x >= labelWidth, let track = row(at: location.y, clipsOnly: true) {
+            let start = MediaTimestamp(seconds: max(0, timelineTime(at: location.x)))
+            actions = onEmptyClipMenu?(track.id, start) ?? []
         } else {
             actions = []
         }
@@ -542,12 +546,14 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         return clipHeight + markerHeight
     }
 
-    private func row(at y: CGFloat) -> TimelineViewportContent.Track? {
+    private func row(at y: CGFloat, clipsOnly: Bool = false) -> TimelineViewportContent.Track? {
         guard y >= rulerHeight else { return nil }
         var rowY = rulerHeight + audioHeight - viewport.vertical
         for row in content?.tracks ?? [] {
             let height = rowHeight(row)
-            if y >= rowY, y < rowY + height { return row }
+            if y >= rowY, y < rowY + height {
+                return !clipsOnly || y < rowY + clipHeight ? row : nil
+            }
             rowY += height
         }
         return nil

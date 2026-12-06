@@ -266,7 +266,7 @@ internal sealed partial class TimelineSurface : View
     private static bool HasMarkers(JsonObject track) => track.Rows("clips").Any(clip => clip.Rows("keyframes").Any());
     private float RowHeight(JsonObject track) => ClipHeight + (HasMarkers(track) && !collapsed.Contains(track.Text("id")) ? MarkerHeight : 0);
     private float TrackY(int index) => TrackTop + tracks.Take(Math.Max(0, index)).Sum(RowHeight) - verticalOffset;
-    private JsonObject? TrackAt(float y)
+    private JsonObject? TrackAt(float y, bool clipsOnly = false)
     {
         if (y < Ruler)
         {
@@ -278,7 +278,7 @@ internal sealed partial class TimelineSurface : View
             var next = rowPosition + RowHeight(track);
             if (rowPosition <= y && y < next)
             {
-                return track;
+                return !clipsOnly || y < rowPosition + ClipHeight ? track : null;
             }
             rowPosition = next;
         }
@@ -854,7 +854,9 @@ internal sealed partial class TimelineSurface : View
                         }
                         else if (TrackAt(downY) is { } track)
                         {
-                            screen.TrackMenu(track);
+                            var start = downX >= Header && TrackAt(downY, clipsOnly: true) != null
+                                ? EditingTimestamp.FromSeconds(ProjectTime(downX)) : (EditingTimestamp?)null;
+                            screen.TrackMenu(track, start);
                         }
                     });
                 }, ViewConfiguration.LongPressTimeout);
@@ -1187,8 +1189,10 @@ internal sealed partial class TimelineSurface : View
         {
             changeTiming["end"] = timing.End.Write();
         }
-        Ui.Command("updateLayerTiming", changeTiming);
-        screen.SelectedTrack = timing.Track;
+        if (!Ui.Command("updateLayerTiming", changeTiming).Flag("clipEditRejected"))
+        {
+            screen.SelectedTrack = timing.Track;
+        }
     }
 
     private void FinishSeek(EditingTimestamp time, bool classic)
@@ -1211,7 +1215,7 @@ internal sealed partial class TimelineSurface : View
         }
         if (screen.Cue is { } cue)
         {
-            Ui.Command("updateLayerTiming", new()
+            var result = Ui.Command("updateLayerTiming", new()
             {
                 ["id"] = cue.Text("layerId"),
                 ["trackId"] = screen.SelectedTrack,
@@ -1222,7 +1226,7 @@ internal sealed partial class TimelineSurface : View
         }
         else
         {
-            Ui.Command("appendCue", new()
+            var result = Ui.Command("appendCue", new()
             {
                 ["trackId"] = screen.SelectedTrack,
                 ["start"] = start.Write(),
@@ -1234,3 +1238,11 @@ internal sealed partial class TimelineSurface : View
         UpdateClassicHint();
     }
 }
+            if (result.Flag("clipEditRejected"))
+            {
+                return;
+            }
+            if (result.Flag("clipEditRejected"))
+            {
+                return;
+            }

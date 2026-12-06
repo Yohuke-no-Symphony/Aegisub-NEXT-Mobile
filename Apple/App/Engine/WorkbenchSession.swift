@@ -560,21 +560,26 @@ final class WorkbenchSession {
 
     func addCue(start: Double? = nil, end: Double? = nil, text: String = "") {
         let begin = max(0, start ?? projectTime)
-        addCue(start: MediaTimestamp(seconds: begin), end: MediaTimestamp(seconds: end ?? begin + 2), text: text)
+        addCue(start: MediaTimestamp(seconds: begin), end: end.map(MediaTimestamp.init(seconds:)), text: text)
     }
 
-    func addCue(start: MediaTimestamp, end: MediaTimestamp, text: String = "") {
+    @discardableResult
+    func addCue(start: MediaTimestamp, end: MediaTimestamp? = nil, text: String = "", trackID: String? = nil) -> Bool {
+        let target = trackID ?? track?.id ?? snapshot?.tracks.first?.id
         var command = EngineCommand(kind: "appendCue")
-        command.trackId = track?.id
+        command.trackId = target
         command.text = text
         command.start = start
         command.end = end
-        let previous = Set(track?.cues.map(\.id) ?? [])
-        if perform(command), let created = track?.cues.first(where: { !previous.contains($0.id) }) {
-            sceneLayerID = nil
-            sceneRangeID = nil
-            cueID = created.id
-        }
+        let previous = Set(snapshot?.tracks.first(where: { $0.id == target })?.cues.map(\.id) ?? [])
+        guard perform(command), let created = snapshot?.tracks.first(where: { $0.id == target })?.cues
+            .first(where: { !previous.contains($0.id) }) else { return false }
+        clipTrackState.clearClipSelection()
+        sceneLayerID = nil
+        sceneRangeID = nil
+        self.trackID = target
+        cueID = created.id
+        return true
     }
 
     func replaceText(_ text: String, cue: SubtitleCue) -> Bool {
@@ -878,7 +883,9 @@ final class WorkbenchSession {
     func performSceneRequest(_ command: some Encodable, persist: Bool = true) -> Bool {
         guard !isSavingProject else { return false }
         do {
-            refresh(try engine().apply(command))
+            let updated = try engine().apply(command)
+            guard updated.clipEditRejected != true else { return false }
+            refresh(updated)
             if persist {
                 hasRecovery = true
                 scheduleRecovery()

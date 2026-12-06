@@ -216,7 +216,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
             clipboardProject = value.Text("projectId");
             Changed?.Invoke();
         }
-        if (value["tracks"] is not null)
+        if (value["tracks"] is not null && !value.Flag("clipEditRejected"))
         {
             state = value;
             dirty = true;

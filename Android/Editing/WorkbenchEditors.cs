@@ -175,18 +175,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
 
     private void AddCue()
     {
-        CommitSubtitleDrafts();
-        var before = Host.State.Rows("tracks").SelectMany(track => track.Rows("cues")).Select(cue => cue.Text("id")).ToHashSet();
-        var from = Host.PositionSeconds;
-        Ui.Command("appendCue", new()
-        {
-            ["trackId"] = screen.Track?["id"]?.ToString(),
-            ["text"] = "",
-            ["start"] = EditingTimestamp.FromSeconds(from).Write(),
-            ["end"] = EditingTimestamp.FromSeconds(from + 2).Write()
-        });
-        var added = Host.State.Rows("tracks").SelectMany(track => track.Rows("cues")).FirstOrDefault(cue => !before.Contains(cue.Text("id")));
-        if (added != null)
+        if (AppendCue(screen.Track?["id"]?.ToString(), EditingTimestamp.FromSeconds(Host.PositionSeconds)) is { } added)
         {
             tagFilter = null;
             multi = false;
@@ -194,6 +183,23 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
             subtitleFocus = added.Text("id");
             screen.RequestRender();
         }
+    }
+
+    private JsonObject? AppendCue(string? trackId, EditingTimestamp start)
+    {
+        CommitSubtitleDrafts();
+        var target = trackId ?? Host.State.Rows("tracks").FirstOrDefault()?.Text("id");
+        var before = TrackCues().Select(cue => cue.Text("id")).ToHashSet();
+        var result = Ui.Command("appendCue", new()
+        {
+            ["trackId"] = target,
+            ["text"] = "",
+            ["start"] = start.Write()
+        });
+        return result.Flag("clipEditRejected") ? null : TrackCues().FirstOrDefault(cue => !before.Contains(cue.Text("id")));
+
+        IEnumerable<JsonObject> TrackCues() => Host.State.Rows("tracks")
+            .FirstOrDefault(track => track.Text("id") == target).Rows("cues");
     }
 
     private void SynchronizeEditingProject()
@@ -608,13 +614,13 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
         screen.RequestRender();
     }
 
-    internal void TrackMenu(JsonObject track)
+    internal void TrackMenu(JsonObject track, EditingTimestamp? creationTime = null)
     {
         var id = track.Text("id");
         var trackIds = Host.State.Rows("sceneTracks").Select(t => t.Text("id")).ToArray();
         var position = Array.IndexOf(trackIds, id);
         var visible = (Host.State["visibleTrackIds"] as JsonArray)?.Select(i => i!.ToString()).ToHashSet() ?? trackIds.ToHashSet();
-        EditingActionMenu.Show(Ui, track.Text("name"), [
+        List<(string Label, Action? Select)> choices = [
             ("轨道改名", () => Ui.Prompt("轨道名称", track.Text("name"), name => Ui.Command("renameTrack", new() { ["trackId"] = id, ["name"] = name }))),
             ("轨道上移", position > 0 ? () => Ui.Command("moveTrack", new() { ["trackId"] = id, ["index"] = position - 1 }) : null),
             ("轨道下移", position >= 0 && position + 1 < trackIds.Length ? () => Ui.Command("moveTrack", new() { ["trackId"] = id, ["index"] = position + 1 }) : null),
@@ -635,7 +641,23 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
                 screen.SelectedTrack = id;
                 SceneEditor.CreateShape(screen);
             })
-        ]);
+        ];
+        if (creationTime is { } start)
+        {
+            var projectId = Host.State.Text("id");
+            choices.Insert(0, ("创建字幕片段", () =>
+            {
+                if (Host.State.Text("id") == projectId && Host.State.Rows("tracks").Any(item => item.Text("id") == id) &&
+                    AppendCue(id, start) is { } added &&
+                    Host.State.Rows("sceneTracks").FirstOrDefault(item => item.Text("id") == id).Rows("clips")
+                        .FirstOrDefault(clip => clip.Text("id") == added.Text("layerId")) is { } clip)
+                {
+                    var seek = Host.Settings.At("TimelineAutoSeekEnabled")?.GetValue<bool>() ?? true;
+                    screen.Select(clip, seek);
+                }
+            }));
+        }
+        EditingActionMenu.Show(Ui, track.Text("name"), choices);
 
         void Delete()
         {

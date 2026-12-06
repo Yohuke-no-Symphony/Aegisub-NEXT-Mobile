@@ -16,4 +16,5 @@ struct ProjectSnapshot: Decodable {
     let effectPresets: [SubtitleEffectPreset]?
     let colorTags: [SubtitleColorTag]?
     let pastedClips: PastedClips?
+    let clipEditRejected: Bool?
 }

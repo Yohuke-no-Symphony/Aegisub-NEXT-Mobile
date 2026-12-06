@@ -107,6 +107,7 @@ struct TimelinePanel: View {
                 let cue = clip.subtitleId.flatMap { cues[$0] }
                 let title = cue.map { $0.text.isEmpty ? "空字幕" : $0.text } ?? clip.name
                 return TimelineViewportContent.Clip(id: clip.id, trackID: track.id, startTime: clip.start,
+        view.onEmptyClipMenu = emptyClipContextActions
                                                    endTime: clip.end, title: title, scene: clip)
             })
         } ?? subtitleTracks.map { track in
@@ -190,7 +191,7 @@ struct TimelinePanel: View {
         .hoverEffect(.highlight)
         .accessibilityLabel(label)
         .disabled(!enabled)
-        .modifier(ToolbarToolTipSource(label: label))
+        .modifier(ToolbarToolTipSource(label: label, tracksTouch: false))
     }
 
     private func toggle(_ label: LocalizedStringKey, icon: String, active: Bool, enabled: Bool = true, action: @escaping () -> Void) -> some View {
@@ -293,6 +294,18 @@ struct TimelinePanel: View {
             }
         } else {
             selected.insert(clip.id)
+    private func emptyClipContextActions(_ trackID: String, _ start: MediaTimestamp) -> [TimelineMenuAction] {
+        guard let track = session.trackManagementTarget(trackID) else { return [] }
+        let create = TimelineMenuAction(title: String(localized: "创建字幕片段"), symbol: "plus",
+                                        enabled: !session.isSavingProject) {
+            guard session.snapshot?.id == track.projectID,
+                  session.trackManagementTarget(trackID) != nil,
+                  session.addCue(start: start, trackID: trackID) else { return }
+            if autoSeek { session.seek(start.seconds) }
+        }
+        return [create] + trackContextActions(trackID)
+    }
+
             selectPrimary(clip)
         }
         session.rememberClipSelection(selected, primary: session.selectedSceneLayerID)
@@ -312,7 +325,7 @@ struct TimelinePanel: View {
                 return
             }
         } else {
-            session.addCue(start: begin, end: end)
+            guard session.addCue(start: begin, end: end) else { return }
         }
         classicStart = nil
     }

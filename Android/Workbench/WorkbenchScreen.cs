@@ -863,7 +863,7 @@ internal sealed class WorkbenchScreen : IDisposable
 
     internal bool HandleKey(KeyEvent key) => toolbar.Key(key);
     internal void ClipMenu(JsonObject clip) => editors.ClipMenu(clip);
-    internal void TrackMenu(JsonObject track) => editors.TrackMenu(track);
+    internal void TrackMenu(JsonObject track, EditingTimestamp? creationTime = null) => editors.TrackMenu(track, creationTime);
     internal void Timing() => editors.Timing();
     internal void ToggleSceneCanvas(string mode = "select")
     {

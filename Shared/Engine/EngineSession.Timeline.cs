@@ -25,10 +25,6 @@ internal sealed partial class EngineSession
                 editor.RemoveClips(SelectionIds(request));
                 handled = true;
                 break;
-            case "updateLayerTiming":
-                UpdateLayerTiming(request);
-                handled = true;
-                break;
             case "applyTimingPostProcessor":
                 ApplyTimelineTimingPostProcessor(request);
                 handled = true;
@@ -36,22 +32,62 @@ internal sealed partial class EngineSession
         }
     }
 
-    private void UpdateLayerTiming(JsonElement request)
+    private bool TryUpdateLayerTiming(JsonElement request)
     {
         var id = request.RequiredId("id");
+        var trackId = request.RequiredId("trackId");
+        var document = editor.Snapshot;
+        var layer = document.Layers.FirstOrDefault(clip => clip.Id == id)
+            ?? throw new KeyNotFoundException("片段不存在。");
         var move = request.OptionalBool("isEnabled") == true;
         var start = request.OptionalTime("start");
         var end = request.OptionalTime("end");
         if (move && start.HasValue != end.HasValue)
         {
-            var layer = editor.Snapshot.Layers.First(layer => layer.Id == id);
             var duration = layer.End - layer.Start;
             start ??= end - duration;
             end ??= start + duration;
         }
 
-        editor.MoveClip(id, request.RequiredId("trackId"), start ?? throw new InvalidDataException("Missing start."),
-            end ?? throw new InvalidDataException("Missing end."), TimelineEditMode.CROP, move);
+        var newStart = start ?? throw new InvalidDataException("Missing start.");
+        var newEnd = end ?? throw new InvalidDataException("Missing end.");
+        if (newStart < newEnd && (!move || newEnd - newStart == layer.End - layer.Start) &&
+            document.Layers.Any(other => other.TrackId == trackId && other.Id != id &&
+                newStart < other.End && other.Start < newEnd))
+        {
+            return false;
+        }
+
+        editor.MoveClip(id, trackId, newStart, newEnd, TimelineEditMode.CROP, move);
+        return true;
+    }
+
+    private bool TryAppendCue(JsonElement request)
+    {
+        var start = request.RequiredTime("start");
+        var end = request.OptionalTime("end") ?? start + new MediaTime(2);
+        var text = request.RequiredString("text");
+        var document = editor.Snapshot;
+        var trackId = request.OptionalId("trackId") ?? document.Tracks.FirstOrDefault()?.Id;
+        if (end > start && trackId is { } target)
+        {
+            var next = document.Layers.Where(clip => clip.TrackId == target && clip.End > start)
+                .MinBy(clip => clip.Start);
+            if (next is not null)
+            {
+                if (next.Start <= start)
+                {
+                    return false;
+                }
+                if (next.Start < end)
+                {
+                    end = next.Start;
+                }
+            }
+        }
+
+        editor.AddSubtitle(start, end, text, trackId);
+        return true;
     }
 
     private void ApplyTimelineTimingPostProcessor(JsonElement request)

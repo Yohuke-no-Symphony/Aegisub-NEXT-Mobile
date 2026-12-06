@@ -17,7 +17,8 @@ internal static partial class EngineSnapshot
 
     static partial void WriteSceneTracks(Utf8JsonWriter writer, ProjectDocument document);
 
-    internal static byte[] State(ProjectEditor editor, EffectLibrarySnapshot library, ClipPasteResult? pasted = null)
+    internal static byte[] State(ProjectEditor editor, EffectLibrarySnapshot library, ClipPasteResult? pasted = null,
+        bool clipEditRejected = false)
     {
         var document = editor.Snapshot;
         return Write(writer =>
@@ -30,6 +31,10 @@ internal static partial class EngineSnapshot
             WriteTime(writer, "frameRate", new(document.FrameRate.Numerator, document.FrameRate.Denominator));
             writer.WriteBoolean("canUndo", editor.CanUndo);
             writer.WriteBoolean("canRedo", editor.CanRedo);
+            if (clipEditRejected)
+            {
+                writer.WriteBoolean("clipEditRejected", true);
+            }
             if (pasted is not null)
             {
                 writer.WriteStartObject("pastedClips");

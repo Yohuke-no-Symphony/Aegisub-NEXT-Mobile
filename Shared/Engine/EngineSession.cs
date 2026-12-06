@@ -154,6 +154,8 @@ internal sealed partial class EngineSession : IDisposable
                 editor.SetSubtitleTiming(request.RequiredId("id"), request.RequiredTime("start"),
                     request.RequiredTime("end"), TimelineEditMode.CROP);
                 break;
+            case "updateLayerTiming":
+                return State(request, clipEditRejected: !TryUpdateLayerTiming(request));
             case "appendTrack":
                 editor.AddTrack(request.RequiredString("name"));
                 break;
@@ -168,9 +170,7 @@ internal sealed partial class EngineSession : IDisposable
             case "pasteClips":
                 return PasteMobileClips(request);
             case "appendCue":
-                editor.AddSubtitle(request.RequiredTime("start"), request.RequiredTime("end"), request.RequiredString("text"),
-                    request.OptionalId("trackId"));
-                break;
+                return State(request, clipEditRejected: !TryAppendCue(request));
             case "removeCue":
                 editor.RemoveSubtitle(request.RequiredId("id"));
                 break;
@@ -309,10 +309,10 @@ internal sealed partial class EngineSession : IDisposable
         return request.OptionalId("trackId") is { } single ? [single] : default;
     }
 
-    private byte[] State(JsonElement request)
+    private byte[] State(JsonElement request, bool clipEditRejected = false)
     {
         SetLibraryDirectory(request);
-        return EngineSnapshot.State(editor, ReadLibrary());
+        return EngineSnapshot.State(editor, ReadLibrary(), clipEditRejected: clipEditRejected);
     }
 
     private byte[] Frame(JsonElement request)

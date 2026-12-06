@@ -16,9 +16,15 @@ private struct ToolbarToolTip: PreferenceKey {
 
 struct ToolbarToolTipSource: ViewModifier {
     let label: LocalizedStringKey
+    private let tracksTouch: Bool
 
     @State private var hovered = false
     @GestureState private var touchLocation: CGPoint?
+
+    init(label: LocalizedStringKey, tracksTouch: Bool = true) {
+        self.label = label
+        self.tracksTouch = tracksTouch
+    }
 
     func body(content: Content) -> some View {
         content
@@ -26,7 +32,7 @@ struct ToolbarToolTipSource: ViewModifier {
             .onHover { hovered = $0 }
             .simultaneousGesture(SpatialEventGesture().updating($touchLocation) { events, location, _ in
                 location = events.first { $0.phase == .active }?.location
-            })
+            }, isEnabled: tracksTouch)
             .anchorPreference(key: ToolbarToolTip.self, value: .bounds) { bounds in
                 hovered || touchLocation != nil
                     ? ToolbarToolTip(label: label, bounds: bounds, touchLocation: touchLocation)
