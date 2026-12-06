@@ -179,6 +179,9 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             if let draggedClip = clipDrag?.clip ?? markerDrag?.clip {
                 dragSnapPoints = regularSnapPoints(next, excluding: draggedClip.id)
             }
+            if let draft = clipDrag {
+                clipDrag?.trimBoundary = next.trimBoundary(for: draft.clip, edge: draft.edge)
+            }
             accessibilityGeometryDirty = true
         }
         if prior?.collapsed != next.collapsed || prior?.wave != next.wave || prior?.spectrum != next.spectrum ||
@@ -288,7 +291,8 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
                 }
                 prepareSnap(excluding: clip.id)
                 clipDrag = .init(clip: clip, edge: hit.edge, time: time, trackID: clip.trackID,
-                                 startTime: clip.startTime, endTime: clip.endTime)
+                                 startTime: clip.startTime, endTime: clip.endTime,
+                                 trimBoundary: content?.trimBoundary(for: clip, edge: hit.edge))
             }
             fallthrough
         case .changed:
@@ -390,12 +394,14 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         let subtitle = original.scene == nil || original.scene?.subtitleId != nil
         switch draft.edge {
         case .start:
-            let placement = snapped(time, excluding: original.id, kind: subtitle ? .start : nil)
+            let placement = TimelineSnapPlacement.trim(at: time, boundary: draft.trimBoundary, startEdge: true,
+                                                       placement: snapped(time, excluding: original.id, kind: subtitle ? .start : nil))
                 .clamped(maximum: draft.end - minimumDuration, preserving: [original.startTime])
             draft.startTime = placement.anchor
             draft.snapTarget = placement.target
         case .end:
-            let placement = snapped(time, excluding: original.id, kind: subtitle ? .end : nil)
+            let placement = TimelineSnapPlacement.trim(at: time, boundary: draft.trimBoundary, startEdge: false,
+                                                       placement: snapped(time, excluding: original.id, kind: subtitle ? .end : nil))
                 .clamped(minimum: draft.start + minimumDuration, preserving: [original.endTime])
             draft.endTime = placement.anchor
             draft.snapTarget = placement.target
@@ -410,9 +416,8 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             draft.endTime = placement.anchorsEnd ? placement.anchor : nil
             draft.snapTarget = placement.target
             draft.trackID = row(at: point.y)?.id ?? draft.trackID
-        }
-        if draft.snapTarget != nil, let track = content?.tracks.first(where: { $0.id == draft.trackID }) {
-            if track.clips.contains(where: { $0.id != original.id && draft.overlaps($0) }) {
+            if draft.snapTarget != nil, let track = content?.tracks.first(where: { $0.id == draft.trackID }),
+               track.clips.contains(where: { $0.id != original.id && draft.overlaps($0) }) {
                 draft.snapTarget = nil
             }
         }

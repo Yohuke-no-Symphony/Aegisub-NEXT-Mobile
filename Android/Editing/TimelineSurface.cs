@@ -60,6 +60,7 @@ internal sealed partial class TimelineSurface : View
     private JsonObject? marker;
     private string? dragTrack;
     private string edge = "";
+    private EditingTimestamp? trimBoundary;
     private EditingTimestamp? classicStart;
     private long graphVersion;
     private WorkbenchUi Ui => screen.Ui;
@@ -113,6 +114,7 @@ internal sealed partial class TimelineSurface : View
         if (pressed != null)
         {
             dragBoundaries = Boundaries(pressed.Text("id"));
+            trimBoundary = FindTrimBoundary(pressed);
         }
         viewportNeedsLayout = true;
         selectedColor = SettingColor("TimelineClips.SelectedClip", "#4568DCB8");
@@ -900,6 +902,7 @@ internal sealed partial class TimelineSurface : View
                     dragBoundaries = Boundaries(pressed.Text("id"));
                     edge = ClipEdge(pressed, x);
                     dragTrack = pressed.Text("trackId");
+                    trimBoundary = FindTrimBoundary(pressed);
                 }
                 var eventTime = e.DownTime;
                 lastDownTime = eventTime;
@@ -994,6 +997,7 @@ internal sealed partial class TimelineSurface : View
                 pressed = null;
                 marker = null;
                 dragTrack = null;
+                trimBoundary = null;
                 moved = hadPinch = false;
                 Parent?.RequestDisallowInterceptTouchEvent(false);
                 break;
@@ -1087,6 +1091,42 @@ internal sealed partial class TimelineSurface : View
         return (target ?? Stepped(safe), target);
     }
 
+    private EditingTimestamp? FindTrimBoundary(JsonObject clip)
+    {
+        var trackId = clip.Text("trackId");
+        if (edge == "move" || tracks.FirstOrDefault(row => row.Text("id") == trackId)?["clips"] is not JsonArray clips)
+        {
+            return null;
+        }
+        var id = clip.Text("id");
+        var startEdge = edge == "start";
+        for (var index = 0; index < clips.Count; index++)
+        {
+            if (clips[index].Text("id") == id)
+            {
+                var neighbor = startEdge ? index - 1 : index + 1;
+                return neighbor >= 0 && neighbor < clips.Count
+                    ? EditingTimestamp.From(clips[neighbor]?[startEdge ? "end" : "start"])
+                    : null;
+            }
+        }
+        return null;
+    }
+
+    private (EditingTimestamp Time, EditingTimestamp? Target) SnappedTrim(double time, bool startEdge, bool subtitle)
+    {
+        if (trimBoundary is { } boundary && (startEdge ? time <= boundary.Seconds : time >= boundary.Seconds))
+        {
+            return (boundary, null);
+        }
+        var placement = Snapped(time, subtitle ? startEdge ? "start" : "end" : null, true);
+        if (trimBoundary is { } limit && (startEdge ? placement.Time.CompareTo(limit) < 0 : placement.Time.CompareTo(limit) > 0))
+        {
+            return (limit, null);
+        }
+        return placement;
+    }
+
     private (EditingTimestamp Start, EditingTimestamp End, bool AnchorsEnd, EditingTimestamp? Target, string Track)? TimingDrag(float x, float y)
     {
         if (pressed == null)
@@ -1107,7 +1147,7 @@ internal sealed partial class TimelineSurface : View
             "end" => TrimEnd(),
             _ => Move()
         };
-        if (target != null && tracks.FirstOrDefault(row => row.Text("id") == track) is { } targetTrack)
+        if (edge == "move" && target != null && tracks.FirstOrDefault(row => row.Text("id") == track) is { } targetTrack)
         {
             var pressedId = pressed.Text("id");
             if (targetTrack.Rows("clips").Any(clip => clip.Text("id") != pressedId
@@ -1121,14 +1161,14 @@ internal sealed partial class TimelineSurface : View
 
         (EditingTimestamp, EditingTimestamp, bool, EditingTimestamp?) TrimStart()
         {
-            var (anchor, snap) = Snapped(time, subtitle ? "start" : null, true);
+            var (anchor, snap) = SnappedTrim(time, startEdge: true, subtitle: subtitle);
             var maximum = originalEnd - minimum;
             return anchor.CompareTo(maximum) <= 0 ? (anchor, originalEnd, false, snap) : (maximum, originalEnd, false, null);
         }
 
         (EditingTimestamp, EditingTimestamp, bool, EditingTimestamp?) TrimEnd()
         {
-            var (anchor, snap) = Snapped(time, subtitle ? "end" : null, true);
+            var (anchor, snap) = SnappedTrim(time, startEdge: false, subtitle: subtitle);
             var lower = originalStart + minimum;
             return anchor.CompareTo(lower) >= 0 ? (originalStart, anchor, true, snap) : (originalStart, lower, true, null);
         }

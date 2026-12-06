@@ -29,6 +29,15 @@ struct TimelineViewportContent {
     var classic: Bool
     var classicStart: Double?
 
+    func trimBoundary(for clip: Clip, edge: Drag.Edge) -> MediaTimestamp? {
+        guard edge != .move, let clips = tracks.first(where: { $0.id == clip.trackID })?.clips,
+              let index = clips.firstIndex(where: { $0.id == clip.id }) else { return nil }
+        if edge == .start {
+            return index > clips.startIndex ? clips[index - 1].endTime : nil
+        }
+        return index + 1 < clips.endIndex ? clips[index + 1].startTime : nil
+    }
+
     struct Palette: Equatable {
         let wave: String
         let start: String
@@ -71,6 +80,7 @@ struct TimelineViewportContent {
         var startTime: MediaTimestamp?
         var endTime: MediaTimestamp?
         var snapTarget: Double?
+        var trimBoundary: MediaTimestamp?
 
         var start: Double { startTime?.seconds ?? (endTime?.seconds ?? clip.end) - (clip.end - clip.start) }
         var end: Double { endTime?.seconds ?? (startTime?.seconds ?? clip.start) + (clip.end - clip.start) }

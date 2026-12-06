@@ -12,6 +12,19 @@ struct TimelineSnapPlacement {
         return Self(anchor: limits.first { $0.seconds == limited } ?? MediaTimestamp(seconds: limited), isSnapped: false)
     }
 
+    static func trim(at time: Double, boundary: MediaTimestamp?, startEdge: Bool,
+                     placement: @autoclosure () -> Self) -> Self {
+        guard let boundary else { return placement() }
+        if startEdge ? time <= boundary.seconds : time >= boundary.seconds {
+            return Self(anchor: boundary, isSnapped: false)
+        }
+        let candidate = placement()
+        if startEdge ? candidate.anchor.precedes(boundary) : boundary.precedes(candidate.anchor) {
+            return Self(anchor: boundary, isSnapped: false)
+        }
+        return candidate
+    }
+
     static func move(start: Double, length: Double, startTarget: MediaTimestamp?, endTarget: MediaTimestamp?,
                      fallback: @autoclosure () -> Double) -> Self {
         if let endTarget {
