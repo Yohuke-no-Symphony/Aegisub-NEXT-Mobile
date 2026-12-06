@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1536"
+    android:viewportHeight="1536">
+  <group android:translateX="256" android:translateY="256"
+      android:pivotX="512" android:pivotY="512"
+      android:scaleX="0.98" android:scaleY="0.98">
+    <path
+        android:name="mascot"
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M260,491 C251,458 222,436 194,450 C179,458 176,451 178,432 C181,394 152,361 112,375 C103,378 90,380 92,371 C95,357 116,335 143,318 C173,299 220,281 237,308 C258,339 276,359 302,370 C327,310 354,272 402,234 C419,180 461,126 509,101 C530,89 552,110 576,177 C613,181 642,192 665,223 C695,211 727,202 748,204 C769,205 770,229 768,253 C766,298 754,342 738,382 C739,412 737,437 733,456 C776,477 808,497 835,523 C851,486 841,451 808,438 C792,432 788,426 795,416 C807,399 839,393 863,397 C918,405 941,449 937,508 C933,567 905,618 873,637 C868,670 855,707 829,730 L798,723 C809,656 803,614 768,599 L266,522 Z
+                          M407,397 C390,386 416,329 433,305 C446,285 469,291 466,313 C464,333 446,376 433,392 C426,401 416,403 407,397 Z
+                          M562,449 C544,441 566,385 585,359 C599,338 621,341 618,364 C616,386 600,427 587,444 C580,453 570,455 562,449 Z" />
+    <group android:name="subtitle_slate" android:pivotX="480" android:pivotY="695" android:rotation="8.5">
+      <path
+          android:fillColor="#FFFFFF"
+          android:fillType="evenOdd"
+          android:pathData="M206,530 H753 C795,530 813,556 813,595 V796 C813,838 788,862 750,862 H206 C165,862 140,838 140,796 V598 C140,556 165,530 206,530 Z
+                            M224,584 H702 A24,24 0,0 1,726 608 V616 A24,24 0,0 1,702 640 H224 A24,24 0,0 1,200 616 V608 A24,24 0,0 1,224 584 Z
+                            M224,664 H560 A24,24 0,0 1,584 688 V694 A24,24 0,0 1,560 718 H224 A24,24 0,0 1,200 694 V688 A24,24 0,0 1,224 664 Z
+                            M215,760 H492 V739 A13,13 0,0 1,518 739 V760 H733 A13,13 0,0 1,733 786 H518 V807 A13,13 0,0 1,492 807 V786 H215 A13,13 0,0 1,215 760 Z" />
+    </group>
+  </group>
+</vector>

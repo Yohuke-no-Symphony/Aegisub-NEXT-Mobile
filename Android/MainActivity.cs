@@ -33,10 +33,10 @@ public sealed class MainActivity : Activity
         SetTheme(Resources!.GetIdentifier(dark ? "WorkbenchDark" : "WorkbenchLight", "style", PackageName));
         base.OnCreate(savedInstanceState);
         host = new(this, savedInstanceState);
-        UpdateAppearance();
-        host.Changed += UpdateAppearance;
         screen = new(this, host);
         SetContentView(screen.Root);
+        UpdateAppearance();
+        host.Changed += UpdateAppearance;
         screen.Render();
         if (savedInstanceState?.GetString("workbench.settingsPage") is { } settingsPage)
         {

@@ -92,6 +92,7 @@ def main():
         return
     properties = ET.parse(PROJECT).getroot()
     bundle_id = properties.findtext(".//ApplicationId")
+    min_api = properties.findtext(".//SupportedOSPlatformVersion")
     default_path = Path.home() / "Library/Application Support/AegiNext/Signing/android-release.jks"
     create = args.create_keystore is not None
     if not interactive:
@@ -185,7 +186,7 @@ def main():
         package = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", manifest, re.MULTILINE)
         if not package or package.groups() != (bundle_id, args.build, args.version):
             raise ReleaseError("APK 标识或版本与请求不符。")
-        if "sdkVersion:'29'" not in manifest or "targetSdkVersion:'36'" not in manifest or "application-debuggable" in manifest:
+        if f"sdkVersion:'{min_api}'" not in manifest or "targetSdkVersion:'36'" not in manifest or "application-debuggable" in manifest:
             raise ReleaseError("APK 的最低 API、目标 API 或 Release 调试标志不符合约定。")
         tree = output([build_tools / "aapt2", "dump", "xmltree", apk, "--file", "AndroidManifest.xml"])
         services = re.findall(r"(?m)^\s*E: service [^\n]*\n((?:[ \t]+A:[^\n]*\n)+)", tree)
@@ -211,7 +212,7 @@ def main():
             f"{provenance}\nMobileCommit={mobile_commit}\nMobileSourceStatus={'modified' if modified else 'clean'}\n"
             f"OpenH264={avc['version']}\nOpenH264Commit={avc['commit']}\nOpenH264LibrarySHA256={avc['librarySHA256']}\n"
             f"ApplicationId={bundle_id}\nVersion={args.version}\nBuild={args.build}\nABI=arm64-v8a\n"
-            f"MinAPI=29\nTargetAPI=36\nSigningKeyStore={path}\nSigningKeyAlias={args.alias}\nCertificateSHA256={fingerprint}\nAPK_SHA256={checksum}\n")
+            f"MinAPI={min_api}\nTargetAPI=36\nSigningKeyStore={path}\nSigningKeyAlias={args.alias}\nCertificateSHA256={fingerprint}\nAPK_SHA256={checksum}\n")
         delivery.rename(final)
     print(f"已签名并验证：{final / 'AegiNextMobile.apk'}\n证书 SHA-256：{fingerprint}", flush=True)
     if args.install:
