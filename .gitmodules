@@ -1,3 +1,3 @@
 [submodule "AegiNext"]
-	path = Vendor/AegiNext
+	path = Shared/Vendor/AegiNext
 	url = https://github.com/Yohuke-no-Symphony/Aegisub-NEXT.git

@@ -82,3 +82,9 @@ playground.xcworkspace
 /Artifacts/
 /NativeCore/bin/
 /NativeCore/obj/
+/Apple/Artifacts/
+/Android/Artifacts/
+**/bin/
+**/obj/
+*.keystore
+*.jks

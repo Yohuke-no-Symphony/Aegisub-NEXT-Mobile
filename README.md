@@ -1,36 +1,60 @@
 # AegiNext Mobile
 
-AegiNext 的 iPadOS／iOS 离线字幕工作台。支持 iOS 和 iPadOS 26.0 及以上版本。iPad 提供可调整的工作区，iPhone 在上方保留预览，下方按功能标签切换。
+AegiNext 的离线字幕工作台，支持 iOS／iPadOS 26 及以上和 Android 10 及以上的 ARM64 手机、平板。手机在预览下方切换功能标签，平板支持可调分隔和停靠面板。
 
-界面设计基准位于 `web-prototype/index.html`。原生 App 通过 SwiftUI、UIKit 和 AVFoundation 接入设备能力。C# 共享源码由 `Vendor/AegiNext` 子模块锁定。桥接工程和头文件位于 `NativeCore/`。NativeCore 编译共享的 Core、Application、SubtitleFormats 和 Rendering。移动端构建与运行均无需桌面 App 或 Avalonia。
+`Apple/` 包含 SwiftUI、UIKit、AVFoundation 和 iOS NativeAOT 桥接工程。安卓原生 C# 客户端位于 `Android/`，使用 Android 文档授权、原生媒体编解码与前台媒体处理服务。`Shared/` 存放双端托管引擎、锁定的桌面核心子模块、离线模型构建、图标、英文词表、默认设置、测试夹具和工作台设计原型。
 
 ## 开发环境
 
-安装 Xcode 27.2 与 .NET SDK 10.0.404。默认用 Apple Silicon 构建。选用其他 Xcode 安装时设置 `DEVELOPER_DIR`。
+两端使用 .NET SDK 10.0.404。Apple 构建使用 Xcode 27.2。Android 构建使用 .NET Android workload、JDK 17、Android SDK 36、Build Tools 36 和支持 ARM64 的 Android NDK。使用安装了 Android workload 的 SDK 运行以下命令。
 
 ```bash
-git submodule update --init Vendor/AegiNext
-./Distribution/build.sh
-./Distribution/build.sh --test unit
-./Distribution/build.sh --test ui --destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.0'
+git submodule update --init Shared/Vendor/AegiNext
+./Apple/Distribution/build.sh
+./Apple/Distribution/build.sh --test unit
+./Apple/Distribution/build.sh --test ui --destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.0'
+
+dotnet workload install android
+dotnet build Android/AegiNext.Mobile.Android.csproj
 ```
 
-模拟器构建默认跳过签名。测试运行结果保存在 `build/TestResults/`。按 `xcrun simctl list devices available` 选择已安装的型号与系统。使用共享 Scheme `AegiNextMobile` 在 Xcode 中开发前，先执行 `./Distribution/build-core.sh --configuration Debug`，然后打开 `AegiNextMobile.xcodeproj`。
+在 Xcode 中开发前，运行 `./Apple/Distribution/build-core.sh --configuration Debug`，然后打开 `Apple/AegiNextMobile.xcodeproj`。Apple 测试结果位于 `Apple/build/TestResults/`。发布构建将 Git 锁定的桌面核心导出至隔离目录。开发联调可通过 Apple 脚本的 `--core-source` 指定桌面源码。
 
-核心构建把锁定提交导出到构建目录，并分别发布设备和模拟器产物。使用桌面工作目录联调时可显式指定 `--core-source`。正式归档从锁定源码重建。
+两端随包分发 Koumori `2026.10.25.14` 模型及许可。构建脚本从子模块的 `Models/koumori` 或相邻训练仓库的 `aegi-next-koumori/artifacts/model` 读取八个文件，也可通过 `AEGINEXT_KOUMORI_MODEL_DIR` 指定目录。模型按固定清单校验 SHA-256。
 
-构建需要完整的 Koumori `2026.10.25.14` 模型目录。可设置 `AEGINEXT_KOUMORI_MODEL_DIR` 指向八个模型文件所在目录。默认先读取锁定桌面源码的 `Models/koumori`，也支持相邻训练仓库的 `aegi-next-koumori/artifacts/model`。脚本校验固定清单和各文件的 SHA-256，将模型、Whisper 许可及 ONNX Runtime 第三方声明一并封装。
+## 发布与签名
 
-## 真机与归档
+在终端运行 `./release-ios.sh` 或 `./release-android.sh` 可以交互选择发布选项。已通过参数提供的选项会直接使用，交互菜单只补齐缺项。两个脚本都支持 `--help` 和 `--non-interactive`。应用版本使用三段数字，构建号使用正整数。脚本按平台分别建议下一个构建号。
 
-从 `xcrun devicectl list devices` 获取已配对设备的标识，并使用自己的签名团队和 App 标识。
+### iOS
+
+`--action install` 使用开发签名导出并安装至指定设备，`export` 导出本地 IPA，`upload` 通过 Xcode 上传到 App Store Connect。自动签名使用已有的 Xcode 配置，允许联网更新描述文件时添加 `--allow-provisioning-updates`。手动签名可传证书名称或 SHA-1，以及描述文件名称或 UUID。上传可用已登录的 Xcode 账号或 `--asc-key-path`、`--asc-key-id`、`--asc-issuer-id`，Xcode 返回结果保存到归档目录的 `upload-result.json`。
 
 ```bash
-./Distribution/build.sh --install --device DEVICE_ID --team TEAM_ID --bundle-id BUNDLE_ID
-./release.sh --version 0.1.0 --build 1 --team TEAM_ID --bundle-id BUNDLE_ID --ipa debugging
+./release-ios.sh --list-devices
+./release-ios.sh --action install --version 0.1.0
+./release-ios.sh --non-interactive --action export --version 0.1.0 --build 10 --team TEAM_ID --auto-sign --ipa release-testing
+./release-ios.sh --non-interactive --action install --archive Apple/Artifacts/0.1.0/10/AegiNextMobile.xcarchive --auto-sign --device DEVICE_ID
+./release-ios.sh --non-interactive --action export --version 0.1.0 --build 11 --team TEAM_ID --signing manual --certificate "$CERTIFICATE_SHA1" --profile PROFILE_UUID --ipa release-testing
+./release-ios.sh --non-interactive --action upload --version 0.1.0 --build 12 --team TEAM_ID --auto-sign
 ```
 
-本地 Release 归档输出到 `Artifacts/0.1.0/1/`。要导出适用于注册设备的发行测试包，可使用 `--ipa release-testing`。需要 Xcode 联网更新签名配置时，显式添加 `--allow-provisioning-updates`。
+`Apple/Artifacts/<版本>/<构建号>/` 保存归档、调试符号和构建记录。归档会在导出、上传或真机安装之前保存。分发失败可使用同一 `--archive` 重试。旧入口 `./release.sh --version ... --build ... --team ... --bundle-id ... [--ipa debugging]` 继续支持，历史归档亦可向 `release-ios.sh` 显式传入路径。
+
+### Android
+
+使用仓库锁定的 .NET SDK 和 Android workload、JDK 17 与 Android SDK 36。可通过 `DOTNET_ROOT`、`JAVA_HOME` 和 `ANDROID_HOME` 指定工具位置。Release APK 支持 Android 10（API 29）及以上 ARM64 设备，目标 API 为 36。
+
+```bash
+./release-android.sh --non-interactive --version 0.1.0 --build 1 --create-keystore "$HOME/Library/Application Support/AegiNext/Signing/android-release.jks" --key-alias aeginext
+./release-android.sh --non-interactive --version 0.1.0 --build 2 --keystore "$HOME/Library/Application Support/AegiNext/Signing/android-release.jks" --key-alias aeginext
+```
+
+Android 会使用 NDK 从固定的 Cisco OpenH264 2.7.0 源码编译备用 H.264 编码器。自动模式在系统视频编码器报错时使用它；硬件模式仅接受硬件编码。首次构建下载并校验源码，以后复用本地缓存。离线构建可通过 `AEGINEXT_OPENH264_ARCHIVE` 指向官方提交 `1bca62311e447fd9c39fc93de2c4b96cd5ce971c` 的源码 tar.gz，`ANDROID_NDK_HOME` 可指定工具链。[OpenH264 2.7.0 上游源码](https://github.com/cisco/openh264/tree/1bca62311e447fd9c39fc93de2c4b96cd5ce971c)
+
+首次创建会生成长期自签名证书，随机密码存入 macOS 登录钥匙串，服务名为 `org.aeginext.mobile.android.release`，库密码账号为密钥库的绝对路径，兼容旧版的「绝对路径#别名」。后续发布应指定同一个密钥库和别名以支持覆盖升级。请自行备份密钥库及对应凭据。使用现有密钥库或 CI 时，可传 `--store-pass env:变量名`、`file:文件路径` 或 `keychain:服务名`；别名密码不同则增加 `--key-pass`。新建密钥库保存在仓库外。
+
+成功后在 `Android/Artifacts/<版本>/<构建号>/` 获取 `AegiNextMobile.apk`、`SHA256SUMS` 和包含证书指纹的 `build-info.txt`。脚本核验签名、包标识、版本、架构、16 KB 对齐和包内离线模型。附带 `--install --device SERIAL` 可在校验后安装，设备列表可用 `--list-devices` 查看。
 
 ## 工作台与本机验收
 

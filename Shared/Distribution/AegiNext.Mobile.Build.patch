@@ -1,0 +1,9 @@
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -16,6 +16,5 @@
+     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+     <RuntimeIdentifier Condition="'$(AegiNextRuntimeIdentifier)' != ''">$(AegiNextRuntimeIdentifier)</RuntimeIdentifier>
+     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Windows'))">win-x64</RuntimeIdentifier>
+-    <BaseIntermediateOutputPath Condition="'$(RuntimeIdentifier)' != ''">obj/$(RuntimeIdentifier)/</BaseIntermediateOutputPath>
+     <DefaultItemExcludes>$(DefaultItemExcludes);**/obj/**;**/bin/**</DefaultItemExcludes>
+   </PropertyGroup>

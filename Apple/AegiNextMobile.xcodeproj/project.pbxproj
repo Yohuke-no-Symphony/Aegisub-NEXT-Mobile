@@ -1,0 +1,482 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A60100000000000000000010 /* AegiNextEngine.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A6010000000000000000000C /* AegiNextEngine.xcframework */; };
+		A60100000000000000000011 /* AegiNextEngine.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A6010000000000000000000C /* AegiNextEngine.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A6010000000000000000002C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A60100000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A60100000000000000000003;
+			remoteInfo = AegiNextMobile;
+		};
+		A6010000000000000000002D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A60100000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A60100000000000000000003;
+			remoteInfo = AegiNextMobile;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A60100000000000000000023 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				A60100000000000000000011 /* AegiNextEngine.xcframework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		A6010000000000000000000B /* Config/Mobile.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Mobile.xcconfig; sourceTree = "<group>"; };
+		A6010000000000000000000C /* AegiNextEngine.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = AegiNextEngine.xcframework; sourceTree = AEGINEXT_NATIVE_DIR; };
+		A6010000000000000000000D /* AegiNextMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AegiNextMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A6010000000000000000000E /* AegiNextMobileTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AegiNextMobileTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A6010000000000000000000F /* AegiNextMobileUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AegiNextMobileUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		A60100000000000000000008 /* App */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = App;
+			sourceTree = "<group>";
+		};
+		A60100000000000000000009 /* Tests/Unit */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Tests/Unit;
+			sourceTree = "<group>";
+		};
+		A6010000000000000000000A /* Tests/UI */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Tests/UI;
+			sourceTree = "<group>";
+		};
+		A60100000000000000000031 /* Shared test fixtures */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ../Shared/Tests/Fixtures; sourceTree = "<group>"; };
+		A60100000000000000000032 /* Shared resources */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ../Shared/Resources; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A60100000000000000000021 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A60100000000000000000010 /* AegiNextEngine.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A60100000000000000000025 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A60100000000000000000028 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A60100000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				A60100000000000000000008 /* App */,
+				A60100000000000000000032 /* Shared resources */,
+				A60100000000000000000009 /* Tests/Unit */,
+				A60100000000000000000031 /* Shared test fixtures */,
+				A6010000000000000000000A /* Tests/UI */,
+				A6010000000000000000000B /* Config/Mobile.xcconfig */,
+				A6010000000000000000000C /* AegiNextEngine.xcframework */,
+				A60100000000000000000007 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A60100000000000000000007 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A6010000000000000000000D /* AegiNextMobile.app */,
+				A6010000000000000000000E /* AegiNextMobileTests.xctest */,
+				A6010000000000000000000F /* AegiNextMobileUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A60100000000000000000003 /* AegiNextMobile */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A60100000000000000000016 /* Build configuration list for PBXNativeTarget "AegiNextMobile" */;
+			buildPhases = (
+				A60100000000000000000020 /* Sources */,
+				A60100000000000000000021 /* Frameworks */,
+				A60100000000000000000022 /* Resources */,
+				A60100000000000000000023 /* Embed Frameworks */,
+				A6010000000000000000002E /* Embed Engine Assets */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A60100000000000000000008 /* App */,
+				A60100000000000000000032 /* Shared resources */,
+			);
+			name = AegiNextMobile;
+			productName = AegiNextMobile;
+			productReference = A6010000000000000000000D /* AegiNextMobile.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A60100000000000000000004 /* AegiNextMobileTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A60100000000000000000017 /* Build configuration list for PBXNativeTarget "AegiNextMobileTests" */;
+			buildPhases = (
+				A60100000000000000000024 /* Sources */,
+				A60100000000000000000025 /* Frameworks */,
+				A60100000000000000000026 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A60100000000000000000029 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A60100000000000000000009 /* Tests/Unit */,
+				A60100000000000000000031 /* Shared test fixtures */,
+			);
+			name = AegiNextMobileTests;
+			productName = AegiNextMobileTests;
+			productReference = A6010000000000000000000E /* AegiNextMobileTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		A60100000000000000000005 /* AegiNextMobileUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A60100000000000000000018 /* Build configuration list for PBXNativeTarget "AegiNextMobileUITests" */;
+			buildPhases = (
+				A60100000000000000000027 /* Sources */,
+				A60100000000000000000028 /* Frameworks */,
+				A6010000000000000000002B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A6010000000000000000002A /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A6010000000000000000000A /* Tests/UI */,
+			);
+			name = AegiNextMobileUITests;
+			productName = AegiNextMobileUITests;
+			productReference = A6010000000000000000000F /* AegiNextMobileUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A60100000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					A60100000000000000000003 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					A60100000000000000000004 = {
+						CreatedOnToolsVersion = 27.2;
+						TestTargetID = A60100000000000000000003;
+					};
+					A60100000000000000000005 = {
+						CreatedOnToolsVersion = 27.2;
+						TestTargetID = A60100000000000000000003;
+					};
+				};
+			};
+			buildConfigurationList = A60100000000000000000015 /* Build configuration list for PBXProject "AegiNextMobile" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				"zh-Hans",
+				Base,
+			);
+			mainGroup = A60100000000000000000002;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = A60100000000000000000007 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A60100000000000000000003 /* AegiNextMobile */,
+				A60100000000000000000004 /* AegiNextMobileTests */,
+				A60100000000000000000005 /* AegiNextMobileUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A60100000000000000000022 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A60100000000000000000026 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A6010000000000000000002B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A6010000000000000000002E /* Embed Engine Assets */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Embed Engine Assets";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "\"$SRCROOT/Distribution/embed-renderer.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A60100000000000000000020 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A60100000000000000000024 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A60100000000000000000027 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A60100000000000000000029 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A60100000000000000000003 /* AegiNextMobile */;
+			targetProxy = A6010000000000000000002C /* PBXContainerItemProxy */;
+		};
+		A6010000000000000000002A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A60100000000000000000003 /* AegiNextMobile */;
+			targetProxy = A6010000000000000000002D /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		A60100000000000000000033 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"ARCHS[sdk=iphonesimulator*]" = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A60100000000000000000034 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"ARCHS[sdk=iphonesimulator*]" = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_TESTABILITY = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A60100000000000000000035 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A6010000000000000000000B /* Config/Mobile.xcconfig */;
+			buildSettings = {
+				DEVELOPMENT_TEAM = QH57HVVUA9;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+			};
+			name = Debug;
+		};
+		A60100000000000000000036 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A6010000000000000000000B /* Config/Mobile.xcconfig */;
+			buildSettings = {
+				DEVELOPMENT_TEAM = QH57HVVUA9;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+			};
+			name = Release;
+		};
+		A60100000000000000000037 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				AEGINEXT_NATIVE_DIR = "$(SRCROOT)/build/NativeCore/$(CONFIGURATION)";
+				"AEGINEXT_NATIVE_SLICE[sdk=iphoneos*]" = "ios-arm64";
+				"AEGINEXT_NATIVE_SLICE[sdk=iphonesimulator*]" = "ios-arm64-simulator";
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				DEVELOPMENT_TEAM = QH57HVVUA9;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(AEGINEXT_NATIVE_DIR)/AegiNextEngine.xcframework/$(AEGINEXT_NATIVE_SLICE)",
+				);
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.yosymph.aeginext.mobile.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AegiNextMobile.app/AegiNextMobile";
+			};
+			name = Debug;
+		};
+		A60100000000000000000038 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				AEGINEXT_NATIVE_DIR = "$(SRCROOT)/build/NativeCore/$(CONFIGURATION)";
+				"AEGINEXT_NATIVE_SLICE[sdk=iphoneos*]" = "ios-arm64";
+				"AEGINEXT_NATIVE_SLICE[sdk=iphonesimulator*]" = "ios-arm64-simulator";
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				DEVELOPMENT_TEAM = QH57HVVUA9;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(AEGINEXT_NATIVE_DIR)/AegiNextEngine.xcframework/$(AEGINEXT_NATIVE_SLICE)",
+				);
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.yosymph.aeginext.mobile.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AegiNextMobile.app/AegiNextMobile";
+			};
+			name = Release;
+		};
+		A60100000000000000000039 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEVELOPMENT_TEAM = QH57HVVUA9;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yosymph.aeginext.mobile.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = AegiNextMobile;
+			};
+			name = Debug;
+		};
+		A6010000000000000000003A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEVELOPMENT_TEAM = QH57HVVUA9;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yosymph.aeginext.mobile.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = AegiNextMobile;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A60100000000000000000015 /* Build configuration list for PBXProject "AegiNextMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A60100000000000000000033 /* Debug */,
+				A60100000000000000000034 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A60100000000000000000016 /* Build configuration list for PBXNativeTarget "AegiNextMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A60100000000000000000035 /* Debug */,
+				A60100000000000000000036 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A60100000000000000000017 /* Build configuration list for PBXNativeTarget "AegiNextMobileTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A60100000000000000000037 /* Debug */,
+				A60100000000000000000038 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A60100000000000000000018 /* Build configuration list for PBXNativeTarget "AegiNextMobileUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A60100000000000000000039 /* Debug */,
+				A6010000000000000000003A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A60100000000000000000001 /* Project object */;
+}

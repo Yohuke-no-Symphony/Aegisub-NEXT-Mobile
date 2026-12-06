@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android36.0</TargetFramework>
+    <SupportedOSPlatformVersion>29</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>AegiNext.Mobile.AndroidApp</RootNamespace>
+    <ApplicationId>com.yosymph.aeginext.mobile</ApplicationId>
+    <ApplicationTitle>AegiNext</ApplicationTitle>
+    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+    <RuntimeIdentifier>android-arm64</RuntimeIdentifier>
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+    <AndroidManifest>Properties/AndroidManifest.xml</AndroidManifest>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefaultItemExcludes>$(DefaultItemExcludes);build/**;Artifacts/**</DefaultItemExcludes>
+    <AegiNextAndroidInputs Condition="'$(AegiNextAndroidInputs)' == ''">$(MSBuildThisFileDirectory)build/inputs</AegiNextAndroidInputs>
+  </PropertyGroup>
+  <ItemGroup>
+    <AndroidNativeLibrary Include="$(MSBuildThisFileDirectory)build/openh264/arm64-v8a/libaeginext_avc.so" Abi="arm64-v8a" />
+    <AndroidAsset Include="Media/Native/Notices/OpenH264-LICENSE.txt" Link="Assets/Notices/OpenH264-LICENSE.txt" />
+    <PackageReference Include="Xamarin.AndroidX.Media3.Transformer" Version="1.9.2.1" />
+    <ProjectReference Include="../Shared/Engine/AegiNext.Mobile.Engine.csproj" />
+    <AndroidAsset Include="../Shared/Resources/DefaultDesktop.aegisettings" Link="Assets/DefaultDesktop.aegisettings" />
+    <EmbeddedResource Include="../Shared/Resources/en.lproj/Localizable.strings" LogicalName="AegiNext.Mobile.en.strings" />
+    <AndroidResource Include="../Shared/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" Link="Resources/drawable-nodpi/aeginext.png" />
+    <AndroidAsset Include="$(AegiNextAndroidInputs)/Koumori/manifest.json;$(AegiNextAndroidInputs)/Koumori/frontend.json;$(AegiNextAndroidInputs)/Koumori/decoder.json;$(AegiNextAndroidInputs)/Koumori/model.onnx;$(AegiNextAndroidInputs)/Koumori/snap-model.onnx;$(AegiNextAndroidInputs)/Koumori/encoder.onnx;$(AegiNextAndroidInputs)/Koumori/encoder-frontend.json;$(AegiNextAndroidInputs)/Koumori/WHISPER-LICENSE.txt" Link="Assets/Koumori/%(Filename)%(Extension)" />
+    <AndroidAsset Include="$(AegiNextAndroidInputs)/KoumoriNotices/ONNXRuntime-LICENSE.txt;$(AegiNextAndroidInputs)/KoumoriNotices/ONNXRuntime-ThirdPartyNotices.txt" Link="Assets/KoumoriNotices/%(Filename)%(Extension)" />
+    <Compile Remove="build/**;Tests/**;Artifacts/**" />
+    <None Remove="build/**;Artifacts/**" />
+  </ItemGroup>
+  <Target Name="PrepareAvcEncoder" BeforeTargets="PrepareForBuild">
+    <Exec Command="python3 -B &quot;$(MSBuildThisFileDirectory)Distribution/build-avc.py&quot;" />
+  </Target>
+  <Target Name="VerifyOfflineInputs" BeforeTargets="PrepareForBuild">
+    <Exec Condition="!Exists('$(AegiNextAndroidInputs)/build-info.txt')" Command="bash &quot;$(MSBuildThisFileDirectory)../Shared/Distribution/prepare-android-inputs.sh&quot; --output &quot;$(AegiNextAndroidInputs)&quot;" />
+  </Target>
+</Project>

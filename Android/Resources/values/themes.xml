@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="WorkbenchLight" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:colorAccent">#0B6852</item>
+    <item name="android:windowBackground">#E8EDF2</item>
+    <item name="android:statusBarColor">#F8FAFC</item>
+    <item name="android:navigationBarColor">#EDF2F5</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:windowLightNavigationBar">true</item>
+    <item name="android:alertDialogTheme">@style/WorkbenchDialogLight</item>
+  </style>
+  <style name="WorkbenchDark" parent="@android:style/Theme.Material.NoActionBar">
+    <item name="android:colorAccent">#13856B</item>
+    <item name="android:windowBackground">#111417</item>
+    <item name="android:statusBarColor">#1B1D22</item>
+    <item name="android:navigationBarColor">#15171C</item>
+    <item name="android:windowLightStatusBar">false</item>
+    <item name="android:windowLightNavigationBar">false</item>
+    <item name="android:alertDialogTheme">@style/WorkbenchDialogDark</item>
+  </style>
+  <style name="WorkbenchDialogLight" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+    <item name="android:colorAccent">#0B6852</item>
+  </style>
+  <style name="WorkbenchDialogDark" parent="@android:style/Theme.Material.Dialog.Alert">
+    <item name="android:colorAccent">#13856B</item>
+  </style>
+  <style name="Workbench" parent="@style/WorkbenchLight" />
+</resources>

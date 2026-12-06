@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>AegiNextEngine</AssemblyName>
+    <RootNamespace>AegiNext.Mobile.Engine</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PublishAot Condition="'$(RuntimeIdentifier)' != ''">true</PublishAot>
+    <PublishAotUsingRuntimePack Condition="'$(RuntimeIdentifier)' != ''">true</PublishAotUsingRuntimePack>
+    <NativeLib>Shared</NativeLib>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <AegiNextSharedRenderer Condition="'$(AegiNextSharedRenderer)' == ''">true</AegiNextSharedRenderer>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Shared/Engine/AegiNext.Mobile.Engine.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(AegiNextOrtLibrary)' != ''">
+    <DirectPInvoke Include="onnxruntime" />
+    <LinkerArg Include="&quot;$(AegiNextOrtLibrary)&quot;" />
+    <LinkerArg Include="-lsqlite3;-framework Accelerate;-framework Foundation;-framework CoreML;-framework SystemConfiguration;-framework Security;-framework CFNetwork;-framework UIKit" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(AegiNextSharedRenderer)' == 'true'">
+    <AegiNextRendererPlatform Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">ios</AegiNextRendererPlatform>
+    <AegiNextRendererPlatform Condition="'$(RuntimeIdentifier)' == 'iossimulator-arm64'">iossimulator</AegiNextRendererPlatform>
+    <AegiNextRendererFrameworks>$(AegiNextRendererAssetsRoot)/$(AegiNextRendererPlatform)/native</AegiNextRendererFrameworks>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(AegiNextSharedRenderer)' == 'true' And '$(AegiNextRendererPlatform)' != ''">
+    <DirectPInvoke Include="libSkiaSharp;libHarfBuzzSharp" />
+    <LinkerArg Include="-F&quot;$(AegiNextRendererFrameworks)&quot;" />
+    <LinkerArg Include="-framework libSkiaSharp;-framework libHarfBuzzSharp" />
+  </ItemGroup>
+  <Target Name="VerifyRendererAssets" BeforeTargets="PrepareForBuild"
+          Condition="'$(AegiNextSharedRenderer)' == 'true' And '$(AegiNextRendererPlatform)' != ''">
+    <Error Condition="!Exists('$(AegiNextRendererFrameworks)/libSkiaSharp.framework/libSkiaSharp') Or !Exists('$(AegiNextRendererFrameworks)/libHarfBuzzSharp.framework/libHarfBuzzSharp')"
+           Text="AegiNextSharedRenderer requires the two iOS frameworks in AegiNextRendererAssetsRoot." />
+  </Target>
+</Project>
