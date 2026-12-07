@@ -308,6 +308,28 @@ final class ScriptCodeTextView: UITextView {
     var compositionEnded: (() -> Void)?
     var hasCompletions: (() -> Bool)?
     var handleKey: ((String) -> Void)?
+    private let lineNumbers = ScriptCodeLineNumbers()
+
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        addSubview(lineNumbers)
+        NotificationCenter.default.addObserver(self, selector: #selector(textStorageDidProcessEditing),
+                                               name: NSTextStorage.didProcessEditingNotification, object: textStorage)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    override func layoutSubviews() {
+        if let font {
+            let width = lineNumbers.width(for: font)
+            if textContainerInset.left != width { textContainerInset.left = width }
+        }
+        super.layoutSubviews()
+        lineNumbers.frame = CGRect(origin: bounds.origin,
+                                    size: CGSize(width: textContainerInset.left, height: bounds.height))
+        lineNumbers.setNeedsDisplay()
+    }
 
     override func unmarkText() {
         super.unmarkText()
@@ -332,5 +354,10 @@ final class ScriptCodeTextView: UITextView {
     @objc private func acceptKey(_ command: UIKeyCommand) {
         guard let key = command.input, markedTextRange == nil else { return }
         handleKey?(key)
+    }
+
+    @objc private func textStorageDidProcessEditing() {
+        if textStorage.editedMask.contains(.editedCharacters) { lineNumbers.updateLines(textStorage.string) }
+        setNeedsLayout()
     }
 }

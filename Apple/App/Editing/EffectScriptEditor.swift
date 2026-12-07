@@ -15,6 +15,7 @@ struct EffectScriptEditor: View {
     @State private var confirmDiscard = false
     @State private var showCopyName = false
     @State private var copyName = ""
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     private let design = WorkbenchDesign.shared
 
     init(draft: EffectScriptDraft, directory: URL, styles: [SubtitleStylePreset], personalNames: [String],
@@ -33,36 +34,21 @@ struct EffectScriptEditor: View {
     var body: some View {
         GeometryReader { viewport in
             let wide = viewport.size.width >= design.metric("compactWidth")
-                && viewport.size.height >= design.metric("compactHeight")
-            let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: design.metric("librarySpacing")))
-                : AnyLayout(VStackLayout(alignment: .leading, spacing: design.metric("librarySpacing")))
+                && verticalSizeClass != .compact
             VStack(spacing: 0) {
                 ResourceLibraryHeader("特效脚本", back: true, close: returnToLibrary) {
                     Button(draft.isReadOnly ? "另存副本" : "保存", action: saveDraft)
-                    .disabled(cleanTitle.isEmpty || source.isEmpty)
-                    .accessibilityIdentifier("library.save")
+                        .disabled(cleanTitle.isEmpty || source.isEmpty)
+                        .accessibilityIdentifier("library.save")
                 }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: design.metric("librarySpacing")) {
-                        TextField("特效名称", text: $title)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(minHeight: design.metric("libraryHeaderHeight"))
-                            .disabled(draft.isReadOnly)
-                            .accessibilityIdentifier("library.name")
-                        layout {
-                            code
-                            EffectScriptPreview(directory: directory, source: source, styles: styles) {
-                                sourceState.reveal($0)
-                            }
-                        }
-                        if draft.presetID != nil {
-                            Button("删除特效", systemImage: "trash", role: .destructive) { confirmDelete = true }
-                                .buttonStyle(.bordered)
-                        }
+                if wide {
+                    editorContent(wide: true)
+                } else {
+                    ScrollView {
+                        editorContent(wide: false)
                     }
-                    .padding(design.metric("librarySpacing"))
+                    .scrollDismissesKeyboard(.interactively)
                 }
-                .scrollDismissesKeyboard(.interactively)
             }
         }
         .accessibilityElement(children: .contain)
@@ -83,11 +69,47 @@ struct EffectScriptEditor: View {
         }
     }
 
-    private var code: some View {
+    private func editorContent(wide: Bool) -> some View {
+        let spacing = design.metric("librarySpacing")
+        return VStack(alignment: .leading, spacing: spacing) {
+            TextField("特效名称", text: $title)
+                .textFieldStyle(.roundedBorder)
+                .frame(minHeight: design.metric("libraryHeaderHeight"))
+                .disabled(draft.isReadOnly)
+                .accessibilityIdentifier("library.name")
+            if wide {
+                HStack(alignment: .top, spacing: spacing) {
+                    code(expands: true)
+                    ScrollView {
+                        preview
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                code(expands: false)
+                preview
+            }
+            if draft.presetID != nil {
+                Button("删除特效", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .padding(spacing)
+    }
+
+    private var preview: some View {
+        EffectScriptPreview(directory: directory, source: source, styles: styles) {
+            sourceState.reveal($0)
+        }
+    }
+
+    private func code(expands: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("源码").font(.headline).accessibilityAddTraits(.isHeader)
             EffectScriptSourceInput(source: $source, readOnly: draft.isReadOnly, state: sourceState)
-                .frame(height: design.metric("libraryEditorHeight"))
+                .frame(minHeight: expands ? 0 : design.metric("libraryEditorHeight"),
+                       maxHeight: expands ? .infinity : design.metric("libraryEditorHeight"))
                 .clipShape(.rect(cornerRadius: design.metric("libraryRadius")))
             if !draft.isReadOnly {
                 Button("代码提示", systemImage: "list.bullet", action: sourceState.requestCompletions)

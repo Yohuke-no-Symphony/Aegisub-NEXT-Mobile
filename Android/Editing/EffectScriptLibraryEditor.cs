@@ -82,7 +82,7 @@ internal sealed class EffectScriptLibraryEditor
 
         var editor = ui.Stack();
         editor.AddView(ui.Label(ui.L("源码"), 15, true));
-        source = new EffectScriptSourceInput(ui.Activity)
+        source = new EffectScriptSourceInput(ui)
         {
             Id = Resource.Id.library_source,
             Text = preset.Text("source"),
@@ -94,7 +94,6 @@ internal sealed class EffectScriptLibraryEditor
         };
         source.Typeface = Typeface.Monospace;
         source.SetTextColor(ui.Foreground);
-        source.SetPadding(spacing, spacing, spacing, spacing);
         if (!this.editable)
         {
             source.KeyListener = null;

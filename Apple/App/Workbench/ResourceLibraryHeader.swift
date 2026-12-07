@@ -5,6 +5,7 @@ struct ResourceLibraryHeader<Actions: View>: View {
     let back: Bool
     let close: () -> Void
     let actions: () -> Actions
+    @State private var windowControlsInsets = EdgeInsets()
     private let design = WorkbenchDesign.shared
 
     init(_ title: LocalizedStringKey, back: Bool, close: @escaping () -> Void, @ViewBuilder actions: @escaping () -> Actions) {
@@ -38,9 +39,16 @@ struct ResourceLibraryHeader<Actions: View>: View {
                 actions()
             }
             .padding(.horizontal, design.metric("librarySpacing"))
+            .padding(windowControlsInsets)
         }
         .frame(minHeight: design.metric("libraryHeaderHeight"))
         .frame(maxWidth: .infinity)
+        .background {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                WindowControlsInsetsReader(insets: $windowControlsInsets, windowContentHeight: .constant(nil))
+                    .accessibilityHidden(true)
+            }
+        }
         .background(WorkbenchTheme.panel)
         .overlay(alignment: .bottom) { Divider().overlay(WorkbenchTheme.separator) }
     }
