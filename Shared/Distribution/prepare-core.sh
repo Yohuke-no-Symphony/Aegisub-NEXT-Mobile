@@ -1,9 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
+export LC_ALL=C.UTF-8 LANGUAGE=en
+
 source "$(dirname -- "${BASH_SOURCE[0]}")/core-source.sh"
 resolve_mobile_core
-destination=${1:?需要共享源码缓存目录}
+destination=${1:?A cache directory for the shared core source is required.}
 mkdir -p -- "$destination"
 destination=$(cd -- "$destination" && pwd -P)
 signature=$( { printf '%s\n' "$source_commit"; shasum -a 256 "$build_patch" "$koumori_patch" "$preview_patch" "$preview_source" "$mobile_distribution/prepare-core.sh" "$mobile_distribution/core-source.sh"; } | shasum -a 256 | awk '{print $1}')

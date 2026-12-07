@@ -21,7 +21,7 @@ resolve_mobile_core() {
         source_commit=$(git -C "$mobile_root" ls-files --stage -- Shared/Vendor/AegiNext |
             awk '$1 == "160000" && $3 == "0" { print $2 }')
         if [[ -z $source_commit ]] || ! git -C "$source_repository" cat-file -e "$source_commit^{commit}"; then
-            printf '%s\n' '无法读取共享核心的 gitlink 提交，请先初始化 Shared/Vendor/AegiNext 子模块。' >&2
+            printf '%s\n' 'Could not read the pinned shared core commit. Initialize the Shared/Vendor/AegiNext submodule first.' >&2
             return 1
         fi
         source_status=clean

@@ -7,29 +7,29 @@ engine_name=AegiNextEngine
 project_file="$project_root/$project_name.xcodeproj"
 
 fail() {
-    printf '错误：%s\n' "$1" >&2
+    printf 'Error: %s\n' "$1" >&2
     exit 1
 }
 
 require_value() {
-    [[ -n ${2:-} && $2 != -* ]] || fail "$1 需要参数。"
+    [[ -n ${2:-} && $2 != -* ]] || fail "$1 requires a value."
 }
 
 validate_configuration() {
-    [[ $1 == Debug || $1 == Release ]] || fail '--configuration 必须为 Debug 或 Release。'
+    [[ $1 == Debug || $1 == Release ]] || fail '--configuration must be Debug or Release.'
 }
 
 validate_signing() {
-    [[ $1 =~ ^[A-Z0-9]{10}$ ]] || fail '--team 需要 10 位大写字母或数字。'
-    [[ $2 =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || fail '--bundle-id 需要有效的应用标识。'
+    [[ $1 =~ ^[A-Z0-9]{10}$ ]] || fail '--team requires a 10-character ID made up of uppercase letters and digits.'
+    [[ $2 =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || fail '--bundle-id requires a valid app bundle identifier.'
 }
 
 prepare_xcode() {
-    [[ $(uname -m) == arm64 ]] || fail '当前构建支持 Apple Silicon Mac。'
+    [[ $(uname -m) == arm64 ]] || fail 'This build requires an Apple silicon Mac.'
     xcodebuild -version >/dev/null ||
-        fail '请安装完整版 Xcode，并通过 xcode-select 或 DEVELOPER_DIR 选用该版本。'
-    xcrun --sdk iphoneos --show-sdk-path >/dev/null || fail 'Xcode 缺少 iOS SDK。'
-    xcrun --sdk iphonesimulator --show-sdk-path >/dev/null || fail 'Xcode 缺少 iOS Simulator SDK。'
+        fail 'Install the full version of Xcode and select it with xcode-select or DEVELOPER_DIR.'
+    xcrun --sdk iphoneos --show-sdk-path >/dev/null || fail 'The selected Xcode installation is missing the iOS SDK.'
+    xcrun --sdk iphonesimulator --show-sdk-path >/dev/null || fail 'The selected Xcode installation is missing the iOS Simulator SDK.'
 }
 
 plist_value() {
@@ -42,9 +42,9 @@ binary_uuids() {
 
 verify_uuid_match() {
     local binary=$1 symbols=$2 uuid symbol_uuid
-    uuid=$(binary_uuids "$binary") || fail "无法读取 UUID：$binary"
-    symbol_uuid=$(binary_uuids "$symbols") || fail "无法读取调试符号 UUID：$symbols"
-    [[ -n $uuid && $uuid == "$symbol_uuid" ]] || fail "调试符号与二进制不匹配：$binary"
+    uuid=$(binary_uuids "$binary") || fail "Could not read UUIDs from $binary."
+    symbol_uuid=$(binary_uuids "$symbols") || fail "Could not read debug symbol UUIDs from $symbols."
+    [[ -n $uuid && $uuid == "$symbol_uuid" ]] || fail "Debug symbol UUIDs do not match the binary at $binary."
 }
 
 binary_apple_platform() {
@@ -56,8 +56,8 @@ binary_apple_platform() {
 
 verify_device_binary() {
     local binary=$1 platform
-    [[ -f $binary ]] || fail "找不到二进制：$binary"
-    [[ $(xcrun lipo -archs "$binary") == arm64 ]] || fail "需要 arm64 设备产物：$binary"
+    [[ -f $binary ]] || fail "Binary not found at $binary."
+    [[ $(xcrun lipo -archs "$binary") == arm64 ]] || fail "Expected an arm64 device binary at $binary."
     platform=$(binary_apple_platform "$binary")
-    [[ $platform == IOS ]] || fail "需要 iOS 设备切片，实际为 ${platform:-未知}：$binary"
+    [[ $platform == IOS ]] || fail "Expected an iOS device slice at $binary, found '${platform:-unknown}'."
 }

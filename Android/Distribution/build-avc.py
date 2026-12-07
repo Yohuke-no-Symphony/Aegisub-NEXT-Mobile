@@ -39,7 +39,7 @@ def locate_ndk(explicit):
         for binary in ndk.glob("toolchains/llvm/prebuilt/*/bin/aarch64-linux-android29-clang++"):
             if binary.is_file() and (ndk / "source.properties").is_file():
                 return ndk.resolve(), binary.parent.resolve()
-    raise RuntimeError("未找到 Android NDK 的 ARM64 工具链。请安装 NDK 或设置 ANDROID_NDK_HOME。")
+    raise RuntimeError("Android NDK ARM64 toolchain not found. Install the NDK or set ANDROID_NDK_HOME.")
 
 
 def source_archive(cache):
@@ -53,11 +53,11 @@ def source_archive(cache):
             subprocess.run(["curl", "--proto", "=https", "--fail", "--location", "--retry", "2",
                             "--silent", "--show-error", SOURCE_URL, "--output", downloaded], check=True)
             if digest(downloaded) != SOURCE_SHA256:
-                raise RuntimeError("OpenH264 下载文件的 SHA-256 与锁定版本不同。")
+                raise RuntimeError("The downloaded OpenH264 archive does not match the pinned SHA-256 checksum.")
             downloaded.replace(archive)
             return archive
     if digest(archive) != SOURCE_SHA256:
-        raise RuntimeError(f"OpenH264 源码 SHA-256 不符，请提供官方源码归档：{archive}")
+        raise RuntimeError(f"SHA-256 checksum mismatch for {archive}. Use the official OpenH264 source archive.")
     return archive.resolve()
 
 
@@ -71,7 +71,7 @@ def static_library(cache, ndk):
         subprocess.run(["tar", "-xzf", archive, "-C", stage], check=True)
         source = Path(stage) / f"openh264-{COMMIT}"
         if digest(source / "LICENSE") != digest(LICENSE):
-            raise RuntimeError("应用随包许可与 OpenH264 上游源码不一致。")
+            raise RuntimeError("The bundled OpenH264 license does not match the upstream source archive.")
         ndk_alias = Path(aliases) / "ndk"
         ndk_alias.symlink_to(ndk, target_is_directory=True)
         subprocess.run(["make", "-j" + str(min(os.cpu_count() or 1, 8)), "OS=android", "ARCH=arm64",
@@ -118,7 +118,8 @@ def main():
 
 
 if __name__ == "__main__":
+    os.environ.update(LC_ALL="C.UTF-8", LANGUAGE="en")
     try:
         main()
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
-        sys.exit(f"OpenH264 构建失败：{error}")
+        sys.exit(f"OpenH264 build failed: {error}")

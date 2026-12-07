@@ -6,14 +6,14 @@ koumori_manifest_sha=4f458195635707879f5151a03e837d22ef25a38c6acac14cbff7ce7799b
 verify_koumori_model() {
     local model_dir=$1 expected_manifest=$2 component file hash
     [[ -n $expected_manifest && -f "$model_dir/manifest.json" && ! -L "$model_dir/manifest.json" ]] ||
-        fail '缺少完整的 Koumori 模型清单。'
+        fail 'A complete Koumori model manifest is required.'
     [[ $(shasum -a 256 "$model_dir/manifest.json" | awk '{print $1}') == "$expected_manifest" ]] ||
-        fail 'Koumori 模型清单与构建锁定的摘要不符。'
+        fail 'The Koumori model manifest does not match the pinned SHA-256 checksum.'
     for component in model snapModel encoder frontend encoderFrontend decoder encoderLicense; do
         file=$(jq -er --arg key "${component}File" '.[$key]' "$model_dir/manifest.json")
         hash=$(jq -er --arg key "${component}Sha256" '.[$key]' "$model_dir/manifest.json")
-        [[ -f "$model_dir/$file" && ! -L "$model_dir/$file" ]] || fail "缺少模型文件 $file。"
-        [[ $(shasum -a 256 "$model_dir/$file" | awk '{print $1}') == "$hash" ]] || fail "Koumori 文件摘要无效：$file"
+        [[ -f "$model_dir/$file" && ! -L "$model_dir/$file" ]] || fail "Koumori model file $file is missing."
+        [[ $(shasum -a 256 "$model_dir/$file" | awk '{print $1}') == "$hash" ]] || fail "SHA-256 checksum mismatch for Koumori file $file."
     done
 }
 
@@ -22,14 +22,14 @@ prepare_koumori_model() {
     if [[ ! -f "$source_model/manifest.json" && -z ${AEGINEXT_KOUMORI_MODEL_DIR:-} ]]; then
         source_model="$mobile_root/../aegi-next-koumori/artifacts/model"
     fi
-    [[ -f "$source_model/manifest.json" ]] || fail '请将完整模型放入 Shared/Vendor/AegiNext/Models/koumori，或通过 AEGINEXT_KOUMORI_MODEL_DIR 指定目录。'
+    [[ -f "$source_model/manifest.json" ]] || fail 'Place the complete Koumori model in Shared/Vendor/AegiNext/Models/koumori or set AEGINEXT_KOUMORI_MODEL_DIR to its directory.'
     mkdir -p -- "$staging/Koumori" "$staging/KoumoriNotices" "$staging/ort"
     cp -P -- "$source_model"/{manifest.json,frontend.json,decoder.json,model.onnx,snap-model.onnx,encoder.onnx,encoder-frontend.json,WHISPER-LICENSE.txt} "$staging/Koumori/"
     verify_koumori_model "$staging/Koumori" "$koumori_manifest_sha"
 
     local ort_project="$staging/ort/RuntimeAssets.csproj" cache
     ort_version=$(xmllint --xpath 'string(//PackageVersion[@Include="Microsoft.ML.OnnxRuntime"]/@Version)' "$source_root/Directory.Packages.props")
-    [[ -n $ort_version ]] || fail '未找到共享核心的 ONNX Runtime 版本。'
+    [[ -n $ort_version ]] || fail 'Could not determine the ONNX Runtime version pinned by the shared core.'
     cat > "$ort_project" <<EOF_PROJECT
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
@@ -44,7 +44,7 @@ EOF_PROJECT
             break
         fi
     done < <(jq -er '.packageFolders | keys_unsorted[]' "$staging/ort/obj/project.assets.json")
-    [[ -n $ort_package ]] || fail '找不到锁定版本的 ONNX Runtime 原生包。'
+    [[ -n $ort_package ]] || fail "Could not find the native ONNX Runtime package for version $ort_version."
     cp -- "$ort_package/LICENSE" "$staging/KoumoriNotices/ONNXRuntime-LICENSE.txt"
     cp -- "$ort_package/ThirdPartyNotices.txt" "$staging/KoumoriNotices/ONNXRuntime-ThirdPartyNotices.txt"
 }

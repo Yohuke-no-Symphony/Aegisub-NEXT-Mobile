@@ -37,12 +37,12 @@ EOF_PROJECT
                 break
             fi
         done <<< "$package_folders"
-        [[ -n $package_dir ]] || fail "找不到已还原的原生渲染包：$package_name $version"
+        [[ -n $package_dir ]] || fail "Could not find the restored native renderer package $package_name $version."
 
         for runtime in ios iossimulator; do
             local input="$package_dir/runtimes/$runtime/native/$framework.framework"
             local target="$work_dir/$runtime/native/$framework.framework"
-            [[ -d $input ]] || fail "原生渲染包缺少 $runtime 的 $framework.framework。"
+            [[ -d $input ]] || fail "The native renderer package is missing $framework.framework for $runtime."
             mkdir -p -- "$(dirname -- "$target")"
             ditto "$input" "$target"
             binary="$target/$framework"
@@ -54,12 +54,12 @@ EOF_PROJECT
             fi
             expected_id="@rpath/$framework.framework/$framework"
             [[ $(xcrun otool -D "$binary" | sed -n '2p') == "$expected_id" ]] ||
-                fail "原生渲染库的 install name 不符：$runtime / $framework"
+                fail "Unexpected install name for $framework on $runtime. Expected $expected_id."
             local reported_platform platform=IOS
             if [[ $runtime == iossimulator ]]; then platform=IOSSIMULATOR; fi
             reported_platform=$(binary_apple_platform "$binary")
             [[ $reported_platform == "$platform" ]] ||
-                fail "原生渲染库的平台不符：$runtime / $framework / $reported_platform"
+                fail "Expected platform $platform for $framework on $runtime, found '$reported_platform'."
         done
 
         xcodebuild -create-xcframework \

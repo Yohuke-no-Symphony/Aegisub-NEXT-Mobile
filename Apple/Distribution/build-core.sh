@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
+export LC_ALL=C.UTF-8 LANGUAGE=en DOTNET_CLI_UI_LANGUAGE=en-US
+
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 source "$project_root/../Shared/Distribution/core-source.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/renderer-assets.sh"
@@ -13,14 +15,14 @@ shared_renderer=true
 
 usage() {
     cat <<'HELP'
-使用方式
-  ./Distribution/build-core.sh [--configuration Debug|Release] [--core-source PATH]
+Usage
+  ./Apple/Distribution/build-core.sh [--configuration Debug|Release] [--core-source PATH]
 
---core-source PATH   开发时使用指定的桌面仓库，默认使用 Shared/Vendor/AegiNext
---require-pinned    发布构建，从父仓锁定的子模块提交提取源码
---shared-renderer   使用共享 Skia/HarfBuzz 渲染（默认）
---system-renderer   使用系统渲染，核心产物位于 build/NativeCore/<配置>/
-默认产物            build/NativeCore/<配置>-SharedRenderer/AegiNextEngine.xcframework
+--core-source PATH   Use a desktop checkout for development (default: Shared/Vendor/AegiNext).
+--require-pinned     Build from the submodule commit pinned by the mobile repository.
+--shared-renderer    Use the shared Skia/HarfBuzz renderer (default).
+--system-renderer    Use the system renderer and write output to Apple/build/NativeCore/<configuration>/.
+Default output       Apple/build/NativeCore/<configuration>-SharedRenderer/AegiNextEngine.xcframework
 HELP
 }
 
@@ -32,26 +34,26 @@ while (( $# )); do
         --shared-renderer) shared_renderer=true; shift ;;
         --system-renderer) shared_renderer=false; shift ;;
         -h|--help) usage; exit 0 ;;
-        *) fail "未知参数 $1。用 --help 查看支持的选项。" ;;
+        *) fail "Unknown argument '$1'. Run with --help to see the available options." ;;
     esac
 done
 
 validate_configuration "$configuration"
 if $require_pinned && [[ -n $source_override ]]; then
-    fail '归档只能从已锁定的子模块构建。'
+    fail 'Archives must be built from the pinned submodule commit.'
 fi
 prepare_xcode
 cd -- "$project_root"
 
 engine_project="$project_root/NativeCore/$engine_name.csproj"
 header="$project_root/NativeCore/include/$engine_name.h"
-[[ -f $engine_project && -f $header ]] || fail '缺少核心桥接工程或公共 C 头文件。'
+[[ -f $engine_project && -f $header ]] || fail 'The native core bridge project or its public C header is missing.'
 
 resolve_mobile_core "$source_override"
 
-dotnet_version=$(dotnet --version) || fail '无法加载 global.json 锁定的 .NET SDK。'
+dotnet_version=$(dotnet --version) || fail 'Could not load the .NET SDK pinned in global.json.'
 expected_sdk=$(plutil -extract sdk.version raw -o - "$mobile_root/global.json")
-[[ $dotnet_version == "$expected_sdk" ]] || fail "需使用 .NET SDK $expected_sdk。"
+[[ $dotnet_version == "$expected_sdk" ]] || fail ".NET SDK $expected_sdk is required. Found $dotnet_version."
 xcode_version=$(xcodebuild -version | paste -sd ' ' -)
 
 output_configuration=$configuration
@@ -60,7 +62,7 @@ configuration_dir="$project_root/build/NativeCore/$output_configuration"
 output="$configuration_dir/$engine_name.xcframework"
 lock="$configuration_dir/.build.lock"
 mkdir -p -- "$configuration_dir"
-mkdir -- "$lock" || fail "同一配置正在构建：$configuration"
+mkdir -- "$lock" || fail "A core build is already running for $output_configuration."
 staging=''
 installed=false
 installed_items=()
@@ -103,7 +105,7 @@ build_slice() {
     local framework="$slice_dir/$engine_name.framework"
     local symbols="$framework.dSYM"
     local binary="$framework/$engine_name"
-    local reported_platform install_name
+    local reported_platform install_name missing_symbols
     local slice_install_name="@rpath/$engine_name.framework/$engine_name"
     local ort_slice=ios-arm64
     if [[ $platform == IOSSIMULATOR ]]; then ort_slice=ios-arm64_x86_64-simulator; fi
@@ -116,7 +118,7 @@ build_slice() {
     AppleMinOSVersion=26.0 SharedLibraryInstallName="$slice_install_name" \
         dotnet publish "$engine_project" -r "$runtime" -c "$configuration" -o "$publish_dir" -m:1 --disable-build-servers
 
-    [[ -f "$publish_dir/$engine_name.dylib" ]] || fail "Native AOT 未生成 $runtime 动态库。"
+    [[ -f "$publish_dir/$engine_name.dylib" ]] || fail "Native AOT did not produce a dynamic library for $runtime."
     mkdir -p -- "$framework/Headers" "$framework/Modules"
     cp -- "$publish_dir/$engine_name.dylib" "$binary"
     cp -- "$header" "$framework/Headers/$engine_name.h"
@@ -135,19 +137,21 @@ build_slice() {
     plutil -insert CFBundleSupportedPlatforms -array "$plist"
     plutil -insert CFBundleSupportedPlatforms.0 -string "$platform_name" "$plist"
 
-    [[ $(xcrun lipo -archs "$binary") == arm64 ]] || fail "$runtime 需要 arm64 产物。"
+    [[ $(xcrun lipo -archs "$binary") == arm64 ]] || fail "$runtime requires an arm64 binary."
     reported_platform=$(xcrun vtool -show-build "$binary" | awk '$1 == "platform" { print $2 }')
-    [[ $reported_platform == "$platform" ]] || fail "$runtime 平台标记错误：$reported_platform"
+    [[ $reported_platform == "$platform" ]] || fail "Expected platform $platform for $runtime, found '$reported_platform'."
     install_name=$(xcrun otool -D "$binary" | sed -n '2p')
-    [[ $install_name == "$slice_install_name" ]] || fail "$runtime install name 错误：$install_name"
+    [[ $install_name == "$slice_install_name" ]] || fail "Expected install name $slice_install_name for $runtime, found '$install_name'."
 
     xcrun nm -gjU "$binary" | LC_ALL=C sort -u > "$slice_dir/exported-symbols"
     sed -nE 's/.*[^[:alnum:]_](aegnext_[[:alnum:]_]+)[[:space:]]*\(.*/_\1/p' "$header" |
         LC_ALL=C sort -u > "$slice_dir/header-symbols"
-    [[ -s "$slice_dir/header-symbols" ]] || fail 'C 头文件没有声明桥接函数。'
-    if [[ -n $(comm -23 "$slice_dir/header-symbols" "$slice_dir/exported-symbols") ]]; then
-        comm -23 "$slice_dir/header-symbols" "$slice_dir/exported-symbols" >&2
-        fail "$runtime 缺少头文件声明的桥接符号。"
+    [[ -s "$slice_dir/header-symbols" ]] || fail 'The C header declares no bridge functions.'
+    missing_symbols=$(LC_ALL=C comm -23 "$slice_dir/header-symbols" "$slice_dir/exported-symbols") ||
+        fail "Could not compare bridge symbols for $runtime."
+    if [[ -n $missing_symbols ]]; then
+        printf '%s\n' "$missing_symbols" >&2
+        fail "$runtime is missing bridge symbols declared in the C header."
     fi
 
     if [[ -d "$publish_dir/$engine_name.dylib.dSYM" ]]; then
@@ -169,7 +173,7 @@ xcodebuild -create-xcframework \
 
 [[ -f "$staging/$engine_name.xcframework/ios-arm64/$engine_name.framework/$engine_name" &&
    -f "$staging/$engine_name.xcframework/ios-arm64-simulator/$engine_name.framework/$engine_name" ]] ||
-    fail 'XCFramework 需要同时包含设备和模拟器 arm64 切片。'
+    fail 'The XCFramework must contain arm64 slices for both iOS devices and simulators.'
 
 printf 'CoreCommit=%s\nCoreStatus=%s\nCorePatchSHA256=%s\nDotnet=%s\nXcode=%s\nConfiguration=%s\n' \
     "$source_commit" "$source_status" "$patch_sha" "$dotnet_version" "$xcode_version" "$configuration" > "$staging/build-info.txt"
@@ -194,4 +198,4 @@ for deliverable in "${deliverables[@]}"; do
     mv -- "$staging/$deliverable" "$configuration_dir/"
 done
 installed=true
-printf '共享核心已生成：%s\n' "$output"
+printf 'Built the shared core at %s\n' "$output"

@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
+export LC_ALL=C.UTF-8 LANGUAGE=en
+
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 
 configuration=Debug
@@ -21,23 +23,23 @@ shared_renderer=true
 
 usage() {
     cat <<'HELP'
-使用方式
+Usage
   ./Apple/Distribution/build.sh [--configuration Debug|Release] [--destination DESTINATION]
   ./Apple/Distribution/build.sh --test unit|ui|all [--destination DESTINATION]
   ./Apple/Distribution/build.sh --install --device UDID --team TEAM_ID --bundle-id ID
 
-默认使用免签名的 iOS 模拟器构建。模拟器测试使用本次创建的临时设备。
---device UDID                     指定真机用于构建、测试或安装
---only-testing IDENTIFIER          仅运行指定 XCTest 类或方法，可重复指定
---build-test-bundle                只为 iOS 模拟器构建 XCTest 测试包
---use-test-bundle PATH             复用已构建的 .xctestrun，须与 --test 同用
---result-bundle PATH               写入指定的 .xcresult，父目录须已存在
---simulator-appearance light|dark   为本次测试的临时模拟器设置外观
---team TEAM_ID --bundle-id ID     真机签名参数
---core-source PATH                开发用桌面源码路径
---shared-renderer                 使用共享 Skia/HarfBuzz 渲染（默认）
---system-renderer                 使用系统渲染
---allow-provisioning-updates      显式允许 Xcode 更新签名配置
+The default build targets iOS Simulator with code signing disabled. Simulator tests use a temporary device.
+--device UDID                      Select a physical device for building, testing, or installation.
+--only-testing IDENTIFIER         Run only the specified XCTest class or method. Repeat to add more tests.
+--build-test-bundle                Build the XCTest bundle for iOS Simulator.
+--use-test-bundle PATH             Reuse an existing .xctestrun file with --test.
+--result-bundle PATH               Write the .xcresult bundle to a path whose parent directory already exists.
+--simulator-appearance light|dark  Set the appearance of the temporary test simulator.
+--team TEAM_ID --bundle-id ID      Set signing options for a physical device.
+--core-source PATH                 Use a desktop source checkout for development.
+--shared-renderer                  Use the shared Skia/HarfBuzz renderer (default).
+--system-renderer                  Use the system renderer.
+--allow-provisioning-updates       Allow Xcode to update provisioning profiles.
 HELP
 }
 
@@ -60,67 +62,67 @@ while (( $# )); do
         --shared-renderer) shared_renderer=true; shift ;;
         --system-renderer) shared_renderer=false; shift ;;
         -h|--help) usage; exit 0 ;;
-        *) fail "未知参数 $1。用 --help 查看支持的选项。" ;;
+        *) fail "Unknown argument '$1'. Run with --help to see the available options." ;;
     esac
 done
 
 validate_configuration "$configuration"
 case $test_selection in
     ''|unit|ui|all) ;;
-    *) fail '--test 必须为 unit、ui 或 all。' ;;
+    *) fail '--test must be unit, ui, or all.' ;;
 esac
 
 if $build_test_bundle && { [[ -n $test_selection$test_bundle ]] || $install; }; then
-    fail '--build-test-bundle 仅执行构建。'
+    fail '--build-test-bundle cannot be combined with --test, --use-test-bundle, or --install.'
 fi
 if [[ -n $test_bundle && ( -z $test_selection || $test_bundle != *.xctestrun || ! -f $test_bundle ) ]]; then
-    fail '--use-test-bundle 需要 --test 和已有的 .xctestrun 文件。'
+    fail '--use-test-bundle requires --test and an existing .xctestrun file.'
 fi
 case $simulator_appearance in
     ''|light|dark) ;;
-    *) fail '--simulator-appearance 必须为 light 或 dark。' ;;
+    *) fail '--simulator-appearance must be light or dark.' ;;
 esac
 if [[ -z $test_selection ]] && { [[ -n $result_bundle$simulator_appearance ]] || (( ${#test_filters[@]} > 0 )); }; then
-    fail '测试筛选、结果路径和模拟器外观需要 --test。'
+    fail '--only-testing, --result-bundle, and --simulator-appearance require --test.'
 fi
 
 if $install && [[ -z $device ]]; then
-    fail '真机安装需要 --device 指定设备 UDID。'
+    fail 'Installation on a physical device requires --device UDID.'
 fi
 if [[ -n $device ]]; then
-    [[ -z $destination ]] || fail '请在 --device 与 --destination 中选择一种。'
+    [[ -z $destination ]] || fail 'Use either --device or --destination.'
     destination="platform=iOS,id=$device"
 fi
 
 case $destination in
     ''|'generic/platform=iOS Simulator'|'platform=iOS Simulator'|'platform=iOS Simulator,'*) platform=simulator ;;
     'generic/platform=iOS'|'platform=iOS,'*) platform=device ;;
-    *) fail '--destination 必须指定 iOS 或 iOS Simulator。' ;;
+    *) fail '--destination must target iOS or iOS Simulator.' ;;
 esac
 
 signing_arguments=()
 if $build_test_bundle && [[ $platform != simulator ]]; then
-    fail '--build-test-bundle 需要 iOS 模拟器目标。'
+    fail '--build-test-bundle requires an iOS Simulator destination.'
 fi
 if [[ $platform == device ]]; then
-    [[ -z $simulator_appearance ]] || fail '真机测试无法设置模拟器外观。'
+    [[ -z $simulator_appearance ]] || fail '--simulator-appearance requires an iOS Simulator destination.'
     validate_signing "$team" "$bundle_id"
     signing_arguments+=("DEVELOPMENT_TEAM=$team" "AEGINEXT_BUNDLE_IDENTIFIER=$bundle_id" CODE_SIGN_STYLE=Automatic)
     if $allow_updates; then
         signing_arguments+=(-allowProvisioningUpdates)
     fi
     if [[ -n $test_selection && $destination != 'platform=iOS,id='* ]]; then
-        fail '真机测试需要 --device UDID 或 platform=iOS,id=UDID。'
+        fail 'Testing on a physical device requires --device UDID or --destination platform=iOS,id=UDID.'
     fi
 else
     signing_arguments+=(CODE_SIGNING_ALLOWED=NO)
     if [[ -n $team || -n $bundle_id ]] || $allow_updates; then
-        fail '模拟器构建无需签名参数。'
+        fail 'Signing options require a physical device destination.'
     fi
 fi
 
 prepare_xcode
-[[ -d $project_file ]] || fail "找不到 Xcode 工程：$project_file"
+[[ -d $project_file ]] || fail "Xcode project not found at $project_file."
 core_arguments=(--configuration "$configuration")
 if [[ -n $core_source ]]; then
     core_arguments+=(--core-source "$core_source")
@@ -142,7 +144,7 @@ derived_data="$project_root/build/DerivedData/$output_configuration/$platform"
 lock_dir="$project_root/build/XcodeLocks"
 lock="$lock_dir/$configuration-$platform.lock"
 mkdir -p -- "$derived_data" "$lock_dir"
-mkdir -- "$lock" || fail "同一配置和平台的 Xcode 构建正在运行：$configuration / $platform"
+mkdir -- "$lock" || fail "An Xcode build is already running for $configuration / $platform."
 owned_simulator=''
 
 cleanup() {
@@ -150,7 +152,7 @@ cleanup() {
     if [[ -n $owned_simulator ]]; then
         xcrun simctl shutdown "$owned_simulator" >/dev/null 2>&1 || true
         if ! xcrun simctl delete "$owned_simulator"; then
-            printf '无法移除本次测试创建的模拟器：%s\n' "$owned_simulator" >&2
+            printf 'Could not remove temporary test simulator %s.\n' "$owned_simulator" >&2
             if (( status == 0 )); then status=1; fi
         fi
     fi
@@ -190,11 +192,11 @@ create_test_simulator() {
                  else $device.deviceTypeIdentifier | contains("iPad") end)
             | [$device.deviceTypeIdentifier, $runtime.identifier] ]
         | first | select(. != null) | @tsv
-    ') || fail '找不到匹配的 iOS 26 或更新模拟器，请在 Xcode 安装运行时并选择现有设备型号。'
+    ') || fail 'No matching simulator with iOS 26 or later was found. Install a runtime in Xcode and select an available device model.'
     local device_type runtime
     IFS=$'\t' read -r device_type runtime <<< "$selection"
     owned_simulator=$(xcrun simctl create "AegiNext Tests $(uuidgen)" "$device_type" "$runtime")
-    [[ -n $owned_simulator ]] || fail '无法创建临时测试模拟器。'
+    [[ -n $owned_simulator ]] || fail 'Could not create a temporary test simulator.'
     xcrun simctl bootstatus "$owned_simulator" -b
     if [[ -n $simulator_appearance ]]; then
         xcrun simctl ui "$owned_simulator" appearance "$simulator_appearance"
@@ -224,7 +226,7 @@ if [[ -n $test_selection ]]; then
     if [[ -n $result_bundle ]]; then
         result=$result_bundle
         [[ $result == *.xcresult && ! -e $result && -d $(dirname -- "$result") ]] ||
-            fail '结果路径必须是父目录已经存在的新 .xcresult。'
+            fail 'The result bundle must be a new .xcresult path inside an existing directory.'
     else
         result_root="$project_root/build/TestResults"
         mkdir -p -- "$result_root"
@@ -243,11 +245,11 @@ if [[ -n $test_selection ]]; then
         esac
     fi
     if ! xcodebuild "${arguments[@]}" "$test_action"; then
-        [[ ! -d $result ]] || printf '测试结果：%s\n' "$result" >&2
+        [[ ! -d $result ]] || printf 'Test results at %s\n' "$result" >&2
         if [[ ! -d $result && -n $result_dir ]]; then rmdir -- "$result_dir"; fi
         exit 1
     fi
-    printf '测试结果：%s\n' "$result"
+    printf 'Test results at %s\n' "$result"
 else
     action=build
     if $build_test_bundle; then action=build-for-testing; fi
@@ -261,10 +263,10 @@ if $install; then
             | .buildSettings
             | select((.TARGET_BUILD_DIR | type) == "string" and .FULL_PRODUCT_NAME == ($target + ".app"))
             | .TARGET_BUILD_DIR + "/" + .FULL_PRODUCT_NAME
-        ') || fail '无法从 Xcode 构建设置定位设备应用。'
-    [[ -d $app ]] || fail "找不到要安装的应用：$app"
+        ') || fail 'Could not locate the device app from the Xcode build settings.'
+    [[ -d $app ]] || fail "App to install not found at $app."
     codesign --verify --strict "$app"
     [[ $(plist_value "$app/Info.plist" CFBundleIdentifier) == "$bundle_id" ]] ||
-        fail '设备构建的 Bundle ID 与请求不符。'
+        fail 'The device build bundle identifier does not match the requested identifier.'
     xcrun devicectl device install app --device "$device" "$app"
 fi
