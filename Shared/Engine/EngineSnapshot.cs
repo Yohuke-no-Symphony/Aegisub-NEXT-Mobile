@@ -227,6 +227,22 @@ internal static partial class EngineSnapshot
         writer.WriteEndArray();
     }
 
+    internal static byte[] EffectLibrary(EffectLibrarySnapshot library) => Write(writer => WriteEffectLibrary(writer, library));
+
+    internal static void WriteEffectLibrary(Utf8JsonWriter writer, EffectLibrarySnapshot library)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("revision", library.Revision);
+        WritePresets(writer, library);
+        writer.WriteStartArray("fontFamilies");
+        foreach (var family in library.FontFamilies)
+        {
+            writer.WriteStringValue(family.FamilyName);
+        }
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+    }
+
     private static void WritePresets(Utf8JsonWriter writer, EffectLibrarySnapshot library)
     {
         writer.WriteStartArray("stylePresets");

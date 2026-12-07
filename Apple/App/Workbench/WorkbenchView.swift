@@ -22,6 +22,7 @@ struct WorkbenchView: View {
     @State private var phoneTimeline = TimelineTabState()
     @State private var namedLayouts: [DockPreset] = []
     @State private var sheet: WorkbenchSheet?
+    @State private var resourceLibrary: ResourceLibraryRoute?
     @State private var importer = ImportAction.project
     @State private var showingImporter = false
     @State private var saveDestination: ProjectSaveDestination?
@@ -41,7 +42,8 @@ struct WorkbenchView: View {
                 ProjectWelcomeView(history: session.recentProjects, hasRecovery: session.hasPendingRecovery,
                                    create: { switchProject(.fresh) }, browse: { showImport(.project) },
                                    open: { switchProject(.recent($0)) }, recover: { switchProject(.recover) },
-                                   settings: { sheet = .settings })
+                                   settings: { sheet = .settings },
+                                   library: { openResourceLibrary() })
             } else {
                 workspace
             }
@@ -135,7 +137,6 @@ struct WorkbenchView: View {
                     case .project: switchProject(.open(url))
                     case .projectAuthorization: await session.reauthorizeProject(url)
                     case .media: mediaRelink = await session.prepareMediaRelink(url)
-                    case .styles: session.importStyles(url)
                     case .subtitles: subtitleImportReview = await session.prepareSubtitleImport(at: url)
                     case .saveDirectory: saveDestination = ProjectSaveDestination(directory: url)
                     case .projectDirectory: await session.authorizeProjectDirectory(url)
@@ -171,6 +172,9 @@ struct WorkbenchView: View {
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { self.sheet = nil } } }
                 }
             }
+        }
+        .fullScreenCover(item: $resourceLibrary) { route in
+            ResourceLibraryView(session: session, route: route)
         }
         .confirmationDialog("放弃当前工程的未保存修改？", isPresented: Binding(
             get: { pendingSwitch != nil }, set: { if !$0 { pendingSwitch = nil } }
@@ -230,6 +234,8 @@ struct WorkbenchView: View {
                 Button("保存", systemImage: "square.and.arrow.down") { save() }
                 Button("另存为", systemImage: "doc.on.doc") { save(asNew: true) }
                 Divider()
+                Button("资源库", systemImage: "books.vertical") { openResourceLibrary() }
+                    .accessibilityIdentifier("workbench.library")
                 Button("设置", systemImage: "gearshape") { sheet = .settings }
                     .accessibilityIdentifier("workbench.settings")
                 Button("任务中心", systemImage: "tray") { sheet = .tasks }
@@ -307,7 +313,7 @@ struct WorkbenchView: View {
     private var shortcutsEnabled: Bool {
         !session.isSavingProject && !switchingProject && sheet == nil && !showingImporter && pendingSwitch == nil
             && saveDestination == nil && projectMerge == nil && mediaRelink == nil && subtitleImportReview == nil
-            && session.errorMessage == nil && session.projectDirectoryToAuthorize == nil
+            && resourceLibrary == nil && session.errorMessage == nil && session.projectDirectoryToAuthorize == nil
     }
 
     private var shortcutBindings: [MobileShortcut: [MobileShortcutKey]] {
@@ -418,8 +424,13 @@ struct WorkbenchView: View {
                 .id(tabState.map { ObjectIdentifier($0) }))
         case .subtitles:
             AnyView(SubtitlesPanel(session: session, keyboard: keyboard, onSelectCue: onSelectCue))
-        case .styles: AnyView(StylesPanel(session: session) { showImport(.styles) })
-        case .effects: AnyView(EffectsPanel(session: session))
+        case .styles: AnyView(StylesPanel(session: session) { openResourceLibrary(.transfer) })
+        case .effects:
+            AnyView(EffectsPanel(session: session, importEffects: {
+                openResourceLibrary(.transfer)
+            }, editScript: {
+                resourceLibrary = ResourceLibraryRoute(page: .effects, script: $0)
+            }))
         case .assets: AnyView(ProjectAssetsPanel(session: session))
         case .more:
             AnyView(
@@ -427,6 +438,8 @@ struct WorkbenchView: View {
                     Button("打开工程", systemImage: "folder") { showImport(.project) }
                     Button("工程素材", systemImage: "photo.stack") { sheet = .assets }
                         .accessibilityIdentifier("workbench.assets")
+                    Button("资源库", systemImage: "books.vertical") { openResourceLibrary() }
+                        .accessibilityIdentifier("workbench.more.library")
                     Button("导入字幕", systemImage: "captions.bubble") { showImport(.subtitles) }
                         .accessibilityIdentifier("workbench.import.subtitles")
                     Button("打开或重新连接媒体", systemImage: "link") { showImport(.media) }
@@ -443,6 +456,10 @@ struct WorkbenchView: View {
                 .scrollContentBackground(.hidden)
             )
         }
+    }
+
+    private func openResourceLibrary(_ page: ResourceLibraryPage = .styles) {
+        resourceLibrary = ResourceLibraryRoute(page: page)
     }
 
     private func showImport(_ action: ImportAction) {

@@ -219,8 +219,11 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         if (value["tracks"] is not null && !value.Flag("clipEditRejected"))
         {
             state = value;
-            dirty = true;
-            SaveDraft();
+            if (kind is not ("saveStyle" or "removeStyle" or "saveEffect" or "removeEffectPreset"))
+            {
+                dirty = true;
+                SaveDraft();
+            }
             Refresh();
         }
         return value;
@@ -330,6 +333,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
 
     internal void OnPause()
     {
+        effectLibrary?.PausePreview();
         media.Pause();
         SaveDraft();
     }
@@ -406,6 +410,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     public void Dispose()
     {
         disposed = true;
+        effectLibrary?.Close();
         CancelMediaSelection();
         VideoJobStore.Changed -= OnJobChanged;
         main.RemoveCallbacksAndMessages(null);

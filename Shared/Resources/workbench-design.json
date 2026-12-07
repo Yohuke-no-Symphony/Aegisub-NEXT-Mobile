@@ -16,7 +16,14 @@
     "formSeparator": ["E4E4E8", "38383A"],
     "formControl": ["EEEEF0", "2C2C2E"],
     "segmentedControl": ["E9E9EC", "303136"],
-    "segmentedSelection": ["FFFFFF", "696A72"]
+    "segmentedSelection": ["FFFFFF", "696A72"],
+    "syntaxKeyword": ["7C2FA2", "C792EA"],
+    "syntaxProperty": ["185ABD", "82AAFF"],
+    "syntaxNumber": ["A6431C", "F78C6C"],
+    "syntaxString": ["39721D", "C3E88D"],
+    "syntaxComment": ["667487", "8392A8"],
+    "syntaxFunction": ["006D83", "89DDFF"],
+    "syntaxInterpolation": ["8C5A00", "FFCB6B"]
   },
   "metrics": {
     "compactWidth": 670,
@@ -78,7 +85,13 @@
     "formRowHeight": 52,
     "formCardRadius": 26,
     "formSectionSpacing": 26,
-    "formTextSize": 17
+    "formTextSize": 17,
+    "libraryHeaderHeight": 44,
+    "librarySpacing": 12,
+    "libraryRadius": 8,
+    "libraryEditorHeight": 228,
+    "libraryPlaceholderTextWidth": 128,
+    "libraryPlaceholderTextHeight": 12
   },
   "phonePanels": ["timeline", "subtitles", "styles", "effects", "more"]
 }

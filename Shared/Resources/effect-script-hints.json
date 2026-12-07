@@ -1,0 +1,138 @@
+{
+  "ABSOLUTE": {
+    "en": "Absolute value.",
+    "zh": "绝对数值。"
+  },
+  "AT": {
+    "en": "at progress property value [interpolation]",
+    "zh": "at 段内比例 属性 数值 [插值方式]"
+  },
+  "BASE": {
+    "en": "The property value before applying the script.",
+    "zh": "应用脚本前捕获的原始属性值。"
+  },
+  "COLOR": {
+    "en": "Linear color: rgba(r, g, b, a) or base; RGB supports HDR and alpha ranges from 0 to 1.",
+    "zh": "线性颜色：rgba(r, g, b, a) 或 base；RGB 支持 HDR，Alpha 为 0 至 1。"
+  },
+  "COMPRESS": {
+    "en": "Scale fixed durations, delay, stagger, and cycle durations together for short clips.",
+    "zh": "片段过短时，统一按比例压缩固定时长、延迟、错峰和循环周期。"
+  },
+  "CONTEXT": {
+    "en": "Read the target duration or the current group context.",
+    "zh": "读取目标时长或当前文字组信息。"
+  },
+  "CYCLE": {
+    "en": "Full cycle duration in a flex segment, including both pingpong legs; hold the last value for any remainder.",
+    "zh": "flex 段的完整周期时长；包含 pingpong 的正反两程，余量保持末值。"
+  },
+  "DELAY": {
+    "en": "Delay before this scope starts; seconds or milliseconds.",
+    "zh": "整个作用域开始前的延迟，单位为 s 或 ms。"
+  },
+  "END": {
+    "en": "Close this segment.",
+    "zh": "结束当前时间段。"
+  },
+  "ENDPOINTS": {
+    "en": "Each animated property begins at 0 and ends at 1.",
+    "zh": "每个动画属性从 0 开始并在 1 结束。"
+  },
+  "FACTOR": {
+    "en": "Multiply the captured base value.",
+    "zh": "将原始属性值乘以倍率。"
+  },
+  "FIXED": {
+    "en": "Fixed duration; seconds or milliseconds.",
+    "zh": "固定时长，单位使用 s 或 ms。"
+  },
+  "FLEX": {
+    "en": "Share all remaining clip time using this weight.",
+    "zh": "按权重分配片段的剩余时长。"
+  },
+  "FOR": {
+    "en": "Expand a finite integer range; the stop is excluded.",
+    "zh": "按有限整数区间展开，不包含结束值。"
+  },
+  "HEADER": {
+    "en": "effect \"stable-id\" version 3",
+    "zh": "effect \"稳定标识\" version 3"
+  },
+  "IF": {
+    "en": "Expand the branch only when its condition is true.",
+    "zh": "条件为真时展开当前分支。"
+  },
+  "INTERPOLATION": {
+    "en": "Interpolation from this keyframe to the next.",
+    "zh": "从当前关键帧到下一关键帧的插值。"
+  },
+  "OFFSET": {
+    "en": "Add to the captured base value.",
+    "zh": "在原始属性值上增加偏移。"
+  },
+  "OPTIONS": {
+    "en": "Limit the parameter to these named values.",
+    "zh": "将参数限定为这些带名称的选项。"
+  },
+  "ORDER": {
+    "en": "forward starts in text order; reverse starts in the opposite order.",
+    "zh": "forward 按文本顺序启动；reverse 按相反顺序启动。"
+  },
+  "PARAMETER": {
+    "en": "Declare a template parameter and its default value.",
+    "zh": "声明模板参数及默认值。"
+  },
+  "PATH": {
+    "en": "Path progress from 0 to 1; absolute values only.",
+    "zh": "路径进度 0 至 1，仅支持绝对数值。"
+  },
+  "PING_PONG": {
+    "en": "Play forward then backward; fixed duration applies to each leg.",
+    "zh": "先正向再反向；固定时长分别用于每一程。"
+  },
+  "REJECT": {
+    "en": "Reject clips shorter than the script's required timing envelope.",
+    "zh": "拒绝短于脚本所需最小时间包络的片段。"
+  },
+  "REPEAT": {
+    "en": "Positive integer number of complete cycles in a fixed segment.",
+    "zh": "固定段的完整周期数量，必须为正整数。"
+  },
+  "SCALAR": {
+    "en": "Scalar, base, offset(value), factor(value)",
+    "zh": "标量：数值、base、offset(value)、factor(value)。"
+  },
+  "SCOPE": {
+    "en": "scope name target declares its own groups and segments.",
+    "zh": "scope 名称 目标，独立声明分组和时间段。"
+  },
+  "SCOPE_END": {
+    "en": "Close this scope.",
+    "zh": "结束当前作用域。"
+  },
+  "STAGGER": {
+    "en": "Time between adjacent group starts; seconds or milliseconds.",
+    "zh": "相邻组开始时间的间隔，单位为 s 或 ms。"
+  },
+  "STATE": {
+    "en": "normal supports transforms; active and inactive support paint properties only.",
+    "zh": "normal 可编辑变换；active 和 inactive 只支持绘制属性。"
+  },
+  "SUGGEST": {
+    "en": "Offer named values while allowing custom input.",
+    "zh": "提供建议值，同时允许自定义输入。"
+  },
+  "TARGET": {
+    "en": "current: selected range; subtitle: whole subtitle; range(start, count): graphemes starting at 1.",
+    "zh": "current：当前范围；subtitle：整条字幕；range(起点, 数量)：从 1 开始的字素范围。"
+  },
+  "UNIT": {
+    "en": "group, grapheme, chunk(count), word, line, paragraph, or split(\"delimiter\").",
+    "zh": "group、grapheme、chunk(数量)、word、line、paragraph 或 split(\"分隔符\")。"
+  },
+  "VECTOR": {
+    "en": "Vector (x, y), base, offset(x, y), factor(x, y)",
+    "zh": "向量：(x, y)、base、offset(x, y)、factor(x, y)。"
+  }
+}

@@ -16,6 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="$(AegiNextSourceRoot)/src/AegiNext.Application/AegiNext.Application.csproj" />
     <ProjectReference Include="$(AegiNextSourceRoot)/src/AegiNext.Koumori/AegiNext.Koumori.csproj" />
+    <EmbeddedResource Include="../Resources/effect-script-hints.json" LogicalName="AegiNext.Mobile.EffectScriptHints.json" />
   </ItemGroup>
   <PropertyGroup Condition="'$(AegiNextSharedRenderer)' == 'true'">
     <DefineConstants>$(DefineConstants);AEGINEXT_SHARED_RENDERER</DefineConstants>

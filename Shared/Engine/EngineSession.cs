@@ -23,6 +23,7 @@ internal sealed partial class EngineSession : IDisposable
     private ProjectEditor editor = new();
     private PreparedProjectScene? preparedScene;
     private string? libraryDirectory;
+    private MobileEffectLibrary? mobileEffectLibrary;
 #if AEGINEXT_SHARED_RENDERER
     private readonly Func<IDisposable>? beginRenderScope;
     private SharedOverlayWorker? sharedRenderer;
@@ -58,6 +59,7 @@ internal sealed partial class EngineSession : IDisposable
     public void Dispose()
     {
         DiscardResourceEdit();
+        mobileEffectLibrary?.Dispose();
 #if AEGINEXT_SHARED_RENDERER
         sharedRenderer?.Dispose();
         sharedRenderer = null;
@@ -69,6 +71,11 @@ internal sealed partial class EngineSession : IDisposable
 #if AEGINEXT_SHARED_RENDERER
         using var json = JsonDocument.Parse(bytes.ToArray(), requestOptions);
         var request = json.RootElement;
+        if (request.OptionalString("kind") == "effectScriptPreview")
+        {
+            return RenderEffectScriptPreview(request);
+        }
+
         var time = request.RequiredTime("time");
         var trackIds = ExportTrackIds(request);
         var directory = request.OptionalString("projectDirectory");
@@ -120,6 +127,11 @@ internal sealed partial class EngineSession : IDisposable
             "prepareProjectMerge" or "prepareImageImport" or "prepareImageRelink" => PrepareResourceEdit(kind, request),
             "prepareSubtitleImport" => PrepareSubtitleImport(request),
             "prepareSubtitleExport" => PrepareSubtitleExport(request),
+            "effectLibrary" => MobileLibrary(request).State(),
+            "prepareEffectLibraryImport" => MobileLibrary(request).PrepareImport(request),
+            "analyzeEffectScript" => AnalyzeEffectScript(request),
+            "prepareEffectScriptPreview" => PrepareEffectScriptPreview(request),
+            "effectScriptPreviewFrame" => EffectScriptPreviewFrame(request),
             "inspectSettings" => MobileSettingsPackage.Inspect(request.RequiredString("path")),
             "writeSettings" => MobileSettingsPackage.Write(request.RequiredString("path"), request.RequiredString("target"),
                 request.Field("preferences"), request.Field("exportPresets")),
@@ -135,6 +147,18 @@ internal sealed partial class EngineSession : IDisposable
         SetLibraryDirectory(request);
         switch (kind)
         {
+            case "commitEffectLibraryImport":
+                return MobileLibrary(request).CommitImport(request);
+            case "discardEffectLibraryImport":
+                return MobileLibrary(request).DiscardImport(request);
+            case "exportEffectLibrary":
+                return MobileLibrary(request).Export(request);
+            case "saveLibraryStyle":
+                return MobileLibrary(request).SaveStyle(request);
+            case "saveLibraryEffect":
+                return MobileLibrary(request).SaveEffect(request);
+            case "deleteLibraryPreset":
+                return MobileLibrary(request).Delete(request);
             case "saveProject":
                 SaveProjectAt(request);
                 break;
@@ -330,8 +354,20 @@ internal sealed partial class EngineSession : IDisposable
     {
         if (request.OptionalString("directory") is { } path)
         {
-            libraryDirectory = Path.GetFullPath(path);
+            var directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            if (!string.Equals(directory, libraryDirectory, StringComparison.Ordinal))
+            {
+                mobileEffectLibrary?.Dispose();
+                mobileEffectLibrary = null;
+                libraryDirectory = directory;
+            }
         }
+    }
+
+    private MobileEffectLibrary MobileLibrary(JsonElement request)
+    {
+        SetLibraryDirectory(request);
+        return mobileEffectLibrary ??= new(libraryDirectory ?? throw new InvalidOperationException("No effect-library directory has been selected."));
     }
 
     private EffectLibraryRepository OpenLibrary()
@@ -426,7 +462,7 @@ internal sealed partial class EngineSession : IDisposable
         library.ImportAsync(path).GetAwaiter().GetResult();
     }
 
-    private static string CopyEffectSource(string source, Guid id)
+    internal static string CopyEffectSource(string source, Guid id)
     {
         var script = EffectScriptParser.Parse(source);
         var header = Regex.Match(source, @"^[^\S\r\n]*\uFEFF?[^\S\r\n]*effect[^\S\r\n]+""(?<id>[a-z][a-z0-9.-]{0,63})""",

@@ -11,12 +11,14 @@ internal sealed class WorkbenchForm
     private readonly WorkbenchUi ui;
     private readonly LinearLayout contents;
     private readonly bool isCloseAction;
+    private readonly bool fullScreen;
     private readonly View? backIcon;
     private readonly string? resourceKey;
     private Dialog? dialog;
     private WorkbenchForm? parent;
     private WorkbenchForm? child;
     private Func<KeyEvent, bool>? keyHandler;
+    private Action? closeRequested;
     private bool cancelable = true;
     private bool compactBackground;
     private bool fullScreenLandscape;
@@ -38,11 +40,19 @@ internal sealed class WorkbenchForm
     internal int HorizontalInset => Metric("formHorizontalInset");
     private int Metric(string key) => ui.Unit(WorkbenchDesign.Metric(key));
 
+    internal void IdentifyContent(int id)
+    {
+        contents.Id = id;
+        contents.ImportantForAccessibility = ImportantForAccessibility.Yes;
+    }
+
     internal WorkbenchForm(WorkbenchUi ui, string title, string? key = null, string close = "关闭", Action? onClose = null,
-        bool scroll = true)
+        bool scroll = true, bool fullScreen = false)
     {
         this.ui = ui;
         this.title = title;
+        this.fullScreen = fullScreen;
+        closeRequested = onClose;
         resourceKey = key;
         isCloseAction = close == "关闭";
         contents = ui.Stack();
@@ -54,7 +64,7 @@ internal sealed class WorkbenchForm
         heading.SetSingleLine(true);
         heading.Gravity = GravityFlags.Center;
         Header.AddView(heading, new FrameLayout.LayoutParams(-1, -1) { LeftMargin = ui.Unit(86), RightMargin = ui.Unit(86) });
-        CloseButton = ui.Button(close, onClose ?? Dismiss);
+        CloseButton = ui.Button(close, RequestClose);
         CloseButton.TextSize = TextSize;
         CloseButton.SetTextColor(ui.Accent);
         CloseButton.Background = ui.Background(WorkbenchUi.WithOpacity(Card, .75f), 18);
@@ -74,6 +84,10 @@ internal sealed class WorkbenchForm
             Header.AddView(backIcon, new FrameLayout.LayoutParams(ui.Unit(22), ui.Unit(22), GravityFlags.Start | GravityFlags.CenterVertical));
         }
         contents.AddView(Header, -1, Metric("sheetHeaderHeight"));
+        if (fullScreen)
+        {
+            Header.AddView(ui.Separator(), new FrameLayout.LayoutParams(-1, ui.Unit(1), GravityFlags.Bottom));
+        }
         Rows = ui.Stack();
         Rows.SetPadding(Metric("formHorizontalInset"), Metric("formTopInset"), Metric("formHorizontalInset"), ui.Unit(16));
         contents.AddView(scroll ? ui.Scroll(Rows) : Rows, WorkbenchUi.Grow());
@@ -87,14 +101,14 @@ internal sealed class WorkbenchForm
 
     internal void UsePlainBackground(bool plain)
     {
-        backgroundColor = plain ? Card : WorkbenchDesign.Color("formCanvas", ui.Dark);
-        Header.SetBackgroundColor(backgroundColor);
+        backgroundColor = plain ? Card : fullScreen ? ui.Canvas : WorkbenchDesign.Color("formCanvas", ui.Dark);
+        Header.SetBackgroundColor(fullScreen ? ui.Panel : backgroundColor);
         UpdateBackground();
     }
 
     private void UpdateBackground()
     {
-        if (fullScreenLandscape)
+        if (fullScreen || fullScreenLandscape)
         {
             contents.Background = new ColorDrawable(backgroundColor);
             return;
@@ -201,7 +215,7 @@ internal sealed class WorkbenchForm
             }
             parent = from;
             from.child = this;
-            if (root.resourceKey is { } key)
+            if (!root.fullScreen && root.resourceKey is { } key)
             {
                 contents.ImportantForAccessibility = ImportantForAccessibility.Yes;
                 ui.Identify(contents, key + "_sheet");
@@ -230,7 +244,7 @@ internal sealed class WorkbenchForm
                 args.Handled = true;
                 if (key.Action == KeyEventActions.Up && Current.cancelable)
                 {
-                    Current.Dismiss();
+                    Current.HandleBack();
                 }
             }
             else
@@ -251,7 +265,7 @@ internal sealed class WorkbenchForm
             {
                 if (Current.cancelable)
                 {
-                    Current.Dismiss();
+                    Current.HandleBack();
                 }
             });
             host.OnBackInvokedDispatcher.RegisterOnBackInvokedCallback(0, back);
@@ -292,6 +306,28 @@ internal sealed class WorkbenchForm
     private void Layout(Window window)
     {
         var size = WorkbenchWindow.Read(ui.Activity);
+        if (fullScreen)
+        {
+            var spacing = Metric("librarySpacing");
+            var height = Metric("libraryHeaderHeight");
+            var heading = (LinearLayout.LayoutParams)Header.LayoutParameters!;
+            heading.Height = height;
+            Header.LayoutParameters = heading;
+            Rows.SetPadding(spacing, spacing, spacing, spacing);
+            var button = (FrameLayout.LayoutParams)CloseButton.LayoutParameters!;
+            button.LeftMargin = spacing;
+            button.Height = height;
+            CloseButton.LayoutParameters = button;
+            if (backIcon is not null)
+            {
+                var icon = (FrameLayout.LayoutParams)backIcon.LayoutParameters!;
+                icon.LeftMargin = spacing + ui.Unit(11);
+                backIcon.LayoutParameters = icon;
+            }
+            window.SetGravity(GravityFlags.Center);
+            window.SetLayout(size.Width, -1);
+            return;
+        }
         var compact = size.Compact;
         var landscapePhone = size.LandscapePhone;
         var roundTop = compact && !landscapePhone;
@@ -355,6 +391,32 @@ internal sealed class WorkbenchForm
         child = parent = null;
         Closed?.Invoke();
     }
+
+    private void RequestClose()
+    {
+        if (closeRequested is { } request)
+        {
+            ui.Run(request);
+        }
+        else
+        {
+            Dismiss();
+        }
+    }
+
+    private void HandleBack()
+    {
+        if (fullScreen)
+        {
+            RequestClose();
+        }
+        else
+        {
+            Dismiss();
+        }
+    }
+
+    internal void CaptureClose(Action request) => closeRequested = request;
 
     internal void SetCancelable(bool enabled)
     {

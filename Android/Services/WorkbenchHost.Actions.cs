@@ -52,8 +52,10 @@ internal sealed partial class WorkbenchHost
                 case "reauthorizeProject":
                 case "importSubtitles":
                 case "openMedia":
-                case "importStyles":
                 case "relinkImage": Pick(action, args); break;
+                case "effectLibrary":
+                    OpenEffectLibrary(args);
+                    break;
                 case "taskRelink":
                     if (authorizingVideoJob is null)
                     {

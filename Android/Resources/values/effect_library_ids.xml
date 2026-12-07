@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <item name="welcome_library" type="id" />
+  <item name="workbench_library" type="id" />
+  <item name="effects_import" type="id" />
+  <item name="styles_library" type="id" />
+  <item name="effects_library" type="id" />
+  <item name="library_screen" type="id" />
+  <item name="library_close" type="id" />
+  <item name="library_back" type="id" />
+  <item name="library_styles" type="id" />
+  <item name="library_effects" type="id" />
+  <item name="library_transfer" type="id" />
+  <item name="library_import" type="id" />
+  <item name="library_export" type="id" />
+  <item name="library_review" type="id" />
+  <item name="library_editor" type="id" />
+  <item name="library_preview" type="id" />
+  <item name="library_preview_frame" type="id" />
+  <item name="library_completions" type="id" />
+  <item name="library_show_completions" type="id" />
+  <item name="library_new_style" type="id" />
+  <item name="library_new_effect" type="id" />
+  <item name="library_source" type="id" />
+  <item name="library_name" type="id" />
+  <item name="library_builtin_fadein" type="id" />
+  <item name="library_preview_play" type="id" />
+  <item name="library_preview_position" type="id" />
+  <item name="library_save" type="id" />
+  <item name="library_import_confirm" type="id" />
+  <item name="library_export_selection" type="id" />
+  <item name="library_export_save" type="id" />
+  <item name="library_export_all" type="id" />
+</resources>

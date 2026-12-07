@@ -1,6 +1,7 @@
 using Android.Content;
 using Android.Provider;
 using Android.Systems;
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -101,14 +102,32 @@ internal sealed class DocumentStore(Context context)
 
     internal Task CopyImageToStage(Uri uri, string path, CancellationToken token) => CopyToStage(uri, path, token);
 
-    internal async Task CopyToStage(Uri uri, string path, CancellationToken token)
+    internal async Task<long> CopyToStage(Uri uri, string path, CancellationToken token, long maximumBytes = long.MaxValue)
     {
         token.ThrowIfCancellationRequested();
         using var input = resolver.OpenInputStream(uri) ?? throw new IOException("无法读取所选文件。");
         await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true);
-        await input.CopyToAsync(output, token).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        output.Flush(true);
+        var buffer = ArrayPool<byte>.Shared.Rent(65536);
+        try
+        {
+            long written = 0;
+            while (await input.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false) is var count && count > 0)
+            {
+                written += count;
+                if (written > maximumBytes)
+                {
+                    throw new InvalidDataException("所选文件超过资源包大小限制。");
+                }
+                await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+            }
+            token.ThrowIfCancellationRequested();
+            output.Flush(true);
+            return written;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     internal void CopyFrom(Uri uri, string path)

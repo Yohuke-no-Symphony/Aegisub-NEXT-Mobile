@@ -706,6 +706,14 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
                 screen.RequestRender();
             }, title == selected);
             button.TextSize = 13;
+            if (title == "样式库")
+            {
+                button.Id = Resource.Id.styles_library;
+            }
+            else if (title == "特效库")
+            {
+                button.Id = Resource.Id.effects_library;
+            }
             button.SetTextColor(foreground);
             button.Selected = title == selected;
             if (button.Selected)
@@ -817,7 +825,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
             var matching = styles.Values.Where(preset => JsonNode.DeepEquals(preset["style"], selectedCue["style"])).ToArray();
             selectedPreset = (matching.FirstOrDefault(preset => preset.Text("name") == selectedCue.Text("styleName")) ?? matching.FirstOrDefault())?["id"]?.ToString();
         }
-        var import = Ui.Button("导入样式", () => Host.Perform("importStyles"));
+        var import = Ui.Button("导入样式", () => Host.Perform("effectLibrary", new() { ["page"] = "transfer" }));
         import.Id = Resource.Id.styles_import;
         var apply = Ui.Button("应用样式", () =>
         {
@@ -869,15 +877,10 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
                 }, StyleSample(style));
                 card.LongClick += (_, _) => Ui.Choose(preset.Text("name"), id.StartsWith("project:") ?
                     [("保存样式", () => Ui.Prompt("样式名称", preset.Text("name"), name => Ui.Command("saveStyle", new() { ["name"] = name, ["style"] = preset["style"]!.DeepClone() })))] :
-                    [("编辑样式", () => RichCueDialog.Style(Ui, preset["style"] as JsonObject, patch =>
+                    [("编辑样式", () => Host.Perform("effectLibrary", new()
                     {
-                        var style = preset["style"]!.DeepClone().AsObject();
-                        foreach (var field in patch)
-                        {
-                            style[field.Key] = field.Value?.DeepClone();
-                        }
-                        Ui.Command("saveStyle", new() { ["presetId"] = id, ["name"] = preset.Text("name"), ["style"] = style });
-                    })), ("删除", () => Ui.Confirm("删除样式", () => Ui.Command("removeStyle", new() { ["presetId"] = id })))]);
+                        ["page"] = "styles", ["editor"] = "style", ["preset"] = preset.DeepClone()
+                    }))]);
                 cards.AddView(card);
             }
             libraryBody.AddView(cards);
@@ -1092,6 +1095,9 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
         apply.Alpha = apply.Enabled ? 1 : 0.4f;
         tools.AddView(apply);
         tools.AddView(Ui.Button("新建脚本", () => EffectScript(null)));
+        var import = Ui.Button("导入特效", () => Host.Perform("effectLibrary", new() { ["page"] = "transfer" }));
+        import.Id = Resource.Id.effects_import;
+        tools.AddView(import);
         body.AddView(Ui.Strip(tools));
         if (presets.Count == 0)
         {
@@ -1114,9 +1120,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
                 }, preview);
                 card.LongClick += (_, _) => Ui.Choose(preset.Text("name"), id.Contains(':') ?
                     [("查看脚本", () => EffectScript(preset))] :
-                    [("查看脚本", () => EffectScript(preset)), ("编辑个人特效", () => EffectScript(preset, canUpdate: true)),
-                     ("移除个人特效", () => Ui.Confirm("移除个人特效？",
-                        () => Ui.Command("removeEffectPreset", new() { ["presetId"] = id })))]);
+                    [("查看脚本", () => EffectScript(preset)), ("编辑个人特效", () => EffectScript(preset, canUpdate: true))]);
                 grid.AddView(card);
             }
             body.AddView(grid);
@@ -1139,90 +1143,13 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
 
     private void EffectScript(JsonObject? preset, bool canUpdate = false)
     {
-        var form = new WorkbenchForm(Ui, "特效脚本", "effects_script", close: "取消", scroll: false);
-        var name = new EditText(Ui.Activity)
+        Host.Perform("effectLibrary", new()
         {
-            Text = preset.Text("name"),
-            Hint = Ui.L("特效名称"),
-            ContentDescription = Ui.L("特效名称"),
-            TextSize = 15,
-            InputType = InputTypes.ClassText | InputTypes.TextFlagNoSuggestions
-        };
-        name.SetSingleLine(true);
-        form.Rows.AddView(name, -1, Ui.Unit(42));
-        var source = new EditText(Ui.Activity)
-        {
-            Id = Resource.Id.effects_script_source,
-            Text = preset.Text("source"),
-            ContentDescription = Ui.L("特效 DSL 源码"),
-            TextSize = 14,
-            Typeface = Android.Graphics.Typeface.Monospace,
-            Gravity = GravityFlags.Top | GravityFlags.Start,
-            InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine | InputTypes.TextFlagNoSuggestions
-        };
-        source.Background = Ui.Background(Ui.Inset, 8);
-        source.SetTextColor(Ui.Foreground);
-        source.SetPadding(Ui.Unit(8), Ui.Unit(8), Ui.Unit(8), Ui.Unit(8));
-        form.Rows.AddView(source, new LinearLayout.LayoutParams(-1, 0, 1) { TopMargin = Ui.Unit(8) });
-        var save = Ui.Button(preset == null ? "存入特效库" : "另存副本", () => Save(update: false));
-        form.Header.AddView(save, new FrameLayout.LayoutParams(-2, -1, GravityFlags.End));
-        TextView? update = null;
-        if (canUpdate)
-        {
-            update = Ui.Button("更新当前特效", () => Save(update: true));
-            form.Rows.AddView(update, -1, Ui.Unit(42));
-        }
-        void Save(bool update)
-        {
-            var title = name.Text?.Trim() ?? "";
-            var value = source.Text ?? "";
-            if (title.Length == 0 || value.Length == 0)
-            {
-                return;
-            }
-            var personalNames = Host.State.Rows("effectPresets").Where(item => !item.Text("id").StartsWith("builtin:", StringComparison.Ordinal))
-                .Select(item => item.Text("name")).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (!update && preset != null && personalNames.Contains(title))
-            {
-                var copy = $"{title} {Ui.L("副本")}";
-                var suggestion = copy;
-                for (var index = 2; personalNames.Contains(suggestion); index++)
-                {
-                    suggestion = $"{copy} {index}";
-                }
-                Ui.Prompt("副本名称", suggestion, name => Store(name.Trim(), value, update: false));
-                return;
-            }
-            Store(title, value, update);
-        }
-        void Store(string title, string value, bool update)
-        {
-            if (title.Length == 0)
-            {
-                throw new FormatException("请输入特效名称。");
-            }
-            var args = new JsonObject { ["name"] = title, ["source"] = value, ["copy"] = preset != null && !update };
-            if (update && preset?["id"] is { } id)
-            {
-                args["presetId"] = id.DeepClone();
-            }
-            Ui.Command("saveEffect", args);
-            form.Dismiss();
-        }
-        void Validate()
-        {
-            save.Enabled = !string.IsNullOrWhiteSpace(name.Text) && source.Length() > 0;
-            save.Alpha = save.Enabled ? 1 : .45f;
-            if (update != null)
-            {
-                update.Enabled = save.Enabled;
-                update.Alpha = save.Alpha;
-            }
-        }
-        name.TextChanged += (_, _) => Validate();
-        source.TextChanged += (_, _) => Validate();
-        Validate();
-        form.Show();
+            ["page"] = "effects",
+            ["editor"] = "script",
+            ["preset"] = preset?.DeepClone(),
+            ["edit"] = preset is null || canUpdate
+        });
     }
 
     internal View Assets() => new ProjectAssetsPanel(Ui, () => screen.SelectedTrack, assetBrowser, clip => screen.Select(clip, move: false));

@@ -2,17 +2,18 @@ import SwiftUI
 
 struct EffectsPanel: View {
     let session: WorkbenchSession
+    let importEffects: () -> Void
+    let editScript: (EffectScriptDraft) -> Void
     @SceneStorage("workbench.effect-section") private var section = EffectSection.editing
     @State private var selectedEffect: String?
     @State private var selectedPresetID: String?
-    @State private var draft: EffectScriptDraft?
-    @State private var removal: SubtitleEffectPreset?
 
     var body: some View {
         VStack(spacing: 0) {
             Picker("特效功能", selection: $section) {
                 ForEach(EffectSection.allCases) { entry in
                     Text(entry.title).tag(entry)
+                        .accessibilityIdentifier(entry == .library ? "effects.library" : "")
                 }
             }
             .pickerStyle(.segmented)
@@ -24,14 +25,6 @@ struct EffectsPanel: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .sheet(item: $draft) { draft in
-            EffectScriptEditor(session: session, draft: draft)
-        }
-        .confirmationDialog("移除个人特效？", isPresented: Binding(
-            get: { removal != nil }, set: { if !$0 { removal = nil } }
-        ), presenting: removal) { preset in
-            Button("移除 \(preset.name)", role: .destructive) { session.removeEffectPreset(preset) }
-        }
         .onChange(of: session.selectedSceneLayerID) { _, _ in selectedEffect = nil }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workbench.effects")
@@ -68,9 +61,12 @@ struct EffectsPanel: View {
         .disabled(preset == nil || session.selectedSceneClip == nil)
         .accessibilityIdentifier("effects.apply")
         Button("新建脚本", systemImage: "square.and.pencil") {
-            draft = EffectScriptDraft(title: "", source: "")
+            editScript(EffectScriptDraft())
         }
         .buttonStyle(.bordered)
+        Button("导入特效", systemImage: "square.and.arrow.down", action: importEffects)
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("effects.import")
     }
 
     @ViewBuilder
@@ -88,9 +84,6 @@ struct EffectsPanel: View {
                         .accessibilityIdentifier("effects.card.\(preset.id)")
                         .contextMenu {
                             Button("查看脚本", systemImage: "doc.text") { openScript(preset) }
-                            if !preset.id.hasPrefix("project:") && !preset.id.hasPrefix("builtin:") {
-                                Button("移除个人特效", systemImage: "trash", role: .destructive) { removal = preset }
-                            }
                         }
                         .accessibilityAction(named: Text("查看脚本")) { openScript(preset) }
                     }
@@ -153,7 +146,7 @@ struct EffectsPanel: View {
     private var effect: SubtitleEffect? { effects.first { $0.id == selectedEffect } }
 
     private func openScript(_ preset: SubtitleEffectPreset) {
-        draft = EffectScriptDraft(title: preset.name, source: preset.source)
+        editScript(EffectScriptDraft(preset: preset))
     }
 
     private func apply(_ preset: SubtitleEffectPreset) {

@@ -24,6 +24,19 @@ dotnet build Android/AegiNext.Mobile.Android.csproj
 
 Apple 测试结果位于 `Apple/build/TestResults/`。发布构建将 Git 锁定的桌面核心导出至隔离目录。开发联调可通过 `./Apple/Distribution/build-core.sh --core-source PATH` 指定桌面源码。
 
+Android 联调也可以使用本地桌面源码。先准备带移动端构建补丁的副本，再将其传给 `AegiNextSourceRoot`。
+
+```bash
+desktop_core=$(cd ../aegi-next && pwd)
+mobile_core=$(mktemp -d)
+bash -euo pipefail -c '
+    source Shared/Distribution/core-source.sh
+    resolve_mobile_core "$1"
+    prepare_mobile_core_source "$2" "$source_repository"
+' prepare-mobile-core "$desktop_core" "$mobile_core"
+dotnet build Android/AegiNext.Mobile.Android.csproj -p:AegiNextSourceRoot="$mobile_core"
+```
+
 两端随包分发 Koumori `2026.10.25.14` 模型及许可。构建脚本从子模块的 `Models/koumori` 或相邻训练仓库的 `aegi-next-koumori/artifacts/model` 读取八个文件，也可通过 `AEGINEXT_KOUMORI_MODEL_DIR` 指定目录。模型按固定清单校验 SHA-256。
 
 ## 双端验收
@@ -71,6 +84,8 @@ Android 会使用 NDK 从固定的 Cisco OpenH264 2.7.0 源码编译备用 H.264
 顶部「导出」可按全部或所选轨道生成 ASS、SRT、LRC 或增强 LRC 文件。增强 LRC 保留逐词时间。格式转换有损失或关联媒体的播放零点未知时，面板会展示诊断，确认后才打开文件保存位置。视频烧录支持 SDR H.264／AAC MP4。「工程 → 任务中心」可查看音频分析和视频压制进度、取消任务并存储已完成的影片。iOS 可为用户发起的压制提供后台继续时间。默认构建使用桌面共享的 Skia／HarfBuzz 渲染器，视频预览与烧录共用该渲染路径。开发时可用 `--system-renderer` 单独构建 Core Text 兼容路径。
 
 「工程 → 设置」提供快捷键、外观与语言、配色、后续处理、音频分析、预览和压制预设。可导入桌面版 v1–v4 的 `.aegisettings`，应用移动端支持的字段并保留桌面数据，重新导出后可回导 PC。
+
+从欢迎页或工作台打开「资源库」管理个人样式与特效脚本。在「导入与导出」中混选 `.aegilibrary`、`.aegistyles`、`.ass`、`.aegieffect` 或 `.aegifx`，核对预览与冲突后确认导入。勾选要分享的已保存条目即可导出 `.aegilibrary`。所选样式的完整字体族都在个人库时，可以随包导出。特效脚本支持高亮和补全，调整样例文字、时长、样式和参数可预览当前草稿。
 
 ### 工程续编
 

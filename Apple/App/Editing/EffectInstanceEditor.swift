@@ -55,8 +55,8 @@ struct EffectInstanceEditor: View {
                 .buttonStyle(.borderedProminent)
         }
         .font(.subheadline)
-        .sheet(item: $draft) { draft in
-            EffectScriptEditor(session: session, draft: draft)
+        .fullScreenCover(item: $draft) { draft in
+            ResourceLibraryView(session: session, route: ResourceLibraryRoute(page: .effects, script: draft))
         }
         .onAppear(perform: restore)
         .onChange(of: effect) { _, _ in restore() }
@@ -76,7 +76,7 @@ struct EffectInstanceEditor: View {
             .buttonStyle(.bordered)
             Menu {
                 Button("查看脚本", systemImage: "doc.text") {
-                    draft = EffectScriptDraft(title: effect.name, source: effect.source)
+                    draft = EffectScriptDraft(title: effect.name, source: effect.source, mode: .readOnly)
                 }
                 Button("移除当前实例", systemImage: "trash", role: .destructive) {
                     session.removeEffect(effect, layerID: clip.id)

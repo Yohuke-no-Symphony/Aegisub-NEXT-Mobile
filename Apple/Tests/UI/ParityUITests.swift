@@ -34,6 +34,11 @@ final class ParityUITests: XCTestCase {
         try orient(app, to: orientation)
         XCTAssertEqual(create.label.lowercased(), language == "en" ? "new project" : "新建工程")
         try capture("welcome", in: app, orientation: orientation, identifiers: ["welcome.new", "welcome.open"])
+        try element("welcome.library", in: app).tap()
+        try capture("library", in: app, orientation: orientation,
+                    identifiers: ["library.close", "library.styles", "library.effects", "library.transfer"],
+                    viewportID: "parity.library")
+        try element("library.close", in: app).tap()
         create.tap()
 
         _ = try element("workbench.preview", in: app)
@@ -43,10 +48,16 @@ final class ParityUITests: XCTestCase {
         try capture("workbench", in: app, orientation: orientation, identifiers: anchors + [compact ? "phone.timeline" : "workbench.layouts"])
         try element(panelSelector, in: app).tap()
         try capture("styles", in: app, orientation: orientation, identifiers: ["workbench.preview", "styles.panel", panelSelector])
+        try checkLibraryImport("styles", title: language == "en" ? "Style Library" : "样式库", in: app)
 
         let effectsSelector = compact ? "phone.effects" : "dock.effects"
         try element(effectsSelector, in: app).tap()
         try capture("effects", in: app, orientation: orientation, identifiers: ["workbench.preview", "effects.panel", effectsSelector])
+        try checkLibraryImport("effects", title: language == "en" ? "Effect Library" : "特效库", in: app)
+
+        try element("workbench.project", in: app).tap()
+        try element("workbench.library", in: app).tap()
+        try captureLibraryDetails(in: app, orientation: orientation)
 
         try element("workbench.export", in: app).tap()
         try capture("export", in: app, orientation: orientation, identifiers: ["export.sheet", "export.close"])
@@ -64,6 +75,55 @@ final class ParityUITests: XCTestCase {
         try element("workbench.project", in: app).tap()
         try element("workbench.tasks", in: app).tap()
         try capture("tasks", in: app, orientation: orientation, identifiers: ["tasks.sheet", "tasks.close"])
+    }
+
+    private func checkLibraryImport(_ panel: String, title: String, in app: XCUIApplication) throws {
+        let identifier = "\(panel).library"
+        let label = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        let tab = label.exists && label.isHittable ? label : app.segmentedControls.buttons[title].firstMatch
+        guard tab.exists || tab.waitForExistence(timeout: 5) else {
+            throw ParityUIError.missingElement(identifier)
+        }
+        tab.tap()
+        try element("\(panel).import", in: app).tap()
+        _ = try element("library.import", in: app)
+        try element("library.close", in: app).tap()
+    }
+
+    private func captureLibraryDetails(in app: XCUIApplication, orientation: UIDeviceOrientation) throws {
+        try element("library.styles", in: app).tap()
+        try element("library.new.style", in: app).tap()
+        let name = try element("library.name", in: app)
+        name.tap()
+        name.typeText("Parity style")
+        try element("library.save", in: app).tap()
+
+        try element("library.effects", in: app).tap()
+        try element("library.new.effect", in: app).tap()
+        try capture("libraryeditor", in: app, orientation: orientation,
+                    identifiers: ["library.back", "library.name", "library.source"],
+                    viewportID: "parity.library")
+        try element("library.back", in: app).tap()
+
+        try reveal("library.builtin.fadein", in: app).tap()
+        let play = try reveal("library.preview.play", in: app)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: play)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
+        try reveal("library.preview.position", in: app).adjust(toNormalizedSliderPosition: 0.5)
+        try capture("librarypreview", in: app, orientation: orientation,
+                    identifiers: ["library.back", "library.preview.frame", "library.preview.play"],
+                    viewportID: "parity.library")
+        try element("library.back", in: app).tap()
+
+        try element("library.transfer", in: app).tap()
+        try element("library.export", in: app).tap()
+        try element("library.export.all", in: app).tap()
+        XCTAssertTrue(try element("library.export.save", in: app).isEnabled)
+        try capture("libraryexport", in: app, orientation: orientation,
+                    identifiers: ["library.back", "library.export.all", "library.export.save"],
+                    viewportID: "parity.library")
+        try element("library.back", in: app).tap()
+        try element("library.close", in: app).tap()
     }
 
     private func orient(_ app: XCUIApplication, to orientation: UIDeviceOrientation) throws {
@@ -89,8 +149,19 @@ final class ParityUITests: XCTestCase {
         return element
     }
 
+    private func reveal(_ identifier: String, in app: XCUIApplication) throws -> XCUIElement {
+        let target = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.83))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.35))
+        for _ in 0..<5 {
+            if target.exists && target.isHittable { return target }
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
+        throw ParityUIError.missingElement(identifier)
+    }
+
     private func capture(_ name: String, in app: XCUIApplication, orientation: UIDeviceOrientation,
-                         identifiers: [String], modal: String? = nil) throws {
+                         identifiers: [String], modal: String? = nil, viewportID: String? = nil) throws {
         let positions = try identifiers.map { identifier in
             let control = try element(identifier == "effects.panel" ? "workbench.effects" : identifier, in: app)
             let bounds = switch identifier {
@@ -106,7 +177,7 @@ final class ParityUITests: XCTestCase {
             throw ParityUIError.unexpectedOrientation(name, landscape: landscape, size: frame.size)
         }
         let workbenchStates = ["welcome", "workbench", "styles", "effects"]
-        let viewportIdentifier = workbenchStates.contains(name) ? "parity.screen" : "\(modal ?? name).sheet"
+        let viewportIdentifier = viewportID ?? (workbenchStates.contains(name) ? "parity.screen" : "\(modal ?? name).sheet")
         let viewport = try rectangle(element(viewportIdentifier, in: app).frame)
         if workbenchStates.contains(name) { windowViewport = viewport }
         let capture = XCUIScreen.main.screenshot()

@@ -175,6 +175,7 @@ internal sealed partial class WorkbenchToolbar
                 {
                     AddWelcomeRow(actions, Ui.Identify(WelcomeRow("恢复未保存的工程", "undo", () => Host.Perform("recoverProject")), "welcome_recover"));
                 }
+                AddWelcomeRow(actions, Ui.Identify(WelcomeRow("资源库", "styles", OpenEffectLibrary), "welcome_library"));
             }
             var recentJson = Host.State["recentProjects"]?.ToJsonString() ?? "";
             if (recentsSnapshot != recentJson)
@@ -344,6 +345,7 @@ internal sealed partial class WorkbenchToolbar
             ],
             [
                 ("设置", "settings", screen.Settings.Show),
+                ("资源库", "styles", OpenEffectLibrary),
                 ("任务中心", "tasks", Tasks)
             ]);
     }
@@ -384,6 +386,7 @@ internal sealed partial class WorkbenchToolbar
                     "导入字幕" => "workbench_import_subtitles",
                     "合并工程" => "workbench_merge",
                     "设置" => "workbench_settings",
+                    "资源库" => "workbench_library",
                     "任务中心" => "workbench_tasks",
                     _ => null
                 };
@@ -536,6 +539,7 @@ internal sealed partial class WorkbenchToolbar
         items.AddView(group, -1, -2);
         AddGroupedRow(group, ActionRow("打开工程", "folder", () => Host.Perform("openProject")));
         AddGroupedRow(group, Ui.Identify(ActionRow("工程素材", "assets", screen.ShowAssets), "workbench_assets"));
+        AddGroupedRow(group, Ui.Identify(ActionRow("资源库", "styles", OpenEffectLibrary), "workbench_library"));
         AddGroupedRow(group, Ui.Identify(ActionRow("导入字幕", "subtitles", () => Host.Perform("importSubtitles")), "workbench_import_subtitles"));
         AddGroupedRow(group, ActionRow("打开或重新连接媒体", "relink", () => Host.Perform("openMedia")));
         AddGroupedRow(group, ActionRow("保存工程", "save", () => Host.Perform("saveProject")));

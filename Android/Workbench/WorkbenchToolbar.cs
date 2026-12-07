@@ -11,6 +11,8 @@ internal sealed partial class WorkbenchToolbar(WorkbenchScreen screen)
 
     private void Tasks() => new TaskCenterPanel(Ui).Show();
 
+    private void OpenEffectLibrary() => Host.Perform("effectLibrary");
+
     private void Audition(int command)
     {
         if (screen.Cue is not { } cue)

@@ -8,6 +8,7 @@ struct ProjectWelcomeView: View {
     let open: (RecentProject) -> Void
     let recover: () -> Void
     let settings: () -> Void
+    let library: () -> Void
     @State private var search = ""
 
     private var filteredEntries: [RecentProject] {
@@ -23,6 +24,8 @@ struct ProjectWelcomeView: View {
                         .accessibilityIdentifier("welcome.new")
                     Button("打开工程", systemImage: "folder", action: browse)
                         .accessibilityIdentifier("welcome.open")
+                    Button("资源库", systemImage: "books.vertical", action: library)
+                        .accessibilityIdentifier("welcome.library")
                     if hasRecovery {
                         Button("恢复未保存的工程", systemImage: "arrow.counterclockwise", action: recover)
                             .accessibilityIdentifier("welcome.recover")

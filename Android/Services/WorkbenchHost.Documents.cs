@@ -11,7 +11,8 @@ namespace AegiNext.Mobile.AndroidApp;
 
 internal sealed partial class WorkbenchHost
 {
-    private void Pick(string action, JsonObject options, bool folder = false, string? create = null, bool many = false)
+    private void Pick(string action, JsonObject options, bool folder = false, string? create = null, bool many = false,
+        string? mimeType = null, bool persist = true)
     {
         var images = action is "importImages" or "relinkImage";
         if (images)
@@ -26,7 +27,8 @@ internal sealed partial class WorkbenchHost
         if (!folder)
         {
             intent.AddCategory(Intent.CategoryOpenable);
-            intent.SetType(images ? "image/*" : create is null ? "*/*" : action == "taskSave" ? "video/mp4" : "application/octet-stream");
+            intent.SetType(mimeType ?? (images ? "image/*" : create is null ? "*/*" :
+                action == "taskSave" ? "video/mp4" : "application/octet-stream"));
             if (images)
             {
                 intent.PutExtra(Intent.ExtraMimeTypes, new[] { "image/png", "image/jpeg", "image/gif", "image/bmp", "image/webp", "image/x-ms-bmp" });
@@ -42,10 +44,23 @@ internal sealed partial class WorkbenchHost
         {
             intent.PutExtra(DocumentsContract.ExtraInitialUri, projectDocument);
         }
-        intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission | ActivityFlags.GrantPersistableUriPermission);
+        intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission);
+        if (persist)
+        {
+            intent.AddFlags(ActivityFlags.GrantPersistableUriPermission);
+        }
         pendingAction = action;
         pendingOptions = options;
-        activity.StartActivityForResult(intent, PICK_DOCUMENT);
+        try
+        {
+            activity.StartActivityForResult(intent, PICK_DOCUMENT);
+        }
+        catch
+        {
+            pendingAction = null;
+            pendingOptions = new();
+            throw;
+        }
     }
 
     internal void OnActivityResult(int requestCode, Result resultCode, Intent? intent)
@@ -57,6 +72,12 @@ internal sealed partial class WorkbenchHost
         var options = pendingOptions;
         pendingAction = null;
         pendingOptions = new();
+        if (action is "effectLibraryImport" or "effectLibraryExport")
+        {
+            var result = resultCode == Result.Ok ? intent : null;
+            FinishEffectLibraryPicker(action, options, result is null ? [] : PickedDocuments(result));
+            return;
+        }
         if (resultCode != Result.Ok || intent is null)
         {
             if (action == "exportSubtitles")
@@ -66,21 +87,7 @@ internal sealed partial class WorkbenchHost
             DrainProjectOpen();
             return;
         }
-        var uris = new List<Uri>();
-        if (intent.ClipData is { } clip)
-        {
-            for (var i = 0; i < clip.ItemCount; i++)
-            {
-                if (clip.GetItemAt(i)?.Uri is { } item)
-                {
-                    uris.Add(item);
-                }
-            }
-        }
-        else if (intent.Data is { } uri)
-        {
-            uris.Add(uri);
-        }
+        var uris = PickedDocuments(intent);
         if (uris.Count == 0)
         {
             DrainProjectOpen();
@@ -106,7 +113,6 @@ internal sealed partial class WorkbenchHost
                 case "saveProjectAs": await RunProjectOperation(() => SaveAs(first)); break;
                 case "openMedia": await ChooseMedia(first); break;
                 case "importSubtitles": await ImportSubtitles(first, options); break;
-                case "importStyles": Execute(new() { ["kind"] = "importStyles", ["path"] = await Task.Run(() => documents.LocalCopy(first)) }); break;
                 case "mergeProjects": await ReviewProjectMerge(uris, options); break;
                 case "mergeAuthorizeFolder": mergePanel?.AddFolder?.Invoke(first); break;
                 case "exportSubtitles":
@@ -132,6 +138,26 @@ internal sealed partial class WorkbenchHost
             "taskRelink" => "无法恢复压制",
             _ => "AegiNext"
         });
+    }
+
+    private static List<Uri> PickedDocuments(Intent intent)
+    {
+        var uris = new List<Uri>();
+        if (intent.ClipData is { } clip)
+        {
+            for (var index = 0; index < clip.ItemCount; index++)
+            {
+                if (clip.GetItemAt(index)?.Uri is { } item)
+                {
+                    uris.Add(item);
+                }
+            }
+        }
+        else if (intent.Data is { } uri)
+        {
+            uris.Add(uri);
+        }
+        return uris;
     }
 
     private async Task ReviewProjectMerge(IReadOnlyList<Uri> uris, JsonObject options)

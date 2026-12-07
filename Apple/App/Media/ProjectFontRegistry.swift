@@ -10,6 +10,7 @@ struct ProjectFontReference: Decodable {
 enum ProjectFontRegistry {
     private static let extensions = Set(["otf", "ttf", "ttc", "otc", "font"])
     private static var registered: Set<URL> = []
+    private static var registeredByLibrary: [URL: Set<URL>] = [:]
 
     static func register(project: URL?, fonts: [ProjectFontReference], library: URL) {
         let hasScope = project?.startAccessingSecurityScopedResource() == true
@@ -27,14 +28,25 @@ enum ProjectFontRegistry {
                 register(URL(fileURLWithPath: path))
             }
         }
+        registerLibrary(library)
+    }
+
+    static func registerLibrary(_ library: URL) {
         let libraryFonts = library.deletingLastPathComponent().appending(path: "fonts", directoryHint: .isDirectory)
         let enumerator = FileManager.default.enumerator(
             at: libraryFonts, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         )
+        var files = Set<URL>()
         while let file = enumerator?.nextObject() as? URL {
-            register(file)
+            if extensions.contains(file.pathExtension.lowercased()) { files.insert(file) }
         }
+        for obsolete in registeredByLibrary[libraryFonts, default: []].subtracting(files) {
+            _ = CTFontManagerUnregisterFontsForURL(obsolete as CFURL, .process, nil)
+            registered.remove(obsolete)
+        }
+        for file in files { register(file) }
+        registeredByLibrary[libraryFonts] = files.intersection(registered)
     }
 
     private static func register(_ url: URL) {

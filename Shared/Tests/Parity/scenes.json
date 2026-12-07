@@ -5,6 +5,10 @@
     {"id": "workbench", "title": "工作台", "geometry": ["workbench.project", "workbench.export", "workbench.preview", "workbench.timeline"]},
     {"id": "styles", "title": "样式面板", "geometry": ["workbench.preview"]},
     {"id": "effects", "title": "特效面板", "geometry": ["workbench.preview"]},
+    {"id": "library", "title": "资源库", "geometry": ["library.styles", "library.effects", "library.transfer"]},
+    {"id": "libraryeditor", "title": "特效脚本编辑", "geometry": ["library.name", "library.source"]},
+    {"id": "librarypreview", "title": "特效草稿预览", "geometry": []},
+    {"id": "libraryexport", "title": "资源包导出选择", "geometry": ["library.export.all", "library.export.save"]},
     {"id": "export", "title": "导出面板", "geometry": ["export.close", "export.sheet"]},
     {"id": "settings", "title": "设置", "geometry": ["settings.close", "settings.sheet"]},
     {"id": "settingdetails", "title": "外观和语言", "geometry": ["settings.sheet"]},
@@ -100,6 +104,24 @@
       "gesture": "应用及编辑样式，编辑脚本和参数，新增、移动及删除关键帧",
       "verify": "比较样式与脚本反馈、参数保存、关键帧时码和同帧渲染。用设备缺少的字体播放双轨旧工程，核对系统字体回退、时间线正文和播放反馈。",
       "capture": "样式库、参数状态及同一帧预览"
+    },
+    {
+      "id": "effect-library-transfer",
+      "title": "资源库文件往返与冲突确认",
+      "entry": "欢迎页、工程菜单与更多 → 资源库 → 导入与导出",
+      "states": "混合选档、新增、重复、冲突、缺少字体、取消及失败",
+      "gesture": "用双端系统选择器导入桌面夹具；修改样式后重新导入，复核冲突并选择替换。混选独立样式、脚本和 ASS，复核后取消。勾选资源导出，取消存储后再次保存，交由桌面读取。",
+      "verify": "核对每行来源、默认跳过、允许替换和修订过期提示。检查字体随应用重启可用、所选资源与未编辑样式字段完整保留，以及库操作完成后的工程选区和撤销历史。",
+      "capture": "同一夹具的两端冲突确认、缺少字体和已选导出资源的配对截图"
+    },
+    {
+      "id": "effect-script-editing",
+      "title": "特效源码、补全与草稿预览",
+      "entry": "资源库 → 特效脚本，工作台 → 特效库或特效实例 → 查看脚本",
+      "states": "新建、个人编辑、内置与实例只读、无效草稿、已编译预览",
+      "gesture": "使用中日韩输入法及 emoji 在注释、字符串和可补全位置编辑；触摸和硬件键盘接受补全。改变样例文字、时长、样式和参数，再播放、暂停、循环与定位。",
+      "verify": "核对高亮类别、候选位置与替换长度。输入法组合保留选区，诊断可定位且原文仍可修复。内置及实例源码可另存副本，同一时刻预览和参数布局在双端对齐。",
+      "capture": "窄屏纵向及宽屏双列布局、补全列表、输入法组合与同帧预览"
     },
     {
       "id": "scene",

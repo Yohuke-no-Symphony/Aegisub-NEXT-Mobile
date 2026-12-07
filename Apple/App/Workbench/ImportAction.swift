@@ -1,7 +1,7 @@
 import UniformTypeIdentifiers
 
 enum ImportAction {
-    case project, media, styles, subtitles, saveDirectory, projectDirectory, projectAuthorization
+    case project, media, subtitles, saveDirectory, projectDirectory, projectAuthorization
     case mergeProjects
 
     var types: [UTType] {
@@ -16,8 +16,6 @@ enum ImportAction {
             [WorkbenchDocument.assType, WorkbenchDocument.srtType, WorkbenchDocument.lrcType, .plainText]
         case .saveDirectory, .projectDirectory:
             [.folder]
-        case .styles:
-            [WorkbenchDocument.styleType, WorkbenchDocument.assType, .zip, .plainText]
         }
     }
 }

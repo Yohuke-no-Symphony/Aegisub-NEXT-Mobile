@@ -94,6 +94,10 @@ class WorkbenchDevice:
             self.start()
             self.assert_new_project_language(language)
             self.capture("welcome", ["welcome.new", "welcome.open"])
+            self.tap("welcome.library")
+            self.capture("library", ["library.close", "library.styles", "library.effects", "library.transfer"],
+                         viewport_id="library.screen")
+            self.tap("library.close")
             self.tap("welcome.new")
             self.wait_for(["workbench.preview"])
             compact = "phone.styles" in self.tree()
@@ -106,9 +110,13 @@ class WorkbenchDevice:
             self.capture("workbench", anchors)
             self.tap(panel_selector)
             self.capture("styles", ["workbench.preview", "styles.panel", panel_selector])
+            self.check_library_import("styles")
             effects_selector = "phone.effects" if compact else "dock.effects"
             self.tap(effects_selector)
             self.capture("effects", ["workbench.preview", "effects.panel", effects_selector])
+            self.check_library_import("effects")
+            self.tap_project_action("workbench.library")
+            self.capture_library_details()
             self.tap("workbench.export")
             self.capture("export", ["export.sheet", "export.close"])
             self.tap("export.close")
@@ -126,6 +134,43 @@ class WorkbenchDevice:
         finally:
             self.close()
             self.shell("rm", "-f", DUMP_PATH)
+
+    def check_library_import(self, panel):
+        self.tap(f"{panel}.library")
+        self.tap(f"{panel}.import")
+        self.wait_for(["library.import"])
+        self.tap("library.close")
+
+    def capture_library_details(self):
+        self.tap("library.styles")
+        self.tap("library.new.style")
+        self.tap("library.name")
+        self.shell("input", "text", "Parity%sstyle")
+        self.tap("library.save")
+
+        self.tap("library.effects")
+        self.tap("library.new.effect")
+        self.capture("libraryeditor", ["library.back", "library.name", "library.source"],
+                     viewport_id="library.editor")
+        self.tap("library.back")
+
+        self.reveal("library.builtin.fadein")
+        self.tap("library.builtin.fadein")
+        self.reveal("library.preview.frame", "library.preview.play", "library.preview.position")
+        self.assert_enabled("library.preview.play")
+        self.tap("library.preview.position")
+        self.capture("librarypreview", ["library.back", "library.preview.frame", "library.preview.play"],
+                     viewport_id="library.editor")
+        self.tap("library.back")
+
+        self.tap("library.transfer")
+        self.tap("library.export")
+        self.tap("library.export.all")
+        self.assert_enabled("library.export.save")
+        self.capture("libraryexport", ["library.back", "library.export.all", "library.export.save"],
+                     viewport_id="library.export.selection")
+        self.tap("library.back")
+        self.tap("library.close")
 
     def document(self):
         self.shell("uiautomator", "dump", DUMP_PATH, timeout=15)
@@ -145,6 +190,7 @@ class WorkbenchDevice:
         for filename, capture in (
             ("failure.png", lambda: self.screenshot()[0]),
             ("failure.xml", lambda: ET.tostring(self.document(), encoding="utf-8")),
+            ("failure-crash.txt", lambda: self.shell("logcat", "-b", "crash", "-d")),
             ("failure-logcat.txt", lambda: self.shell("logcat", "-d", "-t", "1500")),
         ):
             try:
@@ -186,6 +232,27 @@ class WorkbenchDevice:
         left, top, width, height = self.wait_for([identifier])[identifier]
         self.shell("input", "tap", str(left + width // 2), str(top + height // 2))
 
+    def reveal(self, *identifiers):
+        for _ in range(8):
+            nodes = self.tree()
+            if all(identifier in nodes for identifier in identifiers):
+                return
+            _, (_, _, width, height) = self.screenshot()
+            x = str(width * 85 // 100)
+            self.shell("input", "swipe", x, str(height * 78 // 100), x, str(height * 46 // 100), "350")
+        raise RuntimeError(f"滚动后未找到 {identifiers}")
+
+    def assert_enabled(self, identifier):
+        self.wait_for([identifier])
+        resource = f"{PACKAGE}:id/{identifier.replace('.', '_')}"
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            node = self.document().find(f".//node[@resource-id='{resource}']")
+            if node is not None and node.get("enabled") == "true":
+                return
+            time.sleep(0.3)
+        raise RuntimeError(f"预期操作可用 {identifier}")
+
     def tap_project_action(self, identifier):
         self.tap("workbench.project")
         if identifier not in self.wait_for(["workbench.welcome"]):
@@ -197,11 +264,12 @@ class WorkbenchDevice:
                     break
         self.tap(identifier)
 
-    def capture(self, name, identifiers, modal=None):
+    def capture(self, name, identifiers, modal=None, viewport_id=None):
         workbench = name in {"welcome", "workbench", "styles", "effects"}
-        nodes = self.wait_for(identifiers + (["workbench.screen"] if workbench else []))
+        viewport_id = viewport_id or ("workbench.screen" if workbench else f"{modal or name}.sheet")
+        nodes = self.wait_for([*identifiers, viewport_id])
         screenshot, screen = self.screenshot()
-        viewport = nodes["workbench.screen" if workbench else f"{modal or name}.sheet"]
+        viewport = nodes[viewport_id]
         if workbench:
             self.window_viewport = viewport
         (self.output / f"{name}.png").write_bytes(screenshot)

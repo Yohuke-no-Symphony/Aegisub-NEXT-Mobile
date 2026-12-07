@@ -104,13 +104,35 @@ final class EngineSession: @unchecked Sendable {
             request.previewWidth = width
             request.previewHeight = height
         }
+        return try render(request, width: width, height: height, allowsEmpty: preview)
+    }
+
+    func renderEffectScriptPreview(id: String, time: Double, width: Int, height: Int) throws -> CGImage? {
+        guard (1...8192).contains(width), (1...8192).contains(height) else { return nil }
+        let timestamp = MediaTimestamp(seconds: time)
+        if hasSharedRenderer {
+            let request = EngineCommand(kind: "effectScriptPreview", id: id, time: timestamp,
+                                        previewWidth: width, previewHeight: height)
+            return try render(request, width: width, height: height, allowsEmpty: true)
+        }
+        let request = EngineCommand(kind: "effectScriptPreviewFrame", id: id, time: timestamp)
+        let frame = try query(request, as: ProjectFrame.self)
+        let cues = frame.cues.enumerated().map { index, cue in
+            SubtitleOverlayFactory.make(cue: cue, stackIndex: index, playbackOffset: 0, width: frame.width,
+                                        height: frame.height, applyTransform: true)
+        }
+        return SubtitleFrameCompositor(cues: cues).makeOverlay(
+            time: time, size: CGSize(width: frame.width, height: frame.height))
+    }
+
+    private func render(_ request: EngineCommand, width: Int, height: Int, allowsEmpty: Bool) throws -> CGImage? {
         var buffer = AegiNextBuffer()
         defer { aegnext_buffer_release(&buffer) }
         let status = try JSONEncoder().encode(request).withUnsafeBytes { input in
             aegnext_session_render(handle, input.bindMemory(to: UInt8.self).baseAddress, input.count, &buffer)
         }
         try check(status, buffer: buffer)
-        if preview, buffer.length == 0 { return nil }
+        if allowsEmpty, buffer.length == 0 { return nil }
         guard buffer.length == width * height * 4, let pixels = buffer.data,
               let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
               let provider = CGDataProvider(dataInfo: nil, data: pixels, size: buffer.length, releaseData: { _, data, count in

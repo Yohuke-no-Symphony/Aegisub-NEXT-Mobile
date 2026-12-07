@@ -24,6 +24,19 @@ The root `./build-core.sh` prepares Debug dependencies for both platforms by def
 
 Apple test results are written to `Apple/build/TestResults/`. Release builds export the Git-pinned desktop core to an isolated directory. To develop against a local desktop checkout, run `./Apple/Distribution/build-core.sh --core-source PATH`.
 
+To test local desktop changes on Android, prepare a copy with the mobile build patches and pass it as `AegiNextSourceRoot`.
+
+```bash
+desktop_core=$(cd ../aegi-next && pwd)
+mobile_core=$(mktemp -d)
+bash -euo pipefail -c '
+    source Shared/Distribution/core-source.sh
+    resolve_mobile_core "$1"
+    prepare_mobile_core_source "$2" "$source_repository"
+' prepare-mobile-core "$desktop_core" "$mobile_core"
+dotnet build Android/AegiNext.Mobile.Android.csproj -p:AegiNextSourceRoot="$mobile_core"
+```
+
 Both platforms bundle the Koumori `2026.10.25.14` model and its license. The build scripts read eight files from `Models/koumori` in the submodule or from `aegi-next-koumori/artifacts/model` in the adjacent training repository. Set `AEGINEXT_KOUMORI_MODEL_DIR` to use another directory. The scripts verify the files' SHA-256 checksums against a pinned manifest.
 
 ## Cross-Platform Acceptance
@@ -71,6 +84,8 @@ Open a `.aeginext` file from **Project**, then use Files to select or relink med
 Use **Export** at the top of the workbench to write ASS, SRT, LRC, or Enhanced LRC files from all or selected tracks. Enhanced LRC retains word-level timing. If conversion loses information or the linked media's playback zero point is unknown, the export panel shows diagnostics and waits for confirmation before opening the save picker. Video export can burn subtitles into SDR H.264/AAC MP4 files. Open **Project → Task Center** to track audio analysis and video exports, cancel jobs, and save completed videos. iOS can grant background time for a user-initiated export. The default build uses the Skia/HarfBuzz renderer shared with the desktop app for both preview and video export. Use `--system-renderer` to build the Core Text compatibility path for development.
 
 **Project → Settings** includes shortcuts, appearance and language, colors, post-processing, audio analysis, preview, and export presets. You can import desktop `.aegisettings` files from versions 1–4. The app applies supported fields on mobile and preserves the desktop data so you can export the settings again and import them on desktop.
+
+Open **Resource Library** from the welcome screen or workbench to manage personal styles and effect scripts. In **Import & Export**, select any combination of `.aegilibrary`, `.aegistyles`, `.ass`, `.aegieffect`, and `.aegifx` files, then review conflicts before confirming. Select the saved items you want to share to export a `.aegilibrary` file. You can include fonts when every selected style's complete font family is in the app library. The script editor supports syntax highlighting and completion. Change the sample text, duration, style, or parameters to preview the current draft.
 
 ### Continuing a Project
 

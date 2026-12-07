@@ -7,13 +7,13 @@ struct StylesPanel: View {
     @State private var name = ""
     @State private var showName = false
     @State private var selectedPresetID: String?
-    @State private var removal: SubtitleStylePreset?
 
     var body: some View {
         VStack(spacing: 0) {
             Picker("样式功能", selection: $section) {
                 ForEach(StyleSection.allCases) { entry in
                     Text(entry.title).tag(entry)
+                        .accessibilityIdentifier(entry == .library ? "styles.library" : "")
                 }
             }
             .pickerStyle(.segmented)
@@ -55,11 +55,6 @@ struct StylesPanel: View {
             }
             .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("取消", role: .cancel) {}
-        }
-        .confirmationDialog("移除个人样式？", isPresented: Binding(
-            get: { removal != nil }, set: { if !$0 { removal = nil } }
-        ), presenting: removal) { preset in
-            Button("移除 \(preset.name)", role: .destructive) { session.removeStyle(preset) }
         }
         .onChange(of: session.cue?.id) { _, _ in selectedPresetID = nil }
         .accessibilityElement(children: .contain)
@@ -132,11 +127,6 @@ struct StylesPanel: View {
                             presetPreview(preset.style)
                         }
                         .accessibilityIdentifier("styles.card.\(preset.id)")
-                        .contextMenu {
-                            if !preset.id.hasPrefix("project:") {
-                                Button("移除个人样式", systemImage: "trash", role: .destructive) { removal = preset }
-                            }
-                        }
                     }
                 }
             }

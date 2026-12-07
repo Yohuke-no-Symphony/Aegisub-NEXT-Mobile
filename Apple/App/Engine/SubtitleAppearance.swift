@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct SubtitleAppearance: Codable, Hashable {
+struct SubtitleAppearance: Codable, Hashable, Sendable {
     var fontFamily: String?
     var fontSize: Double?
     var bold: Bool?
@@ -29,5 +29,23 @@ struct SubtitleAppearance: Codable, Hashable {
 
     var heading: String {
         [fontFamily, fontSize.map { String(format: "%g", $0) }].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    func changes(from current: SubtitleAppearance) -> SubtitleAppearance {
+        func difference<Value: Equatable>(_ key: KeyPath<SubtitleAppearance, Value?>) -> Value? {
+            self[keyPath: key] != current[keyPath: key] ? self[keyPath: key] : nil
+        }
+        let offsetChanged = shadowX != current.shadowX || shadowY != current.shadowY
+        return SubtitleAppearance(
+            fontFamily: difference(\.fontFamily), fontSize: difference(\.fontSize),
+            bold: difference(\.bold), italic: difference(\.italic), underline: difference(\.underline),
+            outlineWidth: difference(\.outlineWidth), colorHex: difference(\.colorHex),
+            outlineColorHex: difference(\.outlineColorHex), position: difference(\.position),
+            strikethrough: difference(\.strikethrough), letterSpacing: difference(\.letterSpacing),
+            fillBlur: difference(\.fillBlur), outlineBlur: difference(\.outlineBlur),
+            shadowX: offsetChanged ? shadowX ?? 2 : nil,
+            shadowY: offsetChanged ? shadowY ?? 2 : nil,
+            shadowBlur: difference(\.shadowBlur), shadowColorHex: difference(\.shadowColorHex)
+        )
     }
 }

@@ -32,9 +32,12 @@ internal sealed class SharedOverlayRenderer : IDisposable
 
     internal static AssStyleImportResult ImportAssStyles(string text, ImmutableArray<FontFamilyBundle> privateFonts)
     {
-        using var sizes = new AssFontSizeResolver(catalog: ConversionFonts(privateFonts));
+        using var sizes = CreateAssStyleSizeResolver(privateFonts);
         return AssSubtitleFormat.ParseStyles(text, sizes);
     }
+
+    internal static AssFontSizeResolver CreateAssStyleSizeResolver(ImmutableArray<FontFamilyBundle> privateFonts) =>
+        new(catalog: ConversionFonts(privateFonts));
 
     internal static SubtitleFormatWriteResult ExportAss(ProjectDocument document, MediaTime offset, string? projectDirectory,
         ImmutableArray<FontFamilyBundle> privateFonts)

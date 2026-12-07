@@ -446,24 +446,6 @@ final class WorkbenchSession {
         refresh(state, resetSelection: true)
     }
 
-    func importStyles(_ url: URL) {
-        withAccess(url) {
-            do {
-                let bytes = try coordinatedRead(url)
-                let location = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-                try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true)
-                defer { try? FileManager.default.removeItem(at: location) }
-                let input = location.appending(path: url.lastPathComponent)
-                try bytes.write(to: input)
-                var command = EngineCommand(kind: "importStyles")
-                command.path = input.path
-                perform(command, persist: false)
-            } catch {
-                show(error)
-            }
-        }
-    }
-
     func prepareMediaRelink(_ url: URL) async -> MediaRelinkRequest? {
         guard !isSavingProject else { return nil }
         let token = UUID()
@@ -699,10 +681,12 @@ final class WorkbenchSession {
         return perform(command, persist: false)
     }
 
-    func removeStyle(_ preset: SubtitleStylePreset) {
-        var command = EngineCommand(kind: "removeStyle")
-        command.presetId = preset.id
-        perform(command, persist: false)
+    func refreshEffectLibrary() throws {
+        if let core, snapshot != nil {
+            snapshot = try core.state(library: libraryDirectory)
+            previewRevision &+= 1
+        }
+        ProjectFontRegistry.registerLibrary(libraryDirectory)
     }
 
     func applyEffect(_ preset: SubtitleEffectPreset, layerID: String) {
@@ -712,19 +696,6 @@ final class WorkbenchSession {
         command.name = preset.name
         command.source = preset.source
         perform(command)
-    }
-
-    func saveEffect(_ name: String, source: String) {
-        var command = EngineCommand(kind: "saveEffect")
-        command.name = name
-        command.source = source
-        perform(command, persist: false)
-    }
-
-    func removeEffectPreset(_ preset: SubtitleEffectPreset) {
-        var command = EngineCommand(kind: "removeEffectPreset")
-        command.presetId = preset.id
-        perform(command, persist: false)
     }
 
     func updateEffect(layerID: String, effect: SubtitleEffect, start: MediaTimestamp, end: MediaTimestamp,
