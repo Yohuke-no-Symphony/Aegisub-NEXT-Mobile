@@ -61,3 +61,12 @@ verify_device_binary() {
     platform=$(binary_apple_platform "$binary")
     [[ $platform == IOS ]] || fail "Expected an iOS device slice at $binary, found '${platform:-unknown}'."
 }
+
+mobile_bridge_sha256() (
+    cd -- "$repo_root"
+    export LC_ALL=C
+    find Apple/NativeCore Shared/Engine Shared/Resources/effect-script-hints.json \
+        \( -name bin -o -name obj \) -prune -o \
+        -type f \( -name '*.cs' -o -name '*.csproj' -o -name '*.h' -o -name 'effect-script-hints.json' \) -print0 |
+        /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'
+)

@@ -58,7 +58,7 @@ internal static partial class EngineSnapshot
         });
     }
 
-    internal static byte[] Frame(PreparedProjectScene scene, MediaTime time)
+    internal static byte[] Frame(PreparedProjectScene scene, MediaTime time, bool convertStyleToCanvasUnits = false)
     {
         var document = scene.Document;
         var layers = SceneEvaluator.Evaluate(scene, time);
@@ -79,6 +79,10 @@ internal static partial class EngineSnapshot
                         StrokeWidth = layer.HasStrokeWidthAnimation ? layer.StrokeWidth : cue.Style.StrokeWidth,
                         FontSize = layer.HasFontSizeAnimation ? layer.FontSize : cue.Style.FontSize
                     };
+                    if (convertStyleToCanvasUnits)
+                    {
+                        style = SubtitleStyleScaling.ToCanvasUnits(style, document.Width, document.Height);
+                    }
                     WriteCue(writer, cue, layer.Source, style, layer);
                 }
             }

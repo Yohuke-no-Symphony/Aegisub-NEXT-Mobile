@@ -141,18 +141,19 @@ internal sealed class MobileEffectLibrary : IDisposable
         var patch = request.Field("style");
         repository.UpdateStylesAsync(current =>
         {
-            var previous = id.HasValue ? current.Presets.FirstOrDefault(preset => preset.Id == id.Value)
-                ?? throw new InvalidDataException("个人样式已不存在。") : null;
-            var style = previous?.Style ?? new SubtitleStyle();
-            if (patch.ValueKind != JsonValueKind.Undefined)
-            {
-                style = EngineStyle.Apply(style, patch);
-            }
+            var previous = FindStyle(current, id);
+            var style = EngineStyle.Apply(previous?.Style ?? new(), patch);
             var next = previous is null ? new SubtitleStylePreset(Guid.NewGuid(), name, style) : previous with { Name = name, Style = style };
             var presets = previous is null ? current.Presets.Add(next) : current.Presets.Replace(previous, next);
             return current with { Presets = presets };
         }).GetAwaiter().GetResult();
         return EngineSnapshot.EffectLibrary(repository.Snapshot);
+    }
+
+    internal static SubtitleStylePreset? FindStyle(SubtitleStylePresetCollection styles, Guid? id)
+    {
+        return id is { } target ? styles.Presets.FirstOrDefault(preset => preset.Id == target)
+            ?? throw new InvalidDataException("个人样式已不存在。") : null;
     }
 
     internal byte[] SaveEffect(JsonElement request)

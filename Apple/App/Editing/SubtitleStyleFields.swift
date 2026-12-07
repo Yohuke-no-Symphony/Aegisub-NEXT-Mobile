@@ -98,16 +98,7 @@ struct SubtitleStyleFields: View {
 
     private func number(_ label: LocalizedStringKey, _ key: WritableKeyPath<SubtitleAppearance, Double?>,
                         fallback: Double = 0, limits: ClosedRange<Double>) -> some View {
-        let target = field(key, fallback: fallback)
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            TextField(label, value: Binding(get: { target.wrappedValue }, set: {
-                if $0.isFinite { target.wrappedValue = min(limits.upperBound, max(limits.lowerBound, $0)) }
-            }), format: .number.precision(.fractionLength(0...4)))
-            .keyboardType(.numbersAndPunctuation)
-            .textFieldStyle(.roundedBorder)
-            .monospacedDigit()
-        }
+        SubtitleStyleNumberField(label: label, value: field(key, fallback: fallback), limits: limits)
     }
 
     private func colorWell(_ label: LocalizedStringKey, _ key: WritableKeyPath<SubtitleAppearance, String?>,
@@ -163,6 +154,40 @@ struct SubtitleStyleFields: View {
             appearance[keyPath: key] ?? fallback
         } set: { input in
             appearance[keyPath: key] = input
+        }
+    }
+}
+
+private struct SubtitleStyleNumberField: View {
+    let label: LocalizedStringKey
+    @Binding var value: Double
+    let limits: ClosedRange<Double>
+    @Environment(\.locale) private var locale
+    @FocusState private var focused: Bool
+    @State private var draft: String?
+
+    private var displayValue: String {
+        value.formatted(.number.locale(locale).grouping(.never).precision(.fractionLength(0...4)))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            TextField(label, text: Binding(get: { draft ?? displayValue }, set: update))
+                .keyboardType(.numbersAndPunctuation)
+                .textFieldStyle(.roundedBorder)
+                .monospacedDigit()
+                .focused($focused)
+                .onChange(of: focused) { draft = focused ? displayValue : nil }
+        }
+    }
+
+    private func update(_ text: String) {
+        draft = text
+        let number = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: locale.decimalSeparator ?? ".", with: ".")
+        if let number = Double(number), number.isFinite {
+            value = min(limits.upperBound, max(limits.lowerBound, number))
         }
     }
 }

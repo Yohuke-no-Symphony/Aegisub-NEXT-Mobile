@@ -8,6 +8,11 @@ internal static class EngineStyle
 {
     internal static SubtitleStyle Apply(SubtitleStyle style, JsonElement patch)
     {
+        if (patch.ValueKind == JsonValueKind.Undefined)
+        {
+            return style;
+        }
+
         var inline = Inline(patch);
         var updated = inline.ApplyTo(style);
         if (patch.OptionalString("position") is { } position)

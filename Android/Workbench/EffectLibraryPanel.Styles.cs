@@ -13,7 +13,13 @@ internal sealed partial class EffectLibraryPanel
         {
             return;
         }
-        var detail = Detail(preset is null ? "新建样式" : "编辑样式");
+        var detail = Detail(preset is null ? "新建样式" : "编辑样式", scroll: false);
+        detail.Rows.FocusableInTouchMode = true;
+        var preview = new SubtitleStyleDraftPreview(ui, detail.Rows, directory, preset?.Text("id"));
+        detail.Closed += preview.Dispose;
+        var content = ui.Stack();
+        var families = (library["fontFamilies"] as JsonArray)?.Select(value => value?.ToString() ?? "");
+        var fields = new SubtitleStyleFields(ui, preset?["style"], new(), families);
         var name = new EditText(ui.Activity)
         {
             Id = Resource.Id.library_name,
@@ -23,75 +29,74 @@ internal sealed partial class EffectLibraryPanel
             InputType = InputTypes.ClassText
         };
         name.SetSingleLine();
-        var draft = preset?["style"]?.DeepClone().AsObject() ?? new JsonObject();
-        var edits = new JsonObject();
-        var status = ui.Label("");
-        status.Visibility = ViewStates.Gone;
-        var format = ui.Button("文字格式", OpenFormat);
-        TextView? delete = null;
+        name.SetTextColor(ui.Foreground);
         TextView? save = null;
-        save = ui.Button("保存", () =>
-        {
-            var patch = edits.DeepClone().AsObject();
-            if (patch.ContainsKey("shadowX") || patch.ContainsKey("shadowY"))
-            {
-                patch["shadowX"] = draft.Number("shadowX", 2);
-                patch["shadowY"] = draft.Number("shadowY", 2);
-            }
-            var request = new JsonObject { ["name"] = name.Text?.Trim(), ["style"] = patch };
-            if (preset is not null)
-            {
-                request["presetId"] = preset.Text("id");
-            }
-            _ = Apply("saveLibraryStyle", request);
-        });
+        save = ui.Button("保存", Save);
         save.Id = Resource.Id.library_save;
         detail.Header.AddView(save, new FrameLayout.LayoutParams(-2, -1, GravityFlags.End));
+        content.AddView(name, new LinearLayout.LayoutParams(-1, ui.Unit(44)) { BottomMargin = Spacing });
+        var heading = ui.Label(ui.L("文字格式"), 16, true);
+        heading.Id = Resource.Id.library_style_format;
+        heading.AccessibilityHeading = true;
+        heading.SetPadding(0, 0, 0, 0);
+        content.AddView(heading, -1, -2);
+        fields.AddTo(content);
+        fields.Changed += UpdatePreview;
         if (preset is not null)
         {
-            delete = ui.Button("删除样式", () => ui.Confirm("移除个人样式？", () => _ = Apply("deleteLibraryPreset",
+            var delete = ui.Button("删除样式", () => ui.Confirm("移除个人样式？", () => _ = Apply("deleteLibraryPreset",
                 new() { ["presetId"] = preset.Text("id"), ["itemKind"] = "style" })));
+            content.AddView(delete, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Spacing });
         }
-        detail.Rows.AddView(name, -1, ui.Unit(44));
-        detail.Rows.AddView(format, -1, -2);
-        detail.Rows.AddView(status, -1, -2);
-        if (delete is not null)
-        {
-            detail.Rows.AddView(delete, -1, -2);
-        }
+        detail.Rows.AddView(ui.Scroll(content), WorkbenchUi.Grow());
         name.TextChanged += (_, _) => UpdateSave();
         UpdateSave();
-        detail.CaptureClose(() => RequestDraftClose(ui, detail, (name.Text?.Trim() ?? "") != preset.Text("name") || edits.Count > 0));
+        detail.CaptureClose(() => RequestDraftClose(ui, detail, HasChanges()));
+        detail.Rows.RequestFocus();
         detail.Show(form);
+        UpdatePreview();
 
-        void OpenFormat()
+        void UpdatePreview() => preview.Update(CaptureValidPatch());
+
+        JsonObject? CaptureValidPatch()
         {
-            var formatPage = Detail("文字格式");
-            var changes = new JsonObject();
-            var families = (library["fontFamilies"] as JsonArray)?.Select(value => value?.ToString() ?? "");
-            var fields = new SubtitleStyleFields(ui, draft, changes, libraryFonts: families);
-            fields.AddTo(formatPage.Rows);
-            var accept = ui.Button("应用", () =>
+            try
             {
-                foreach (var (field, value) in fields.CaptureChanges())
-                {
-                    draft[field] = value?.DeepClone();
-                    if (JsonNode.DeepEquals(value, preset?["style"]?[field]))
-                    {
-                        edits.Remove(field);
-                    }
-                    else
-                    {
-                        edits[field] = value?.DeepClone();
-                    }
-                }
-                formatPage.Dismiss();
-            });
-            formatPage.Header.AddView(accept, new FrameLayout.LayoutParams(-2, -1, GravityFlags.End));
-            formatPage.Show(detail);
+                return fields.CaptureChanges(onlyChanged: true);
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
         }
 
-        void UpdateSave() => save?.Enabled = !busy && !string.IsNullOrWhiteSpace(name.Text);
+        bool HasChanges()
+        {
+            if ((name.Text?.Trim() ?? "") != preset.Text("name"))
+            {
+                return true;
+            }
+            return CaptureValidPatch() is not { Count: 0 };
+        }
+
+        void UpdateSave()
+        {
+            if (save is not null)
+            {
+                save.Enabled = !busy && !string.IsNullOrWhiteSpace(name.Text);
+            }
+        }
+
+        void Save()
+        {
+            var request = new JsonObject
+            {
+                ["name"] = name.Text?.Trim(),
+                ["style"] = fields.CaptureChanges(onlyChanged: true),
+                ["presetId"] = preset?.Text("id")
+            };
+            _ = Apply("saveLibraryStyle", request);
+        }
 
         async Task Apply(string operation, JsonObject request)
         {
@@ -101,11 +106,8 @@ internal sealed partial class EffectLibraryPanel
             }
             SetBusy(detail, true);
             UpdateSave();
-            format.Enabled = false;
-            if (delete is not null)
-            {
-                delete.Enabled = false;
-            }
+            detail.Rows.RequestFocus();
+            SetEditingEnabled(content, false);
             try
             {
                 await MutateAsync(operation, request);
@@ -115,20 +117,27 @@ internal sealed partial class EffectLibraryPanel
             {
                 if (!disposed)
                 {
-                    status.Text = ui.L(error.GetBaseException().Message);
-                    status.Visibility = ViewStates.Visible;
+                    ui.Error(error.GetBaseException().Message);
                 }
             }
             finally
             {
                 SetBusy(detail, false);
                 UpdateSave();
-                format.Enabled = true;
-                if (delete is not null)
-                {
-                    delete.Enabled = true;
-                }
+                SetEditingEnabled(content, true);
                 Render();
+            }
+        }
+
+        static void SetEditingEnabled(View view, bool enabled)
+        {
+            view.Enabled = enabled;
+            if (view is ViewGroup group)
+            {
+                for (var index = 0; index < group.ChildCount; index++)
+                {
+                    SetEditingEnabled(group.GetChildAt(index)!, enabled);
+                }
             }
         }
     }

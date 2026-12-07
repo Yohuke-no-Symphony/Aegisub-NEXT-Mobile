@@ -93,6 +93,8 @@ final class ParityUITests: XCTestCase {
     private func captureLibraryDetails(in app: XCUIApplication, orientation: UIDeviceOrientation) throws {
         try element("library.styles", in: app).tap()
         try element("library.new.style", in: app).tap()
+        _ = try element("library.style.preview", in: app)
+        _ = try reveal("library.style.format", in: app)
         let name = try element("library.name", in: app)
         name.tap()
         name.typeText("Parity style")

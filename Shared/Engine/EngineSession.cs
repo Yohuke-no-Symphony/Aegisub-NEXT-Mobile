@@ -71,9 +71,12 @@ internal sealed partial class EngineSession : IDisposable
 #if AEGINEXT_SHARED_RENDERER
         using var json = JsonDocument.Parse(bytes.ToArray(), requestOptions);
         var request = json.RootElement;
-        if (request.OptionalString("kind") == "effectScriptPreview")
+        switch (request.OptionalString("kind"))
         {
-            return RenderEffectScriptPreview(request);
+            case "effectScriptPreview":
+                return RenderEffectScriptPreview(request);
+            case "libraryStylePreview":
+                return RenderLibraryStylePreview(request);
         }
 
         var time = request.RequiredTime("time");
@@ -128,6 +131,7 @@ internal sealed partial class EngineSession : IDisposable
             "prepareSubtitleImport" => PrepareSubtitleImport(request),
             "prepareSubtitleExport" => PrepareSubtitleExport(request),
             "effectLibrary" => MobileLibrary(request).State(),
+            "libraryStylePreview" => LibraryStylePreviewFrame(request),
             "prepareEffectLibraryImport" => MobileLibrary(request).PrepareImport(request),
             "analyzeEffectScript" => AnalyzeEffectScript(request),
             "prepareEffectScriptPreview" => PrepareEffectScriptPreview(request),

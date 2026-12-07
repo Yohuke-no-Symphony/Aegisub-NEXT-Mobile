@@ -735,5 +735,6 @@
 "请选择要导入资源库的文件。" = "Select files to import into the resource library.";
 "资源库包必须以 .aegilibrary 保存。" = "Save the resource package with the .aegilibrary extension.";
 "特效草稿预览尺寸无效。" = "The effect preview size is invalid.";
+"样式预览尺寸无效。" = "The style preview size is invalid.";
 "请输入 DSL 参数值。" = "Enter a DSL parameter value.";
 "预览参数必须用名称指定。" = "Identify preview parameters by name.";

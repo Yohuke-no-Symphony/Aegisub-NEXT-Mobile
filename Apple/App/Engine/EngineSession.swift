@@ -115,7 +115,17 @@ final class EngineSession: @unchecked Sendable {
                                         previewWidth: width, previewHeight: height)
             return try render(request, width: width, height: height, allowsEmpty: true)
         }
-        let request = EngineCommand(kind: "effectScriptPreviewFrame", id: id, time: timestamp)
+        return try composePreview(EngineCommand(kind: "effectScriptPreviewFrame", id: id, time: timestamp), time: time)
+    }
+
+    func renderLibraryStylePreview(_ request: LibraryStylePreviewRequest) throws -> CGImage? {
+        if hasSharedRenderer {
+            return try render(request, width: request.previewWidth, height: request.previewHeight, allowsEmpty: true)
+        }
+        return try composePreview(request, time: 0)
+    }
+
+    private func composePreview(_ request: some Encodable, time: Double) throws -> CGImage? {
         let frame = try query(request, as: ProjectFrame.self)
         let cues = frame.cues.enumerated().map { index, cue in
             SubtitleOverlayFactory.make(cue: cue, stackIndex: index, playbackOffset: 0, width: frame.width,
@@ -125,7 +135,7 @@ final class EngineSession: @unchecked Sendable {
             time: time, size: CGSize(width: frame.width, height: frame.height))
     }
 
-    private func render(_ request: EngineCommand, width: Int, height: Int, allowsEmpty: Bool) throws -> CGImage? {
+    private func render(_ request: some Encodable, width: Int, height: Int, allowsEmpty: Bool) throws -> CGImage? {
         var buffer = AegiNextBuffer()
         defer { aegnext_buffer_release(&buffer) }
         let status = try JSONEncoder().encode(request).withUnsafeBytes { input in

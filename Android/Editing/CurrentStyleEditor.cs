@@ -14,7 +14,8 @@ internal sealed class CurrentStyleEditor(WorkbenchUi ui, JsonObject cue, JsonObj
 
     internal View Build(string presetName)
     {
-        var styleFields = new SubtitleStyleFields(ui, cue["style"], draft, UpdateApplyButton);
+        var styleFields = new SubtitleStyleFields(ui, cue["style"], draft);
+        styleFields.Changed += UpdateApplyButton;
         var page = ui.Stack();
         var fields = ui.Stack();
         fields.SetPadding(ui.Unit(12), ui.Unit(10), ui.Unit(12), ui.Unit(12));

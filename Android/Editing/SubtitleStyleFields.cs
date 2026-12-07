@@ -7,16 +7,20 @@ using Android.Widget;
 
 namespace AegiNext.Mobile.AndroidApp;
 
-internal sealed class SubtitleStyleFields(WorkbenchUi ui, JsonNode? style, JsonObject draft, Action? changed = null,
-    IEnumerable<string>? libraryFonts = null)
+internal sealed class SubtitleStyleFields(WorkbenchUi ui, JsonNode? style, JsonObject draft, IEnumerable<string>? libraryFonts = null)
 {
     private readonly Dictionary<string, (double Lower, double Upper)> limits = [];
+    private readonly Dictionary<string, JsonNode?> original = [];
+
+    internal event Action? Changed;
 
     internal void AddTo(LinearLayout fields)
     {
         Section(fields, "字体");
         var family = ui.Stack(true);
-        var font = TextField("字体", "fontFamily", "sans-serif");
+        const string DEFAULT_FONT = "sans-serif";
+        original["fontFamily"] = style.Text("fontFamily", DEFAULT_FONT);
+        var font = TextField("字体", "fontFamily", DEFAULT_FONT);
         family.AddView(font, new LinearLayout.LayoutParams(0, -2, 1));
         family.AddView(ui.Button("搜索字体", () => CurrentStyleEditor.PickFont(ui, font.Text, name => font.Text = name, libraryFonts), symbol: "⌕"));
         fields.AddView(family);
@@ -26,38 +30,40 @@ internal sealed class SubtitleStyleFields(WorkbenchUi ui, JsonNode? style, JsonO
         Trait(traits, "下划线", "underline", "U");
         Trait(traits, "删除线", "strikethrough", "S");
         fields.AddView(traits);
-        NumberGrid(fields, [("字号", "fontSize", "64", .01, 4096), ("字距", "letterSpacing", "0", -4096, 4096)]);
+        NumberGrid(fields, [("字号", "fontSize", 64, .01, 4096), ("字距", "letterSpacing", 0, -4096, 4096)]);
 
         Section(fields, "填充与描边");
         ColorField(fields, "填充", "colorHex", "#FFFFFF");
         ColorField(fields, "描边", "outlineColorHex", "#000000");
-        NumberGrid(fields, [("描边宽度", "outlineWidth", "2", 0, 4096), ("填充模糊", "fillBlur", "0", 0, 512),
-            ("描边模糊", "outlineBlur", "0", 0, 512)]);
+        NumberGrid(fields, [("描边宽度", "outlineWidth", 2, 0, 4096), ("填充模糊", "fillBlur", 0, 0, 512),
+            ("描边模糊", "outlineBlur", 0, 0, 512)]);
         Section(fields, "阴影");
         ColorField(fields, "阴影颜色", "shadowColorHex", "#00000099");
-        NumberGrid(fields, [("水平位移", "shadowX", "2", -1e9, 1e9), ("垂直位移", "shadowY", "2", -1e9, 1e9),
-            ("阴影模糊", "shadowBlur", "2", 0, 512)]);
+        NumberGrid(fields, [("水平位移", "shadowX", 2, -1e9, 1e9), ("垂直位移", "shadowY", 2, -1e9, 1e9),
+            ("阴影模糊", "shadowBlur", 2, 0, 512)]);
         Section(fields, "布局与位置");
         Alignment(fields);
     }
 
-    internal JsonObject CaptureChanges()
+    internal JsonObject CaptureChanges(bool onlyChanged = false)
     {
         var patch = new JsonObject();
         foreach (var item in draft)
         {
+            var value = item.Value?.DeepClone();
             if (limits.TryGetValue(item.Key, out var bounds))
             {
-                if ((!double.TryParse(item.Value?.ToString(), NumberStyles.Float, CultureInfo.CurrentCulture, out var value)
-                    && !double.TryParse(item.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out value)) || !double.IsFinite(value))
+                var text = item.Value?.ToString();
+                if ((!double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out var number)
+                    && !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number)) || !double.IsFinite(number))
                 {
                     throw new FormatException("请输入有效的数值。");
                 }
-                patch[item.Key] = Math.Clamp(value, bounds.Lower, bounds.Upper);
+                value = JsonValue.Create(Math.Clamp(number, bounds.Lower, bounds.Upper));
             }
-            else
+            if (!onlyChanged || !original.TryGetValue(item.Key, out var initialValue) || !JsonNode.DeepEquals(value, initialValue))
             {
-                patch[item.Key] = item.Value?.DeepClone();
+                patch[item.Key] = value;
             }
         }
         if (patch.ContainsKey("shadowX") || patch.ContainsKey("shadowY"))
@@ -90,20 +96,21 @@ internal sealed class SubtitleStyleFields(WorkbenchUi ui, JsonNode? style, JsonO
         field.TextChanged += (_, _) =>
         {
             draft[key] = field.Text?.Trim() ?? "";
-            changed?.Invoke();
+            Changed?.Invoke();
         };
         return field;
     }
 
-    private void NumberGrid(LinearLayout target, (string Title, string Key, string Fallback, double Lower, double Upper)[] specs)
+    private void NumberGrid(LinearLayout target, (string Title, string Key, double Fallback, double Lower, double Upper)[] specs)
     {
         var grid = new AdaptiveCards(ui, 116, 61);
         foreach (var spec in specs)
         {
             limits[spec.Key] = (spec.Lower, spec.Upper);
+            original[spec.Key] = style.Number(spec.Key, spec.Fallback);
             var item = ui.Stack();
             item.AddView(ui.Label(ui.L(spec.Title), 11));
-            var field = TextField(spec.Title, spec.Key, spec.Fallback);
+            var field = TextField(spec.Title, spec.Key, spec.Fallback.ToString(CultureInfo.InvariantCulture));
             field.InputType = InputTypes.ClassNumber | InputTypes.NumberFlagDecimal | InputTypes.NumberFlagSigned;
             field.Typeface = Typeface.Monospace;
             item.AddView(field, -1, ui.Unit(40));
@@ -115,12 +122,14 @@ internal sealed class SubtitleStyleFields(WorkbenchUi ui, JsonNode? style, JsonO
     private void Trait(LinearLayout parent, string title, string key, string label)
     {
         var button = new ToggleButton(ui.Activity) { TextOn = label, TextOff = label, ContentDescription = ui.L(title) };
-        button.Checked = draft.Flag(key, style.Flag(key));
+        var initial = style.Flag(key);
+        original[key] = initial;
+        button.Checked = draft.Flag(key, initial);
         button.SetTextColor(ui.Foreground);
         button.CheckedChange += (_, e) =>
         {
             draft[key] = e.IsChecked;
-            changed?.Invoke();
+            Changed?.Invoke();
         };
         parent.AddView(button, ui.Unit(42), ui.Unit(36));
     }
@@ -129,7 +138,9 @@ internal sealed class SubtitleStyleFields(WorkbenchUi ui, JsonNode? style, JsonO
     {
         var row = ui.Stack(true);
         row.AddView(ui.Label(ui.L(label), 12), new LinearLayout.LayoutParams(0, -1, 1));
-        var value = draft.Text(key, style.Text(key, fallback));
+        var initial = style.Text(key, fallback);
+        original[key] = initial;
+        var value = draft.Text(key, initial);
         var sample = new View(ui.Activity);
         sample.Background = ui.Background(WorkbenchUi.FromCss(value, fallback), 5);
         var button = ui.Button(label, () => ui.Prompt(label, draft.Text(key, value), color =>
@@ -139,9 +150,14 @@ internal sealed class SubtitleStyleFields(WorkbenchUi ui, JsonNode? style, JsonO
             {
                 throw new FormatException("请输入有效的颜色。");
             }
+            color = color.ToUpperInvariant();
+            if (color.Length == 9 && color.EndsWith("FF", StringComparison.Ordinal))
+            {
+                color = color[..7];
+            }
             draft[key] = color;
             sample.Background = ui.Background(WorkbenchUi.FromCss(color, fallback), 5);
-            changed?.Invoke();
+            Changed?.Invoke();
         }), symbol: "▧");
         row.AddView(sample, ui.Unit(27), ui.Unit(27));
         row.AddView(button, ui.Unit(38), -1);
@@ -158,7 +174,9 @@ internal sealed class SubtitleStyleFields(WorkbenchUi ui, JsonNode? style, JsonO
             ("左下", "BOTTOM_LEFT", "↙"), ("下方", "BOTTOM_CENTER", "↓"), ("右下", "BOTTOM_RIGHT", "↘")
         };
         var buttons = new List<(string Key, TextView View)>();
-        var current = draft.Text("position", style.Text("position", "BOTTOM_CENTER"));
+        var initial = style.Text("position", "BOTTOM_CENTER");
+        original["position"] = initial;
+        var current = draft.Text("position", initial);
         for (var rowIndex = 0; rowIndex < 3; rowIndex++)
         {
             var row = ui.Stack(true);
@@ -169,7 +187,7 @@ internal sealed class SubtitleStyleFields(WorkbenchUi ui, JsonNode? style, JsonO
                     current = option.Key;
                     draft["position"] = current;
                     UpdateSelection();
-                    changed?.Invoke();
+                    Changed?.Invoke();
                 }, symbol: option.Symbol);
                 row.AddView(button, ui.Unit(36), ui.Unit(32));
                 buttons.Add((option.Key, button));

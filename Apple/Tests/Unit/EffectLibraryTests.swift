@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import XCTest
 @testable import AegiNextMobile
@@ -181,6 +182,46 @@ final class EffectLibraryTests: XCTestCase {
             let inLibrary = try state(in: engine, library)
             XCTAssertEqual(inLibrary.revision, imported.revision)
             XCTAssertEqual(inLibrary.effectPresets.first { $0.id == desktopEffectID }, preset)
+        }
+    }
+
+    func testStylePreviewRendersTheDraftWithoutSavingIt() throws {
+        try withDirectories { _, library in
+            let engine = try EngineSession()
+            let imported = try prepare([try desktopPackage()], in: engine, library)
+            let original = try XCTUnwrap(commit(imported, in: engine, library).library)
+            let project = try engine.save()
+            let saved = try savedStyle(in: library)
+            let text = "العربية"
+            let baseline = LibraryStylePreviewRequest(directory: library.path, presetId: desktopStyleID,
+                                                      style: SubtitleAppearance(), text: text)
+            let draft = LibraryStylePreviewRequest(directory: library.path, presetId: desktopStyleID,
+                                                   style: SubtitleAppearance(fontSize: 80.125, bold: true,
+                                                                             colorHex: "#00FF00", position: "TOP_LEFT"),
+                                                   text: text)
+            let frame = try engine.query(draft, as: ProjectFrame.self)
+            let sample = try XCTUnwrap(frame.cues.first)
+            XCTAssertEqual(frame.width * 9, frame.height * 16)
+            XCTAssertEqual(sample.text, text)
+            XCTAssertEqual(sample.style?.fontFamily, desktopFont)
+            XCTAssertEqual(sample.style?.fontSize, 80.125)
+            XCTAssertEqual(sample.style?.bold, true)
+            XCTAssertEqual(sample.style?.colorHex, "#00FF00")
+            XCTAssertEqual(sample.style?.position, "TOP_LEFT")
+
+            if engine.hasSharedRenderer {
+                let before = try engine.renderLibraryStylePreview(baseline)
+                let after = try XCTUnwrap(engine.renderLibraryStylePreview(draft))
+                let pixels = try XCTUnwrap(after.dataProvider?.data) as Data
+                XCTAssertEqual(after.width, draft.previewWidth)
+                XCTAssertEqual(after.height, draft.previewHeight)
+                XCTAssertTrue(pixels.contains { $0 != 0 })
+                XCTAssertNotEqual(before?.dataProvider?.data as Data?, pixels)
+            }
+
+            XCTAssertEqual(try state(in: engine, library).revision, original.revision)
+            XCTAssertEqual(NSDictionary(dictionary: try savedStyle(in: library)), NSDictionary(dictionary: saved))
+            XCTAssertEqual(try engine.save(), project)
         }
     }
 

@@ -188,7 +188,7 @@ struct ResourceLibraryView: View {
     private func details(_ detail: Detail) -> some View {
         switch detail {
         case .style(let style):
-            ResourceLibraryStyleEditor(preset: style, back: back, save: { name, patch in
+            ResourceLibraryStyleEditor(preset: style, directory: session.libraryDirectory, back: back, save: { name, patch in
                 perform {
                     acceptChange(try await store.saveStyle(id: style?.id, name: name, changes: patch))
                     back()

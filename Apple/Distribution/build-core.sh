@@ -55,6 +55,7 @@ dotnet_version=$(dotnet --version) || fail 'Could not load the .NET SDK pinned i
 expected_sdk=$(plutil -extract sdk.version raw -o - "$mobile_root/global.json")
 [[ $dotnet_version == "$expected_sdk" ]] || fail ".NET SDK $expected_sdk is required. Found $dotnet_version."
 xcode_version=$(xcodebuild -version | paste -sd ' ' -)
+bridge_sha=$(mobile_bridge_sha256)
 
 output_configuration=$configuration
 if $shared_renderer; then output_configuration="$configuration-SharedRenderer"; fi
@@ -175,8 +176,9 @@ xcodebuild -create-xcframework \
    -f "$staging/$engine_name.xcframework/ios-arm64-simulator/$engine_name.framework/$engine_name" ]] ||
     fail 'The XCFramework must contain arm64 slices for both iOS devices and simulators.'
 
-printf 'CoreCommit=%s\nCoreStatus=%s\nCorePatchSHA256=%s\nDotnet=%s\nXcode=%s\nConfiguration=%s\n' \
-    "$source_commit" "$source_status" "$patch_sha" "$dotnet_version" "$xcode_version" "$configuration" > "$staging/build-info.txt"
+[[ $(mobile_bridge_sha256) == "$bridge_sha" ]] || fail 'Mobile engine sources changed during the build. Run Distribution/build-core.sh again.'
+printf 'CoreCommit=%s\nCoreStatus=%s\nCorePatchSHA256=%s\nMobileBridgeSHA256=%s\nDotnet=%s\nXcode=%s\nConfiguration=%s\n' \
+    "$source_commit" "$source_status" "$patch_sha" "$bridge_sha" "$dotnet_version" "$xcode_version" "$configuration" > "$staging/build-info.txt"
 
 printf 'Koumori=%s\nKoumoriManifestSHA256=%s\nKoumoriPatchSHA256=%s\nONNXRuntime=%s\n' \
     "$koumori_version" "$koumori_manifest_sha" "$(shasum -a 256 "$koumori_patch" | awk '{print $1}')" "$ort_version" >> "$staging/build-info.txt"

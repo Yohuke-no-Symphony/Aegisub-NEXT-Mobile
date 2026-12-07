@@ -1,6 +1,17 @@
 #!/bin/bash
 set -euo pipefail
 
+source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
+
+build_info="$AEGINEXT_NATIVE_DIR/build-info.txt"
+if [[ ! -f $build_info || $(sed -n 's/^MobileBridgeSHA256=//p' "$build_info") != "$(mobile_bridge_sha256)" ]]; then
+    renderer=--system-renderer
+    if [[ ${AEGINEXT_SHARED_RENDERER:-NO} == YES ]]; then renderer=--shared-renderer; fi
+    printf 'error: The bundled mobile engine is out of date. Run Apple/Distribution/build-core.sh --configuration %s %s.\n' \
+        "$CONFIGURATION" "$renderer" >&2
+    exit 1
+fi
+
 resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
 mkdir -p -- "$resources/Models" "$resources/Licenses"
 [[ -f "$AEGINEXT_NATIVE_DIR/Koumori/manifest.json" ]] || { printf 'Missing Koumori model. Run Distribution/build-core.sh.\n' >&2; exit 1; }

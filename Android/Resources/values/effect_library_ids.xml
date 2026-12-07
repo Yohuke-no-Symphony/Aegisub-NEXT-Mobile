@@ -20,6 +20,8 @@
   <item name="library_completions" type="id" />
   <item name="library_show_completions" type="id" />
   <item name="library_new_style" type="id" />
+  <item name="library_style_format" type="id" />
+  <item name="library_style_preview" type="id" />
   <item name="library_new_effect" type="id" />
   <item name="library_source" type="id" />
   <item name="library_name" type="id" />

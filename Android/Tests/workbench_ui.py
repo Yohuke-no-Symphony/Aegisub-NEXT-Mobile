@@ -144,6 +144,7 @@ class WorkbenchDevice:
     def capture_library_details(self):
         self.tap("library.styles")
         self.tap("library.new.style")
+        self.wait_for(["library.name", "library.style.format", "library.style.preview"])
         self.tap("library.name")
         self.shell("input", "text", "Parity%sstyle")
         self.tap("library.save")

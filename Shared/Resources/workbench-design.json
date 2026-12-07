@@ -17,6 +17,7 @@
     "formControl": ["EEEEF0", "2C2C2E"],
     "segmentedControl": ["E9E9EC", "303136"],
     "segmentedSelection": ["FFFFFF", "696A72"],
+    "subtitlePreviewCanvas": ["404040", "404040"],
     "syntaxKeyword": ["7C2FA2", "C792EA"],
     "syntaxProperty": ["185ABD", "82AAFF"],
     "syntaxNumber": ["A6431C", "F78C6C"],
@@ -91,7 +92,9 @@
     "libraryRadius": 8,
     "libraryEditorHeight": 228,
     "libraryPlaceholderTextWidth": 128,
-    "libraryPlaceholderTextHeight": 12
+    "libraryPlaceholderTextHeight": 12,
+    "stylePreviewMaxWidth": 360,
+    "stylePreviewHeightFraction": 0.34
   },
   "phonePanels": ["timeline", "subtitles", "styles", "effects", "more"]
 }

@@ -2,19 +2,20 @@ import SwiftUI
 
 struct ResourceLibraryStyleEditor: View {
     let preset: SubtitleStylePreset?
+    let directory: URL
     let back: () -> Void
     let save: (String, SubtitleAppearance) -> Void
     let delete: (String) -> Void
     @State private var name: String
     @State private var appearance: SubtitleAppearance
-    @State private var showFormat = false
     @State private var confirmDelete = false
     @State private var confirmDiscard = false
     private let design = WorkbenchDesign.shared
 
-    init(preset: SubtitleStylePreset?, back: @escaping () -> Void,
+    init(preset: SubtitleStylePreset?, directory: URL, back: @escaping () -> Void,
          save: @escaping (String, SubtitleAppearance) -> Void, delete: @escaping (String) -> Void) {
         self.preset = preset
+        self.directory = directory
         self.back = back
         self.save = save
         self.delete = delete
@@ -29,23 +30,22 @@ struct ResourceLibraryStyleEditor: View {
                     .disabled(cleanName.isEmpty)
                     .accessibilityIdentifier("library.save")
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: design.metric("librarySpacing")) {
-                    TextField("样式名称", text: $name)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("library.name")
-                    Button("文字格式", systemImage: "textformat") { showFormat = true }.buttonStyle(.bordered)
-                    if preset != nil {
-                        Button("删除样式", systemImage: "trash", role: .destructive) { confirmDelete = true }
-                            .buttonStyle(.bordered)
+            GeometryReader { viewport in
+                let spacing = design.metric("librarySpacing")
+                let previewHeight = viewport.size.height * design.metric("stylePreviewHeightFraction")
+                let width = max(0, min(viewport.size.width - 2 * spacing,
+                                       design.metric("stylePreviewMaxWidth"), previewHeight * 16 / 9))
+                VStack(spacing: 0) {
+                    ResourceLibraryStylePreview(directory: directory, presetID: preset?.id, style: patch, width: width)
+                        .padding(.top, spacing)
+                    ScrollView {
+                        fields
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(spacing)
                     }
+                    .scrollDismissesKeyboard(.interactively)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(design.metric("librarySpacing"))
             }
-        }
-        .fullScreenCover(isPresented: $showFormat) {
-            ResourceLibraryStyleFormat(appearance: appearance) { appearance = $0 }
         }
         .confirmationDialog("移除个人样式？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除样式", role: .destructive) { if let preset { delete(preset.id) } }
@@ -57,34 +57,28 @@ struct ResourceLibraryStyleEditor: View {
         }
     }
 
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: design.metric("librarySpacing")) {
+            TextField("样式名称", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("library.name")
+            Text("文字格式")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("library.style.format")
+            SubtitleStyleFields(appearance: $appearance)
+            if preset != nil {
+                Button("删除样式", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                    .buttonStyle(.bordered)
+            }
+        }
+    }
+
     private var cleanName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var patch: SubtitleAppearance { appearance.changes(from: preset?.style ?? SubtitleAppearance()) }
 
     private func returnToLibrary() {
         if cleanName != (preset?.name ?? "") || patch != SubtitleAppearance() { confirmDiscard = true }
         else { back() }
-    }
-}
-
-private struct ResourceLibraryStyleFormat: View {
-    @Environment(\.dismiss) private var dismiss
-    @State var appearance: SubtitleAppearance
-    let apply: (SubtitleAppearance) -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ResourceLibraryHeader("文字格式", back: true, close: { dismiss() }) {
-                Button("应用") {
-                    apply(appearance)
-                    dismiss()
-                }
-            }
-            ScrollView {
-                SubtitleStyleFields(appearance: $appearance)
-                    .padding(WorkbenchDesign.shared.metric("librarySpacing"))
-            }
-            .scrollDismissesKeyboard(.interactively)
-        }
-        .background(WorkbenchTheme.canvas)
     }
 }
