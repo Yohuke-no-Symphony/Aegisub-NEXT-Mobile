@@ -53,6 +53,8 @@ internal sealed partial class TimelineSurface : View
     private bool hadPinch;
     private bool moved;
     private bool menuOpened;
+    private bool fingerGesture;
+    private bool editsPressedClip;
     private bool rangeGesture;
     private bool rangeClickUsesPlayhead;
     private double rangeAnchor;
@@ -60,6 +62,7 @@ internal sealed partial class TimelineSurface : View
     private PlaybackSpan? rangeDraft;
     private float dragX;
     private float dragY;
+    private (float X, float Y, bool Leading)? dragOffsetAnchor;
     private float hoverX = -1;
     private float hoverY = -1;
     private JsonObject? pressed;
@@ -416,10 +419,24 @@ internal sealed partial class TimelineSurface : View
         return result;
     }
 
-    private string ClipEdge(JsonObject clip, float x)
+    private bool IsClipSelected(string id) => screen.SelectedLayer == id || screen.Selection.Contains(id);
+
+    private bool CanDragClip(JsonObject clip) => !fingerGesture || IsClipSelected(clip.Text("id"));
+
+    private string ClipEdge(JsonObject clip, float x, bool forFinger = false)
     {
         var left = TimeX(clip["start"].Seconds());
         var right = TimeX(clip["end"].Seconds());
+        if (forFinger)
+        {
+            right = Math.Max(right, left + Ui.Unit(5));
+            var third = (right - left) / 3;
+            if (x < left + third)
+            {
+                return "start";
+            }
+            return x >= right - third ? "end" : "move";
+        }
         if (clip.Text("id") != screen.SelectedLayer || right - left <= Ui.Unit(24))
         {
             return "move";
@@ -460,9 +477,10 @@ internal sealed partial class TimelineSurface : View
         canvas.Save();
         canvas.ClipRect(Header, 0, Width, Height);
         DrawAudio(canvas);
-        var preview = pressed != null && moved && !hadPinch && marker == null ? TimingDrag(dragX, dragY) : null;
+        var isDraggingClip = editsPressedClip && moved && !hadPinch && pressed != null && CanDragClip(pressed);
+        var preview = isDraggingClip && marker == null ? TimingDrag(dragX, dragY) : null;
         (EditingTimestamp Time, EditingTimestamp? Target)? markerPreview =
-            pressed != null && moved && !hadPinch && marker != null ? MarkerTime(pressed, dragX) : null;
+            isDraggingClip && marker != null ? MarkerTime(pressed!, dragX) : null;
         var visible = (Host.State["visibleTrackIds"] as JsonArray)?.Select(item => item?.ToString()).ToHashSet(StringComparer.Ordinal);
         for (var i = 0; i < tracks.Length; i++)
         {
@@ -494,7 +512,7 @@ internal sealed partial class TimelineSurface : View
                 }
                 var id = clip.Text("id");
                 var selected = clip == pressed && (preview != null || markerPreview != null) ||
-                    screen.SelectedLayer == id || screen.Selection.Contains(id);
+                    IsClipSelected(id);
                 DrawClip(canvas, clip, left, right, y, tint, selected);
             }
             if (rowHeight > ClipHeight)
@@ -932,6 +950,7 @@ internal sealed partial class TimelineSurface : View
                 EndRangeGesture();
                 var inRuler = x >= Header && y >= 0 && y < Ruler;
                 var isTouch = e.GetToolType(0) == MotionEventToolType.Finger;
+                fingerGesture = isTouch;
                 if (inRuler && !isTouch && (e.MetaState & MetaKeyStates.ShiftOn) != 0)
                 {
                     BeginRangeGesture(x, fromMouse: true);
@@ -940,12 +959,23 @@ internal sealed partial class TimelineSurface : View
                 pressed = markerHit?.Clip ?? Hit(x, y);
                 marker = markerHit?.Key;
                 dragTrack = null;
-                if (pressed != null)
+                dragOffsetAnchor = null;
+                editsPressedClip = pressed != null && CanDragClip(pressed);
+                if (editsPressedClip && pressed != null)
                 {
                     dragBoundaries = Boundaries(pressed.Text("id"));
-                    edge = ClipEdge(pressed, x);
+                    edge = ClipEdge(pressed, x, forFinger: isTouch);
                     dragTrack = pressed.Text("trackId");
                     trimBoundary = FindTrimBoundary(pressed);
+                    if (marker is null && TrackAt(y) is { } track)
+                    {
+                        var start = TimeX(pressed["start"].Seconds());
+                        var left = Math.Max(Header, start);
+                        var right = Math.Min(Width, Math.Max(start + Ui.Unit(5), TimeX(pressed["end"].Seconds())));
+                        var leading = edge == "start" || edge == "move" && x < (left + right) / 2;
+                        var top = Math.Max(Ruler, TrackY(Array.IndexOf(tracks, track)) + Ui.Unit(2));
+                        dragOffsetAnchor = (leading ? left : right, top, leading);
+                    }
                 }
                 var eventTime = e.DownTime;
                 lastDownTime = eventTime;
@@ -1031,7 +1061,7 @@ internal sealed partial class TimelineSurface : View
                 {
                     rangeDraft = PlaybackSpan.Between(rangeAnchor, SelectionTime(x));
                 }
-                else if (pressed == null)
+                else if (!editsPressedClip || pressed == null)
                 {
                     origin = Math.Clamp(downOrigin - (x - downX) / Scale, 0, MaximumOrigin);
                     verticalOffset = Math.Clamp(downVertical - (y - downY), 0, MaximumVertical);
@@ -1044,7 +1074,7 @@ internal sealed partial class TimelineSurface : View
                 break;
             case MotionEventActions.Up:
                 lastDownTime = -1;
-                if (hadPinch || moved && pressed is null && !rangeGesture)
+                if (hadPinch || moved && (!editsPressedClip || pressed == null) && !rangeGesture)
                 {
                     SaveViewport();
                 }
@@ -1073,6 +1103,7 @@ internal sealed partial class TimelineSurface : View
                 marker = null;
                 dragTrack = null;
                 trimBoundary = null;
+                editsPressedClip = false;
                 moved = hadPinch = false;
                 Parent?.RequestDisallowInterceptTouchEvent(false);
                 break;
@@ -1121,6 +1152,11 @@ internal sealed partial class TimelineSurface : View
 
     private void DrawDragOffset(Canvas canvas, double seconds)
     {
+        if (dragOffsetAnchor is not { } anchor)
+        {
+            return;
+        }
+
         var milliseconds = (long)Math.Round(seconds * 1_000, MidpointRounding.AwayFromZero);
         var magnitude = Math.Abs(milliseconds);
         var sign = milliseconds switch { < 0 => "-", > 0 => "+", _ => "" };
@@ -1147,12 +1183,13 @@ internal sealed partial class TimelineSurface : View
             return;
         }
         var width = Math.Min(availableWidth, Math.Max(paint.MeasureText("-00:00:00.000"), textWidth) + padding * 2);
-        var leading = edge == "start" || edge == "move" && downX < (Header + Width) / 2;
-        var left = leading ? Header + inset : Width - inset - width;
-        var top = (Ruler - height) / 2;
+        var minLeft = Header + inset;
+        var maxLeft = Math.Max(minLeft, Width - inset - width);
+        var left = Math.Clamp(anchor.Leading ? anchor.X : anchor.X - width, minLeft, maxLeft);
+        var top = Math.Max(inset, anchor.Y - height - inset);
         paint.Color = Ui.Panel;
         canvas.DrawRoundRect(left, top, left + width, top + height, padding, padding, paint);
-        var textX = leading ? left + padding : left + width - padding - textWidth;
+        var textX = anchor.Leading ? left + padding : left + width - padding - textWidth;
         Text(canvas, label, textX, top + (height - paint.Ascent() - paint.Descent()) / 2, Ui.Foreground, 12, true);
     }
 
@@ -1288,7 +1325,7 @@ internal sealed partial class TimelineSurface : View
         var millisecond = new EditingTimestamp(1, 1_000);
         var minimum = length.CompareTo(millisecond) < 0 ? length : millisecond;
         var subtitle = pressed["subtitleId"] != null;
-        var time = ProjectTime(x);
+        var delta = (x - downX) / Scale;
         var (start, end, anchorsEnd, target) = edge switch
         {
             "start" => TrimStart(),
@@ -1309,6 +1346,7 @@ internal sealed partial class TimelineSurface : View
 
         (EditingTimestamp, EditingTimestamp, bool, EditingTimestamp?) TrimStart()
         {
+            var time = fingerGesture ? originalStart.Seconds + delta : ProjectTime(x);
             var (anchor, snap) = SnappedTrim(time, startEdge: true, subtitle: subtitle);
             var maximum = originalEnd - minimum;
             return anchor.CompareTo(maximum) <= 0 ? (anchor, originalEnd, false, snap) : (maximum, originalEnd, false, null);
@@ -1316,6 +1354,7 @@ internal sealed partial class TimelineSurface : View
 
         (EditingTimestamp, EditingTimestamp, bool, EditingTimestamp?) TrimEnd()
         {
+            var time = fingerGesture ? originalEnd.Seconds + delta : ProjectTime(x);
             var (anchor, snap) = SnappedTrim(time, startEdge: false, subtitle: subtitle);
             var lower = originalStart + minimum;
             return anchor.CompareTo(lower) >= 0 ? (originalStart, anchor, true, snap) : (originalStart, lower, true, null);
@@ -1324,7 +1363,7 @@ internal sealed partial class TimelineSurface : View
         (EditingTimestamp, EditingTimestamp, bool, EditingTimestamp?) Move()
         {
             track = TrackAt(y).Text("id", dragTrack ?? track);
-            var position = Math.Max(0, originalStart.Seconds + (x - downX) / Scale);
+            var position = Math.Max(0, originalStart.Seconds + delta);
             var startTarget = Snap(position, subtitle ? "start" : null, true);
             var endTarget = Snap(position + length.Seconds, subtitle ? "end" : null, true);
             if (endTarget is { } alignedEnd && (startTarget == null || Math.Abs(alignedEnd.Seconds - length.Seconds - position)
@@ -1401,11 +1440,11 @@ internal sealed partial class TimelineSurface : View
             }
             return;
         }
-        if (pressed == null)
+        if (!editsPressedClip || pressed == null || !CanDragClip(pressed))
         {
             return;
         }
-        if (marker != null || pressed.Text("id") != screen.SelectedLayer)
+        if (!fingerGesture && (marker != null || pressed.Text("id") != screen.SelectedLayer))
         {
             screen.Select(pressed, Show("TimelineAutoSeekEnabled", true));
         }

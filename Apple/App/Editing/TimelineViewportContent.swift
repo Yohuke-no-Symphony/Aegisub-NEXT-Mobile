@@ -35,6 +35,10 @@ struct TimelineViewportContent {
     var workspacePresentation: UUID?
     var workspaceViewport: TimelineViewportState?
 
+    func isClipSelected(_ id: String) -> Bool {
+        selectedLayer == id || selectedLayers.contains(id)
+    }
+
     func isAudioTrackVisible(_ track: TimelineAudioTrack) -> Bool {
         switch track {
         case .spectrogram: spectrum

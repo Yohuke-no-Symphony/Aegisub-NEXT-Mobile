@@ -10,11 +10,13 @@ private struct TimelineClipPointerState: Hashable {
 private final class TimelineTouchPan: UIPanGestureRecognizer {
     private(set) var initialLocation: CGPoint?
     private(set) var usesPointer = false
+    private(set) var usesFinger = false
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         if initialLocation == nil, let view, let touch = touches.first {
             initialLocation = touch.location(in: view)
             usesPointer = touch.type == .indirectPointer
+            usesFinger = touch.type == .direct
         }
         super.touchesBegan(touches, with: event)
     }
@@ -23,6 +25,7 @@ private final class TimelineTouchPan: UIPanGestureRecognizer {
         super.reset()
         initialLocation = nil
         usesPointer = false
+        usesFinger = false
     }
 }
 
@@ -84,9 +87,10 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     private var rangeDragAnchor: Double?
     private var rangePlayheadAnchor: Double?
     private var rangeDraft: TimelineRange?
-    private var dragOffsetAtLeadingEdge = false
+    private var dragOffsetAnchor: (point: CGPoint, leading: Bool)?
     private var clipDrag: TimelineViewportContent.Drag? {
         didSet {
+            if clipDrag == nil { dragOffsetAnchor = nil }
             if oldValue?.edge != clipDrag?.edge { clipPointer.invalidate() }
         }
     }
@@ -401,6 +405,13 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         let location = gesture.location(in: self)
         pointerLocation = gesture.usesPointer && gesture.state != .cancelled && gesture.state != .failed ? location : nil
         let startPoint = gesture.initialLocation ?? CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+        let fingerDelta = gesture.usesFinger ? Double((location.x - startPoint.x) / viewport.scale) : nil
+        if gesture.usesFinger, let editingClip = clipDrag?.clip ?? markerDrag?.clip,
+           content?.isClipSelected(editingClip.id) != true {
+            clipDrag = nil
+            markerDrag = nil
+            lastPan = translation
+        }
         if gesture.state == .began {
             touchOwnsAudioResize = false
             if gesture.numberOfTouches == 1, pinchTime == nil, !scrollOwnsAudioResize,
@@ -417,21 +428,26 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         case .began:
             lastPan = .zero
             userNavigatedUntil = .now.addingTimeInterval(2)
-            if gesture.numberOfTouches == 1, pinchTime == nil, let hit = marker(at: startPoint) {
+            if gesture.numberOfTouches == 1, pinchTime == nil, let hit = marker(at: startPoint),
+               !gesture.usesFinger || content?.isClipSelected(hit.clip.id) == true {
                 becomeFirstResponder()
-                onSelect?(hit.clip)
+                if !gesture.usesFinger { onSelect?(hit.clip) }
                 prepareSnap(excluding: hit.clip.id)
                 markerDrag = MarkerDrag(clip: hit.clip, marker: hit.marker, time: hit.marker.time)
-            } else if gesture.numberOfTouches == 1, pinchTime == nil, let hit = clipHit(at: startPoint) {
+            } else if gesture.numberOfTouches == 1, pinchTime == nil,
+                      let hit = clipHit(at: startPoint, forFinger: gesture.usesFinger),
+                      !gesture.usesFinger || content?.isClipSelected(hit.clip.id) == true {
                 becomeFirstResponder()
                 let clip = hit.clip
                 let time = timelineTime(at: startPoint.x)
-                if content?.selectedLayer != clip.id {
+                let left = max(labelWidth, screenX(clip.start))
+                let right = min(bounds.width, max(screenX(clip.end), screenX(clip.start) + 5))
+                let leading = hit.edge == .start || (hit.edge == .move && startPoint.x < (left + right) / 2)
+                if !gesture.usesFinger, content?.selectedLayer != clip.id {
                     onSelect?(clip)
                 }
                 prepareSnap(excluding: clip.id)
-                dragOffsetAtLeadingEdge = hit.edge == .start ||
-                    (hit.edge == .move && startPoint.x < labelWidth + timeWidth / 2)
+                dragOffsetAnchor = (CGPoint(x: leading ? left : right, y: hit.rect.minY), leading)
                 clipDrag = .init(clip: clip, edge: hit.edge, time: time, trackID: clip.trackID,
                                  startTime: clip.startTime, endTime: clip.endTime,
                                  trimBoundary: content?.trimBoundary(for: clip, edge: hit.edge))
@@ -448,13 +464,13 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
                 markerDrag = nil
             }
             if clipDrag != nil || markerDrag != nil {
-                updateEditingDrag(at: location)
+                updateEditingDrag(at: location, fingerDelta: fingerDelta)
             } else {
                 viewport.horizontal -= translation.x - lastPan.x
                 viewport.vertical -= translation.y - lastPan.y
             }
         case .ended:
-            if pinchTime == nil { updateEditingDrag(at: location) }
+            if pinchTime == nil { updateEditingDrag(at: location, fingerDelta: fingerDelta) }
             if pinchTime == nil, let draft = markerDrag, draft.time.seconds != draft.marker.time.seconds {
                 onMoveMarker?(draft.marker, draft.clip.id, draft.time)
             }
@@ -634,7 +650,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         onSeek?(snapped(time, kind: kind).anchor)
     }
 
-    private func updateEditingDrag(at point: CGPoint) {
+    private func updateEditingDrag(at point: CGPoint, fingerDelta: Double?) {
         if var draft = markerDrag {
             let placement = snapped(timelineTime(at: point.x), excluding: draft.clip.id)
                 .clamped(minimum: draft.clip.start, maximum: draft.clip.end,
@@ -643,24 +659,26 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             draft.snapTarget = placement.target
             markerDrag = draft
         } else if var draft = clipDrag {
-            updateDrag(&draft, point: point)
+            updateDrag(&draft, point: point, fingerDelta: fingerDelta)
             clipDrag = draft
         }
     }
 
-    private func updateDrag(_ draft: inout TimelineViewportContent.Drag, point: CGPoint) {
+    private func updateDrag(_ draft: inout TimelineViewportContent.Drag, point: CGPoint, fingerDelta: Double?) {
         let minimumDuration = min(0.001, draft.clip.end - draft.clip.start)
-        let time = timelineTime(at: point.x)
+        let pointerTime = timelineTime(at: point.x)
         let original = draft.clip
         let subtitle = original.scene == nil || original.scene?.subtitleId != nil
         switch draft.edge {
         case .start:
+            let time = fingerDelta.map { original.start + $0 } ?? pointerTime
             let placement = TimelineSnapPlacement.trim(at: time, boundary: draft.trimBoundary, startEdge: true,
                                                        placement: snapped(time, excluding: original.id, kind: subtitle ? .start : nil))
                 .clamped(maximum: draft.end - minimumDuration, preserving: [original.startTime])
             draft.startTime = placement.anchor
             draft.snapTarget = placement.target
         case .end:
+            let time = fingerDelta.map { original.end + $0 } ?? pointerTime
             let placement = TimelineSnapPlacement.trim(at: time, boundary: draft.trimBoundary, startEdge: false,
                                                        placement: snapped(time, excluding: original.id, kind: subtitle ? .end : nil))
                 .clamped(minimum: draft.start + minimumDuration, preserving: [original.endTime])
@@ -668,7 +686,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             draft.snapTarget = placement.target
         case .move:
             let length = original.end - original.start
-            let unadjusted = max(0, original.start + time - draft.time)
+            let unadjusted = max(0, original.start + (fingerDelta ?? (pointerTime - draft.time)))
             let fromStart = snapCandidate(unadjusted, excluding: original.id, kind: subtitle ? .start : nil)
             let fromEnd = snapCandidate(unadjusted + length, excluding: original.id, kind: subtitle ? .end : nil)
             let placement = TimelineSnapPlacement.move(start: unadjusted, length: length, startTarget: fromStart,
@@ -865,7 +883,8 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         return nil
     }
 
-    private func clipHit(at point: CGPoint) -> (clip: TimelineViewportContent.Clip, edge: TimelineViewportContent.Drag.Edge, rect: CGRect)? {
+    private func clipHit(at point: CGPoint, forFinger: Bool = false)
+        -> (clip: TimelineViewportContent.Clip, edge: TimelineViewportContent.Drag.Edge, rect: CGRect)? {
         guard bounds.contains(point), point.x >= labelWidth, point.y >= rulerHeight else { return nil }
         var y = rulerHeight + audioHeight - viewport.vertical
         for row in content?.tracks ?? [] {
@@ -877,7 +896,14 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
                     var right = max(end, start + 5)
                     guard left <= point.x, point.x <= right else { continue }
                     var edge = TimelineViewportContent.Drag.Edge.move
-                    if content?.selectedLayer == clip.id, end - start > 24 {
+                    if forFinger {
+                        let third = (right - start) / 3
+                        if point.x < start + third {
+                            edge = .start
+                        } else if point.x >= right - third {
+                            edge = .end
+                        }
+                    } else if content?.selectedLayer == clip.id, end - start > 24 {
                         if point.x <= start + 10 {
                             edge = .start
                             right = start + 10
@@ -1030,7 +1056,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             context.saveGState()
             context.clip(to: CGRect(x: labelWidth, y: y, width: timeWidth, height: height))
             for clip in row.clips where clip.id != clipDrag?.clip.id {
-                let selected = content.selectedLayers.contains(clip.id) || clip.id == content.selectedLayer
+                let selected = content.isClipSelected(clip.id)
                 drawClip(clip, start: clip.start, end: clip.end, y: y, tint: tint, fill: selected ? activeFill : inactiveFill,
                          isSelected: selected, context: context)
             }
@@ -1201,7 +1227,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     }
 
     private func drawDragOffset() {
-        guard let drag = clipDrag else { return }
+        guard let drag = clipDrag, let anchor = dragOffsetAnchor else { return }
         let delta = drag.edge == .end ? drag.end - drag.clip.end : drag.start - drag.clip.start
         guard let text = TimelineDragOffset.format(seconds: delta) else { return }
         let attributes: [NSAttributedString.Key: Any] = [
@@ -1216,15 +1242,16 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         let preferredWidth = ("-00:00:00.000" as NSString).size(withAttributes: attributes).width + padding * 2
         let width = min(availableWidth, max(preferredWidth, textSize.width + padding * 2))
         let height = textSize.height + 8
-        let x = dragOffsetAtLeadingEdge ? labelWidth + inset : bounds.width - inset - width
-        let y = (rulerHeight - height) / 2
+        let x = min(max(anchor.leading ? anchor.point.x : anchor.point.x - width, labelWidth + inset),
+                    bounds.width - inset - width)
+        let y = max(inset, anchor.point.y - height - inset)
         UIColor(WorkbenchTheme.panel).setFill()
         let badge = UIBezierPath(roundedRect: CGRect(x: x, y: y, width: width, height: height), cornerRadius: 5)
         badge.fill()
         UIColor(WorkbenchTheme.separator).setStroke()
         badge.lineWidth = 1
         badge.stroke()
-        let textX = dragOffsetAtLeadingEdge ? x + padding : x + width - padding - textSize.width
+        let textX = anchor.leading ? x + padding : x + width - padding - textSize.width
         (text as NSString).draw(at: CGPoint(x: textX, y: y + 4), withAttributes: attributes)
     }
 
