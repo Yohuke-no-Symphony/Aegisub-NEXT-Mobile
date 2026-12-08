@@ -5,6 +5,7 @@ mobile_distribution="$mobile_root/Shared/Distribution"
 build_patch="$mobile_distribution/AegiNext.Mobile.Build.patch"
 koumori_patch="$mobile_distribution/AegiNext.Koumori.Aot.patch"
 preview_patch="$mobile_distribution/AegiNext.Preview.patch"
+workspace_state_patch="$mobile_distribution/AegiNext.WorkspaceState.patch"
 preview_source="$mobile_distribution/Renderer/ProjectSceneRenderer.MobilePreview.cs"
 
 resolve_mobile_core() {
@@ -50,6 +51,9 @@ prepare_mobile_core_source() {
     # Android restores neutral and RID-specific references into one NuGet assets file.
     GIT_CEILING_DIRECTORIES="$ceiling" git -C "$source_root" apply "$build_patch"
     GIT_CEILING_DIRECTORIES="$ceiling" git -C "$source_root" apply "$koumori_patch"
+    if [[ ! -f "$source_root/src/AegiNext.Application/Workspace/ProjectWorkspaceStateStore.cs" ]]; then
+        GIT_CEILING_DIRECTORIES="$ceiling" git -C "$source_root" apply "$workspace_state_patch"
+    fi
     if [[ $shared_renderer == true ]]; then
         GIT_CEILING_DIRECTORIES="$ceiling" git -C "$source_root" apply "$preview_patch"
         cp -- "$preview_source" "$source_root/src/AegiNext.Rendering/Projects/"

@@ -195,9 +195,10 @@ internal sealed class WorkbenchUi
         return button;
     }
 
-    internal WorkbenchToolbarButton ToolbarButton(string title, string icon, Action action, bool selected = false, bool enabled = true)
+    internal WorkbenchToolbarButton ToolbarButton(string title, string icon, Action action, bool selected = false, bool enabled = true,
+        bool checkable = false, Color? foreground = null, string? caption = null)
     {
-        var button = new WorkbenchToolbarButton(this, title, icon);
+        var button = new WorkbenchToolbarButton(this, title, icon, foreground, caption) { Checkable = checkable };
         button.Click += (_, _) => Run(action);
         button.SetState(selected, enabled);
         return button;

@@ -4,13 +4,20 @@ struct EffectsPanel: View {
     let session: WorkbenchSession
     let importEffects: () -> Void
     let editScript: (EffectScriptDraft) -> Void
-    @SceneStorage("workbench.effect-section") private var section = EffectSection.editing
+    @SceneStorage("workbench.effect-section") private var previousSection = EffectSection.editing
+    private var section: EffectSection {
+        get { MobileSettings.shared.value("EffectPanelSection")?.text.flatMap(EffectSection.init(rawValue:)) ?? previousSection }
+        nonmutating set { MobileSettings.shared.set("EffectPanelSection", .string(newValue.rawValue)) }
+    }
+    private var sectionSelection: Binding<EffectSection> {
+        Binding(get: { section }, set: { section = $0 })
+    }
     @State private var selectedEffect: String?
     @State private var selectedPresetID: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("特效功能", selection: $section) {
+            Picker("特效功能", selection: sectionSelection) {
                 ForEach(EffectSection.allCases) { entry in
                     Text(entry.title).tag(entry)
                         .accessibilityIdentifier(entry == .library ? "effects.library" : "")
@@ -25,6 +32,11 @@ struct EffectsPanel: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear {
+            if MobileSettings.shared.value("EffectPanelSection") == nil, previousSection != .editing {
+                section = previousSection
+            }
+        }
         .onChange(of: session.selectedSceneLayerID) { _, _ in selectedEffect = nil }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workbench.effects")

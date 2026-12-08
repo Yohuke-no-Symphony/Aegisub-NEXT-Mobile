@@ -14,6 +14,7 @@ internal static class MobileSettingsPackage
     private const string MCP = "mcp-settings.json";
     private const string STYLES = "subtitle-styles.aegistyles";
     private const string SCRIPTS = "effect-scripts.json";
+    private const int PORTABLE_WORKSPACE_VERSION = 5;
     private const int MIB = 1024 * 1024;
     private const int MAXIMUM_BYTES = 128 * MIB;
     private static readonly string[] sharedFiles = [MANIFEST, PREFERENCES, EXPORTS, LAYOUTS];
@@ -23,6 +24,12 @@ internal static class MobileSettingsPackage
         [TAGS] = 8 * MIB, [MCP] = 64 * 1024, [STYLES] = MAXIMUM_BYTES, [SCRIPTS] = 8 * MIB
     };
     private static readonly JsonDocumentOptions options = new() { AllowDuplicateProperties = false, MaxDepth = 32 };
+    private static readonly HashSet<string> localPreferenceFields = new(StringComparer.Ordinal)
+    {
+        "TimelineHeaderWidth", "TimelineClassicTimingEnabled", "TimelineSnapEnabled", "TimelineStepEnabled",
+        "TimelineAutoSeekEnabled", "TimelineSpectrumVisible", "TimelineWaveformVisible", "MaskSnapEnabled",
+        "SubtitleListHideTimes", "SubtitleListHideDuration", "CollapsedEffectCategories", "AssetBrowser"
+    };
 
     internal static byte[] Inspect(string source)
     {
@@ -42,7 +49,8 @@ internal static class MobileSettingsPackage
         });
     }
 
-    internal static byte[] Write(string source, string target, JsonElement preferences, JsonElement exports)
+    internal static byte[] Write(string source, string target, JsonElement preferences, JsonElement exports,
+        bool portableWorkspace = false)
     {
         using var archive = Open(source);
         Validate(archive);
@@ -62,6 +70,11 @@ internal static class MobileSettingsPackage
                 using var output = new ZipArchive(stream, ZipArchiveMode.Create);
                 foreach (var entry in archive.Entries)
                 {
+                    if (portableWorkspace && entry.FullName is STYLES or SCRIPTS)
+                    {
+                        continue;
+                    }
+
                     var destination = output.CreateEntry(entry.FullName, CompressionLevel.Optimal);
                     using var writer = destination.Open();
                     var replacement = entry.FullName switch
@@ -70,6 +83,13 @@ internal static class MobileSettingsPackage
                         EXPORTS => exports,
                         _ => default
                     };
+                    if (portableWorkspace && entry.FullName is MANIFEST or PREFERENCES or LAYOUTS)
+                    {
+                        using var json = new Utf8JsonWriter(writer);
+                        WritePortable(json, entry, replacement);
+                        continue;
+                    }
+
                     if (replacement.ValueKind == JsonValueKind.Undefined)
                     {
                         var bytes = Read(entry);
@@ -93,6 +113,50 @@ internal static class MobileSettingsPackage
         {
             File.Delete(temporary);
         }
+    }
+
+    private static void WritePortable(Utf8JsonWriter writer, ZipArchiveEntry entry, JsonElement replacement)
+    {
+        writer.WriteStartObject();
+        if (entry.FullName == MANIFEST)
+        {
+            writer.WriteNumber("version", PORTABLE_WORKSPACE_VERSION);
+        }
+        else
+        {
+            using var original = replacement.ValueKind == JsonValueKind.Undefined ? ReadJson(entry) : null;
+            var settings = original?.RootElement ?? replacement;
+            foreach (var property in settings.EnumerateObject())
+            {
+                if (entry.FullName == LAYOUTS)
+                {
+                    if (property.Name is "Version" or "Presets")
+                    {
+                        property.WriteTo(writer);
+                    }
+                }
+                else if (!localPreferenceFields.Contains(property.Name))
+                {
+                    if (property.Name == "Koumori")
+                    {
+                        writer.WriteStartObject(property.Name);
+                        foreach (var koumori in property.Value.EnumerateObject())
+                        {
+                            if (koumori.Name != "SnapEnabled")
+                            {
+                                koumori.WriteTo(writer);
+                            }
+                        }
+                        writer.WriteEndObject();
+                    }
+                    else
+                    {
+                        property.WriteTo(writer);
+                    }
+                }
+            }
+        }
+        writer.WriteEndObject();
     }
 
     private static ZipArchive Open(string path)
@@ -132,7 +196,7 @@ internal static class MobileSettingsPackage
         using var manifest = ReadJson(archive.GetEntry(MANIFEST)!);
         var fields = manifest.RootElement.EnumerateObject().ToArray();
         if (fields.Length != 1 || fields[0].Name != "version" || !fields[0].Value.TryGetInt32(out var version) ||
-            version is < 1 or > 4)
+            version is < 1 or > PORTABLE_WORKSPACE_VERSION)
         {
             throw new InvalidDataException("用户设置包版本不受支持或清单无效。");
         }
@@ -146,7 +210,7 @@ internal static class MobileSettingsPackage
         {
             expected.Add(TAGS);
         }
-        if (version == 4)
+        if (version == 4 || version == PORTABLE_WORKSPACE_VERSION && names.Contains(MCP))
         {
             expected.Add(MCP);
         }
@@ -161,6 +225,12 @@ internal static class MobileSettingsPackage
         ValidateExports(exports.RootElement);
         using var layouts = ReadJson(archive.GetEntry(LAYOUTS)!);
         ValidateVersion(layouts.RootElement, "Version", 1, 8);
+        if (version == PORTABLE_WORKSPACE_VERSION &&
+            (layouts.RootElement.EnumerateObject().Count() != 2 ||
+                !layouts.RootElement.TryGetProperty("Presets", out var presets) || presets.ValueKind != JsonValueKind.Array))
+        {
+            throw new InvalidDataException("Invalid portable layout presets.");
+        }
         if (archive.GetEntry(TAGS) is { } tags)
         {
             using var document = ReadJson(tags);

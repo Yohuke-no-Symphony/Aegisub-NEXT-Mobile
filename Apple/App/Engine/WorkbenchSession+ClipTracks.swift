@@ -180,7 +180,7 @@ extension WorkbenchSession {
         if visible { disabled.remove(target.id) }
         else { disabled.insert(target.id) }
         clipTrackState.visibility[projectID] = disabled
-        defaults.set(disabled.sorted(), forKey: key)
+        setWorkspaceDisabledTracks(disabled)
     }
 
     func removeTrack(_ target: TrackManagementTarget) {

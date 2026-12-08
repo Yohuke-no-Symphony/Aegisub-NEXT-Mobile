@@ -50,11 +50,12 @@ internal sealed partial class EngineSession : IDisposable
         var state = EngineSnapshot.State(loaded, ReadLibrary());
         DiscardResourceEdit();
         editor = loaded;
+        workspaceStateMigrated = false;
         preparedScene = null;
         return state;
     }
 
-    internal byte[] Save() => ProjectStore.Serialize(editor.Snapshot);
+    internal byte[] Save() => ProjectStore.Serialize(WithoutMigratedWorkspaceState(editor.Snapshot));
 
     public void Dispose()
     {
@@ -136,9 +137,10 @@ internal sealed partial class EngineSession : IDisposable
             "analyzeEffectScript" => AnalyzeEffectScript(request),
             "prepareEffectScriptPreview" => PrepareEffectScriptPreview(request),
             "effectScriptPreviewFrame" => EffectScriptPreviewFrame(request),
+            "readProjectWorkspaceState" => ReadProjectWorkspaceState(request),
             "inspectSettings" => MobileSettingsPackage.Inspect(request.RequiredString("path")),
             "writeSettings" => MobileSettingsPackage.Write(request.RequiredString("path"), request.RequiredString("target"),
-                request.Field("preferences"), request.Field("exportPresets")),
+                request.Field("preferences"), request.Field("exportPresets"), request.OptionalBool("portableWorkspace") == true),
             _ => throw new InvalidDataException("Unknown engine query.")
         };
     }
@@ -151,6 +153,10 @@ internal sealed partial class EngineSession : IDisposable
         SetLibraryDirectory(request);
         switch (kind)
         {
+            case "writeProjectWorkspaceState":
+                return WriteProjectWorkspaceState(request);
+            case "markProjectWorkspaceStateMigrated":
+                return MarkProjectWorkspaceStateMigrated(request);
             case "commitEffectLibraryImport":
                 return MobileLibrary(request).CommitImport(request);
             case "discardEffectLibraryImport":

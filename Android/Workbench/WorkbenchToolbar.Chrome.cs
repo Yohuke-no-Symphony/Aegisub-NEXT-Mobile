@@ -662,6 +662,10 @@ internal sealed partial class WorkbenchToolbar
         controls.AddView(play, new LinearLayout.LayoutParams(Ui.Unit(39), Ui.Unit(32)) { LeftMargin = gap, RightMargin = gap });
         var next = Ui.IconButton("下一帧", "next", () => Host.Perform("stepFrame", new() { ["frames"] = 1 }), Ui.Foreground);
         controls.AddView(next, Ui.Unit(35), Ui.Unit(37));
+        var loop = Ui.ToolbarButton("循环播放", "repeat", Host.ToggleLoopPlayback, Host.LoopPlayback, checkable: true);
+        Ui.Identify(loop, "transport_loop");
+        loop.Click += (_, _) => loop.SetState(Host.LoopPlayback);
+        controls.AddView(loop, WorkbenchToolbarButton.Size(Ui), WorkbenchToolbarButton.Size(Ui));
         controls.AddView(new View(Ui.Activity), WorkbenchUi.Grow(true));
         controls.AddView(PreviewQuality(), -2, -1);
 
@@ -678,6 +682,7 @@ internal sealed partial class WorkbenchToolbar
                 clock.Text = time;
             }
             var playing = Host.IsPlaying;
+            loop.SetState(Host.LoopPlayback);
             icon.SetSymbol(playing ? "pause" : "play");
             var actionTitle = Ui.L(playing ? "暂停" : "播放");
             if (play.ContentDescription != actionTitle)

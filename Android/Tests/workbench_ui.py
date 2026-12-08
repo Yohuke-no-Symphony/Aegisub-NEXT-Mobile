@@ -104,10 +104,18 @@ class WorkbenchDevice:
             panel_selector = "phone.styles" if compact else "dock.styles"
             anchors = [
                 "workbench.project", "workbench.export", "workbench.preview",
-                "workbench.timeline", "transport.play",
+                "workbench.timeline", "transport.play", "transport.loop",
                 "phone.timeline" if compact else "workbench.layouts",
             ]
             self.capture("workbench", anchors)
+            self.assert_checked("transport.loop", False)
+            self.tap("transport.loop")
+            self.assert_checked("transport.loop", True)
+            self.tap("transport.loop")
+            self.assert_checked("transport.loop", False)
+            self.tap("phone.subtitles" if compact else "dock.subtitles")
+            self.reveal_subtitle_toolbar_end()
+            self.assert_checked("subtitles.show.duration", True)
             self.tap(panel_selector)
             self.capture("styles", ["workbench.preview", "styles.panel", panel_selector])
             self.check_library_import("styles")
@@ -123,7 +131,12 @@ class WorkbenchDevice:
             self.tap_project_action("workbench.settings")
             self.capture("settings", ["settings.sheet", "settings.close"])
             self.tap("settings.appearance")
-            self.capture("settingdetails", ["settings.sheet", "settings.appearance.language"], modal="settings")
+            self.capture("settingdetails", ["settings.sheet", "settings.appearance.language", "settings.timeline.drag.offset"], modal="settings")
+            self.assert_checked("settings.timeline.drag.offset", True)
+            self.tap("settings.timeline.drag.offset")
+            self.assert_checked("settings.timeline.drag.offset", False)
+            self.tap("settings.timeline.drag.offset")
+            self.assert_checked("settings.timeline.drag.offset", True)
             self.tap("settings.back")
             self.tap("settings.close")
             self.tap_project_action("workbench.tasks")
@@ -176,6 +189,22 @@ class WorkbenchDevice:
     def document(self):
         self.shell("uiautomator", "dump", DUMP_PATH, timeout=15)
         return ET.fromstring(self.command("exec-out", "cat", DUMP_PATH))
+
+    def reveal_subtitle_toolbar_end(self):
+        for _ in range(4):
+            if "subtitles.show.duration" in self.tree():
+                return
+            x, y, width, height = self.wait_for(["subtitles.toolbar"])["subtitles.toolbar"]
+            middle_y = y + height // 2
+            self.shell("input", "swipe", str(x + width * 9 // 10), str(middle_y),
+                       str(x + width // 10), str(middle_y), "350")
+        self.wait_for(["subtitles.show.duration"])
+
+    def assert_checked(self, identifier, expected):
+        resource_id = f"{PACKAGE}:id/{identifier.replace('.', '_')}"
+        node = self.document().find(f".//node[@resource-id='{resource_id}']")
+        if node is None or node.get("checkable") != "true" or (node.get("checked") == "true") != expected:
+            raise RuntimeError(f"Android 控件 {identifier} 的开关状态与预期不同")
 
     def assert_new_project_language(self, language):
         self.wait_for(["welcome.new"])

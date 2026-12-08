@@ -66,14 +66,14 @@ struct PreviewPanel: View {
             PreviewTimeLabel(session: session)
             Spacer(minLength: 0)
             Button {
-                session.media.step(by: -1)
+                session.stepPlayback(by: -1)
             } label: {
                 Image(systemName: "backward.frame")
                     .frame(minWidth: 35, minHeight: 37)
             }
             .accessibilityLabel("上一帧")
             Button {
-                session.media.togglePlay()
+                session.togglePlayback()
             } label: {
                 Image(systemName: session.media.isPlaying ? "pause.fill" : "play.fill")
                     .foregroundStyle(WorkbenchTheme.accent)
@@ -92,12 +92,16 @@ struct PreviewPanel: View {
                 }
             }
             Button {
-                session.media.step(by: 1)
+                session.stepPlayback(by: 1)
             } label: {
                 Image(systemName: "forward.frame")
                     .frame(minWidth: 35, minHeight: 37)
             }
             .accessibilityLabel("下一帧")
+            WorkbenchToolbarButton("循环播放", icon: "repeat", selected: session.loopPlayback) {
+                session.setLoopPlayback(!session.loopPlayback)
+            }
+            .accessibilityIdentifier("transport.loop")
             Spacer(minLength: 0)
             Menu {
                 Picker("预览质量", selection: $settings.previewQuality) {

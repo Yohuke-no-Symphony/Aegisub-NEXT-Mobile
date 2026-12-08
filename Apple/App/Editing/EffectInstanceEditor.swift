@@ -71,7 +71,7 @@ struct EffectInstanceEditor: View {
         HStack(spacing: 6) {
             Button("预览", systemImage: "play") {
                 session.seek(clip.start.seconds + effect.start.seconds - clip.animationOffset.seconds)
-                if !session.media.isPlaying { session.media.togglePlay() }
+                if !session.media.isPlaying { session.media.play() }
             }
             .buttonStyle(.bordered)
             Menu {

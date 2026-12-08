@@ -9,7 +9,8 @@ internal sealed partial class EngineSession
     {
         ValidateSavePath(path, true);
         var before = editor.Snapshot;
-        var snapshot = ProjectResources.NormalizeMediaReferences(before, Path.GetDirectoryName(path)!);
+        var snapshot = WithoutMigratedWorkspaceState(
+            ProjectResources.NormalizeMediaReferences(before, Path.GetDirectoryName(path)!));
         var library = ReadLibrary();
         write(ProjectStore.Serialize(snapshot));
         editor.MarkSaved(before, snapshot);
@@ -51,7 +52,8 @@ internal sealed partial class EngineSession
         await using var resources = relocated
             ? await ProjectResources.PrepareRebaseAsync(before, source, destinationDirectory).ConfigureAwait(false)
             : null;
-        var snapshot = resources?.Snapshot ?? ProjectResources.NormalizeMediaReferences(before, destinationDirectory);
+        var snapshot = WithoutMigratedWorkspaceState(
+            resources?.Snapshot ?? ProjectResources.NormalizeMediaReferences(before, destinationDirectory));
         if (resources is not null)
         {
             await resources.CommitAsync().ConfigureAwait(false);

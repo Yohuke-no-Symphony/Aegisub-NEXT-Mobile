@@ -9,15 +9,23 @@ final class WorkbenchSession {
     private(set) var projectURL: URL?
     private(set) var recoveryDate: Date?
     private(set) var previewRevision: UInt64 = 0
-    var trackID: String?
-    var cueID: String?
-    var sceneLayerID: String?
+    var trackID: String? { didSet { scheduleWorkspaceSelection() } }
+    var cueID: String? { didSet { scheduleWorkspaceSelection() } }
+    var sceneLayerID: String? { didSet { scheduleWorkspaceSelection() } }
     var sceneTool: SceneCanvasTool = .inactive
     var maskContourID: String?
     var maskNodeID: String?
     var sceneRangeID: String?
     var errorMessage: String?
     var projectDirectoryToAuthorize: URL?
+    private(set) var playbackRange: TimelineRange?
+    var loopPlayback: Bool { workspaceState.loopPlayback }
+    private(set) var workspaceState = ProjectWorkspaceState()
+    private(set) var workspacePresentation = UUID()
+    @ObservationIgnored private var workspaceWrite: Task<Void, Never>?
+    @ObservationIgnored private var workspaceSelectionWrite: Task<Void, Never>?
+    @ObservationIgnored private var workspaceRestoring = false
+    @ObservationIgnored private var canMigrateLegacyFollow = false
     let media: MediaSession
     let recentProjects: RecentProjectHistory
     var clipTrackState = ClipTrackWorkspace()
@@ -293,7 +301,8 @@ final class WorkbenchSession {
                 }
                 let source = FileManager.default.fileExists(atPath: recoveryEnvelopeURL.path) ? recoveryEnvelopeURL : recoveryURL
                 recoveryDate = try? source.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                let time = restorePosition(envelope.position ?? position)
+                let time = await restoreWorkspace(legacy: envelope.position ?? position, generation: generation)
+                guard generation == projectGeneration else { return }
                 await openReferencedMedia(generation: generation, restoreTime: time)
                 return
             } catch {
@@ -331,6 +340,7 @@ final class WorkbenchSession {
             let replacement = try EngineSession()
             let snapshot = try replacement.state(library: libraryDirectory)
             activate(replacement, state: snapshot, url: nil, directory: nil)
+            workspaceRestoring = false
             clearRecovery()
             defaults.removeObject(forKey: projectPathKey)
             defaults.removeObject(forKey: projectBookmarkKey)
@@ -362,7 +372,8 @@ final class WorkbenchSession {
             }
             storeProjectBookmark(url, replacing: previousPath)
             cacheSavedProject(bytes)
-            let time = restorePosition(restore)
+            let time = await restoreWorkspace(legacy: restore, generation: generation)
+            guard generation == projectGeneration else { return }
             await openReferencedMedia(generation: generation, restoreTime: time)
             if generation == projectGeneration { persistWorkspacePosition() }
         } catch {
@@ -385,7 +396,8 @@ final class WorkbenchSession {
         if let bytes = try? Data(contentsOf: savedMirrorURL), let core = try? EngineSession(),
            (try? core.open(bytes)) != nil, let state = try? core.state(library: libraryDirectory) {
             activate(core, state: state, url: url, directory: directory)
-            let time = restorePosition(position)
+            let time = await restoreWorkspace(legacy: position, generation: generation)
+            guard generation == projectGeneration else { return }
             projectAccessNeedsRenewal = true
             await openReferencedMedia(generation: generation, restoreTime: time)
         } else {
@@ -436,10 +448,17 @@ final class WorkbenchSession {
 
     private func activate(_ core: EngineSession, state: ProjectSnapshot, url: URL?, directory: URL?) {
         media.close()
+        workspaceSelectionWrite?.cancel()
+        workspaceRestoring = true
+        canMigrateLegacyFollow = false
+        playbackRange = nil
+        workspaceState = ProjectWorkspaceState()
+        workspacePresentation = UUID()
         mediaIssue = nil
         errorMessage = nil
         projectAccessNeedsRenewal = false
         self.core = core
+        unboundProjectTime = 0
         projectURL = url
         setProjectDirectoryGrant(directory)
         projectStyles = Self.namedStyles(in: state)
@@ -490,6 +509,7 @@ final class WorkbenchSession {
             command.audioStreamIndex = prepared.selection.audioIndex
             guard perform(command) else { return false }
             media.adopt(prepared)
+            playbackRange = nil
             mediaIssue = nil
             storeMediaBookmark(request.url)
             seek(previousTime)
@@ -511,8 +531,17 @@ final class WorkbenchSession {
         guard let projectURL else { return }
         storeProjectBookmark(projectURL)
         let position = projectTime
+        let generation = projectGeneration
+        if let location = workspaceLocation(), let core {
+            let previous = workspaceWrite
+            await previous?.value
+            let loaded = await ProjectWorkspaceStore.shared.read(location, engine: core)
+            guard generation == projectGeneration, self.core === core else { return }
+            if loaded.hasSavedState { applyWorkspaceState(loaded.state) }
+            else { persistFullWorkspace() }
+        }
         if let snapshot { refresh(snapshot) }
-        await openReferencedMedia(generation: projectGeneration, restoreTime: position)
+        await openReferencedMedia(generation: generation, restoreTime: position)
     }
 
     func select(track: SubtitleTrack) {
@@ -536,7 +565,76 @@ final class WorkbenchSession {
         if media.sourceURL == nil {
             if time.isFinite { unboundProjectTime = min(timelineDuration, max(0, time)) }
         } else {
-            media.seek(to: max(0, time + playbackOffset))
+            media.seekTransport(to: max(0, time + playbackOffset), selection: playbackRange,
+                                origin: playbackOffset, loop: loopPlayback)
+        }
+        persistWorkspacePosition()
+    }
+
+    func stepPlayback(by count: Int) {
+        if media.sourceURL == nil {
+            seek(projectTime + Double(count) / media.frameRate)
+        } else {
+            media.step(by: count) { [weak self] in self?.persistWorkspacePosition() }
+        }
+    }
+
+    func togglePlayback() {
+        media.toggleTransport(selection: playbackRange, origin: playbackOffset, loop: loopPlayback)
+        persistWorkspacePosition()
+    }
+
+    func setLoopPlayback(_ loop: Bool) {
+        workspaceState.loopPlayback = loop
+        media.setTransportLoop(loop)
+        writeWorkspace([.loopPlayback])
+    }
+
+    func migrateLegacyFollowPlayback(_ follow: Bool) -> Bool {
+        guard canMigrateLegacyFollow else { return false }
+        canMigrateLegacyFollow = false
+        if workspaceState.followPlayback != follow { setFollowPlayback(follow) }
+        return true
+    }
+
+    func setFollowPlayback(_ follow: Bool) {
+        canMigrateLegacyFollow = false
+        workspaceState.followPlayback = follow
+        writeWorkspace([.followPlayback])
+    }
+
+    func setWorkspaceCollapsedTracks(_ ids: Set<String>) {
+        let next = ids.sorted()
+        guard workspaceState.timeline.collapsedTrackIds != next else { return }
+        workspaceState.timeline.collapsedTrackIds = next
+        writeWorkspace([.collapsedTrackIds])
+    }
+
+    func setWorkspaceViewport(_ viewport: TimelineViewportState) {
+        let next = ProjectWorkspaceState.Viewport(viewport)
+        guard workspaceState.viewport != next else { return }
+        workspaceState.viewport = next
+        writeWorkspace([.viewport])
+    }
+
+    func setWorkspaceDisabledTracks(_ ids: Set<String>) {
+        workspaceState.disabledPreviewTrackIds = ids.sorted()
+        writeWorkspace([.disabledPreviewTrackIds])
+    }
+
+    func setPlaybackRange(_ range: TimelineRange) {
+        playbackRange = range
+        media.updateTransport(selection: range, origin: playbackOffset, loop: loopPlayback)
+    }
+
+    func clearPlaybackRangeAndSeek(to time: Double) {
+        playbackRange = nil
+        if media.sourceURL == nil {
+            seek(time)
+        } else {
+            media.updateTransport(selection: nil, origin: playbackOffset, loop: loopPlayback,
+                                  seekTo: time + playbackOffset)
+            persistWorkspacePosition()
         }
     }
 
@@ -786,6 +884,7 @@ final class WorkbenchSession {
         _ = try bytes()
         flushRecovery()
         let current = try engine()
+        let previousLocation = projectURL
         let sourceDirectory = projectDirectoryURL
         let sourceAccess = projectDirectoryAccessURL
         let draftResources = draftResourceDirectory
@@ -793,6 +892,8 @@ final class WorkbenchSession {
         defer { isSavingProject = false }
         let saved: ProjectSnapshot
         do {
+            let pending = workspaceWrite
+            await pending?.value
             saved = try await Task.detached(priority: .userInitiated) {
                 try WorkbenchProjectStorage.save(current, to: destination, sourceDirectory: sourceDirectory,
                                                  sourceAccess: sourceAccess, targetAccess: targetAccess, overwrite: overwrite)
@@ -815,12 +916,100 @@ final class WorkbenchSession {
         refresh(saved)
         if let source = media.sourceURL { storeMediaBookmark(source) }
         clearRecovery()
-        persistWorkspacePosition()
+        if previousLocation != destination {
+            persistFullWorkspace()
+            await workspaceWrite?.value
+        } else {
+            persistWorkspacePosition()
+        }
+    }
+
+    private func workspaceLocation() -> ProjectWorkspaceStore.Location? {
+        guard let projectId = snapshot?.id else { return nil }
+        return .init(projectId: projectId, project: projectURL, directoryAccess: projectDirectoryGrant,
+                     privateDirectory: storageRoot)
+    }
+
+    private func restoreWorkspace(legacy: WorkbenchPosition?, generation: UUID) async -> Double? {
+        guard let location = workspaceLocation(), let core else {
+            workspaceRestoring = false
+            return restorePosition(legacy)
+        }
+        let pending = workspaceWrite
+        await pending?.value
+        let loaded = await ProjectWorkspaceStore.shared.read(location, engine: core)
+        guard generation == projectGeneration, self.core === core else { return nil }
+        workspaceState = loaded.state
+        let saved: WorkbenchPosition? = if loaded.hasSavedState {
+            WorkbenchPosition(projectID: location.projectId, trackID: workspaceState.trackId,
+                              cueID: workspaceState.cueId, layerID: workspaceState.layerId,
+                              time: workspaceState.position?.seconds ?? legacy?.time ?? 0)
+        } else { nil }
+        let position = restorePosition(saved ?? legacy)
+        if !loaded.hasSavedState {
+            workspaceState.disabledPreviewTrackIds = disabledPreviewTrackIDs.sorted()
+            if let position { workspaceState.position = MediaTimestamp(seconds: position) }
+        }
+        applyWorkspaceState(workspaceState)
+        workspaceRestoring = false
+        canMigrateLegacyFollow = !loaded.hasSavedState
+        if !loaded.hasSavedState {
+            publishWorkspaceSelection()
+            writeWorkspace(Set(ProjectWorkspaceState.Field.allCases))
+        }
+        return position
+    }
+
+    private func applyWorkspaceState(_ state: ProjectWorkspaceState) {
+        workspaceState = state
+        if let projectId = snapshot?.id {
+            clipTrackState.visibility[projectId] = Set(state.disabledPreviewTrackIds)
+        }
+        media.setTransportLoop(state.loopPlayback)
+        workspacePresentation = UUID()
+    }
+
+    private func scheduleWorkspaceSelection() {
+        guard !workspaceRestoring, snapshot != nil else { return }
+        workspaceSelectionWrite?.cancel()
+        let generation = projectGeneration
+        workspaceSelectionWrite = Task { [weak self] in
+            guard let self, !Task.isCancelled, generation == projectGeneration else { return }
+            publishWorkspaceSelection()
+        }
+    }
+
+    private func publishWorkspaceSelection() {
+        guard workspaceState.trackId != trackID || workspaceState.cueId != cueID || workspaceState.layerId != sceneLayerID else { return }
+        workspaceState.trackId = trackID
+        workspaceState.cueId = cueID
+        workspaceState.layerId = sceneLayerID
+        writeWorkspace([.trackId, .cueId, .layerId])
+    }
+
+    private func persistFullWorkspace() {
+        workspaceState.trackId = trackID
+        workspaceState.cueId = cueID
+        workspaceState.layerId = sceneLayerID
+        workspaceState.position = MediaTimestamp(seconds: projectTime)
+        writeWorkspace(Set(ProjectWorkspaceState.Field.allCases))
     }
 
     func persistWorkspacePosition() {
-        if let position = workspacePosition() {
-            defaults.set(try? JSONEncoder().encode(position), forKey: positionKey)
+        guard !workspaceRestoring, snapshot != nil else { return }
+        let next = MediaTimestamp(seconds: projectTime)
+        guard workspaceState.position != next else { return }
+        workspaceState.position = next
+        writeWorkspace([.position])
+    }
+
+    private func writeWorkspace(_ fields: Set<ProjectWorkspaceState.Field>) {
+        guard !workspaceRestoring, let location = workspaceLocation(), let core else { return }
+        let value = workspaceState
+        let previous = workspaceWrite
+        workspaceWrite = Task {
+            await previous?.value
+            await ProjectWorkspaceStore.shared.write(value, fields: fields, to: location, engine: core)
         }
     }
 

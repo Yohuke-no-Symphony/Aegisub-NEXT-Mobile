@@ -63,6 +63,7 @@ internal sealed class WorkbenchScreen : IDisposable
     internal string? MaskContour { get; private set; }
     internal string? MaskNode { get; private set; }
     internal event Action? MaskSelectionChanged;
+    private long projectWorkspaceGeneration = -1;
     internal string? SelectedLayer
     {
         get; set;
@@ -297,13 +298,32 @@ internal sealed class WorkbenchScreen : IDisposable
         busyOverlay.ContentDescription = Ui.L("正在准备工程");
         content.ImportantForAccessibility = busy ? ImportantForAccessibility.NoHideDescendants : ImportantForAccessibility.Yes;
         mediaSurface.ImportantForAccessibility = busy ? ImportantForAccessibility.NoHideDescendants : ImportantForAccessibility.Yes;
-        if (projectId != state.Text("id"))
+        if (projectId != state.Text("id") || projectWorkspaceGeneration != Host.ProjectWorkspaceGeneration)
         {
             projectId = state.Text("id");
+            projectWorkspaceGeneration = Host.ProjectWorkspaceGeneration;
             Selection.Clear();
-            SelectedTrack = null;
-            SelectedLayer = null;
-            SelectedCue = null;
+            var workspace = Host.ProjectWorkspace;
+            SelectedTrack = workspace.TrackId?.ToString();
+            SelectedLayer = workspace.LayerId?.ToString();
+            SelectedCue = workspace.CueId?.ToString();
+            if (SelectedLayer is { } layer && Clip != null)
+            {
+                Selection.Add(layer);
+            }
+            else
+            {
+                SelectedLayer = null;
+            }
+            if (Cue == null)
+            {
+                SelectedCue = null;
+            }
+            if (SelectedTrack != Track?.Text("id") &&
+                !state.Rows("sceneTracks").Any(track => track.Text("id") == SelectedTrack))
+            {
+                SelectedTrack = null;
+            }
             subtitleToCenter = null;
             maskLayer = null;
             MaskContour = null;
@@ -311,6 +331,10 @@ internal sealed class WorkbenchScreen : IDisposable
             timeline.ResetViewport();
         }
         SelectedTrack ??= state.Rows("tracks").FirstOrDefault()?.Text("id");
+        if (!state.Flag("welcome"))
+        {
+            Host.SetWorkspaceSelection(SelectedTrack, SelectedCue, SelectedLayer);
+        }
         Root.SetBackgroundColor(Ui.Canvas);
         var window = WorkbenchWindow.Read(Ui.Activity);
         if (state.Flag("welcome"))

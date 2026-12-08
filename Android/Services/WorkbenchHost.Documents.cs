@@ -109,7 +109,7 @@ internal sealed partial class WorkbenchHost
             {
                 case "openProject": SwitchProject(() => OpenDocument(first)); break;
                 case "reauthorizeProject": await RunProjectOperation(() => Reauthorize(first)); break;
-                case "authorizeDirectory": await AuthorizeDirectory(first); break;
+                case "authorizeDirectory": await RunProjectOperation(() => AuthorizeDirectory(first)); break;
                 case "saveProjectAs": await RunProjectOperation(() => SaveAs(first)); break;
                 case "openMedia": await ChooseMedia(first); break;
                 case "importSubtitles": await ImportSubtitles(first, options); break;
@@ -195,7 +195,9 @@ internal sealed partial class WorkbenchHost
         CancelMediaSelection();
         audioWork.Cancel();
         timingWork?.Cancel();
+        PersistWorkspacePosition(PositionSeconds);
         media.Load(null, 0, 0);
+        ResetProjectWorkspace();
         if (selectedFile is not null && selectedFile != mediaFile)
         {
             File.Delete(selectedFile);
@@ -225,9 +227,10 @@ internal sealed partial class WorkbenchHost
         state = Query(new() { ["kind"] = "state" });
     }
 
-    private void CreateDocument()
+    private async Task CreateDocument()
     {
         ChangeDocument(new(), Directory.CreateDirectory(Path.Combine(root, "projects", Guid.NewGuid().ToString("N"))).FullName, null, null, false);
+        await LoadProjectWorkspace(null);
         SaveDraft();
         Refresh();
     }
@@ -279,12 +282,13 @@ internal sealed partial class WorkbenchHost
             throw;
         }
         projectAccessNeedsRenewal = cached;
+        await LoadProjectWorkspace(Path.GetFileName(path));
         AddRecent(uri, Path.GetFileName(path));
         SaveDraft();
         Refresh();
         var firstSubtitle = state.Rows("tracks").FirstOrDefault().Rows("cues").FirstOrDefault();
         var initialPosition = state["media"] is null ? 0 : EngineJson.Seconds(firstSubtitle?["start"]) + Origin;
-        await RestoreMedia(null, restorePosition ?? initialPosition);
+        await RestoreMedia(null, WorkspaceMediaPosition ?? restorePosition ?? initialPosition);
         if (cached)
         {
             if (await Confirm("重新授权工程", "已打开上次保存的工程副本。现在选择原文件以恢复写入权限？"))
@@ -311,11 +315,17 @@ internal sealed partial class WorkbenchHost
         var lastMedia = (string?)session["mediaFile"];
         var lastTime = (double?)session["position"] ?? 0;
         ChangeDocument(next, (string?)session["directory"] ?? projectDirectory, (string?)session["projectUri"], (string?)session["treeUri"], (bool?)session["dirty"] ?? true);
-        visible = session["visible"]?.DeepClone().AsArray();
+        var fallbackVisible = session["visible"]?.DeepClone().AsArray();
         projectAccessNeedsRenewal = (bool?)session["projectAccessNeedsRenewal"] == true;
         projectRecovered = dirty;
-        Refresh();
-        Guard(() => RestoreMedia(lastMedia, lastTime));
+        Guard(async () =>
+        {
+            var name = projectUri is null ? null : (string?)session["projectName"] ??
+                Directory.EnumerateFiles(projectDirectory, "*.aeginext").Select(Path.GetFileName).FirstOrDefault();
+            await LoadProjectWorkspace(name, lastTime, fallbackVisible);
+            Refresh();
+            await RestoreMedia(lastMedia, WorkspaceMediaPosition ?? lastTime);
+        });
     }
 
     private void AddRecent(Uri uri, string? name = null)
@@ -372,6 +382,8 @@ internal sealed partial class WorkbenchHost
         }
         projectUri = document.ToString();
         projectAccessNeedsRenewal = false;
+        AdoptWorkspaceAfterSaveAs(Path.GetFileName(path));
+        await LoadProjectWorkspace(Path.GetFileName(path));
         AddRecent(document);
         SaveDraft();
         Refresh();
@@ -400,10 +412,11 @@ internal sealed partial class WorkbenchHost
             return;
         }
         treeUri = folder.ToString();
+        await LoadProjectWorkspace(documents.Name(document));
         AddRecent(document);
         SaveDraft();
         Refresh();
-        await RestoreMedia(mediaFile, media.Position);
+        await RestoreMedia(mediaFile, WorkspaceMediaPosition ?? media.Position);
     }
 
     private void SaveDocument()
@@ -492,6 +505,7 @@ internal sealed partial class WorkbenchHost
         {
             name += ".aeginext";
         }
+        PersistWorkspacePosition(PositionSeconds);
         var parent = DocumentStore.TreeRoot(tree);
         if (documents.Child(tree, parent, name) is not null)
         {
@@ -522,6 +536,7 @@ internal sealed partial class WorkbenchHost
         projectDirectory = directory;
         projectUri = target.ToString();
         treeUri = tree.ToString();
+        AdoptWorkspaceAfterSaveAs(name);
         dirty = false;
         projectRecovered = false;
         projectAccessNeedsRenewal = false;

@@ -3,14 +3,21 @@ import SwiftUI
 struct StylesPanel: View {
     let session: WorkbenchSession
     let importStyles: () -> Void
-    @SceneStorage("workbench.style-section") private var section = StyleSection.current
+    @SceneStorage("workbench.style-section") private var previousSection = StyleSection.current
+    private var section: StyleSection {
+        get { MobileSettings.shared.value("StylePanelSection")?.text.flatMap(StyleSection.init(rawValue:)) ?? previousSection }
+        nonmutating set { MobileSettings.shared.set("StylePanelSection", .string(newValue.rawValue)) }
+    }
+    private var sectionSelection: Binding<StyleSection> {
+        Binding(get: { section }, set: { section = $0 })
+    }
     @State private var name = ""
     @State private var showName = false
     @State private var selectedPresetID: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("样式功能", selection: $section) {
+            Picker("样式功能", selection: sectionSelection) {
                 ForEach(StyleSection.allCases) { entry in
                     Text(entry.title).tag(entry)
                         .accessibilityIdentifier(entry == .library ? "styles.library" : "")
@@ -42,6 +49,11 @@ struct StylesPanel: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear {
+            if MobileSettings.shared.value("StylePanelSection") == nil, previousSection != .current {
+                section = previousSection
+            }
+        }
         .alert("存入样式库", isPresented: $showName) {
             TextField("样式名称", text: $name)
             Button("保存") {

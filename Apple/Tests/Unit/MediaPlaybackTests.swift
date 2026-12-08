@@ -29,6 +29,40 @@ final class MediaPlaybackTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(session.player.currentItem).forwardPlaybackEndTime.isValid)
     }
 
+    func testSelectedTransportResumesAndStopsAtRangeEnd() async throws {
+        let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "SubtitleExport", withExtension: "mp4"))
+        let session = MediaSession()
+        defer { session.close() }
+        try await session.open(url: source)
+        let selection = try XCTUnwrap(TimelineRange(0.3, 0.9))
+        session.seek(to: 0.55)
+        session.toggleTransport(selection: selection, origin: 0, loop: false)
+        XCTAssertEqual(session.timeSeconds, 0.55, accuracy: 0.01)
+        for _ in 0..<120 {
+            if !session.isTransportContinuing && session.timeSeconds >= 0.88 { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(session.timeSeconds, 0.9, accuracy: 0.02)
+        XCTAssertFalse(session.isTransportContinuing)
+        session.toggleTransport(selection: selection, origin: 0, loop: true)
+        XCTAssertEqual(session.timeSeconds, 0.3, accuracy: 0.02)
+        var crossedMidpoint = false
+        var wrapped = false
+        for _ in 0..<120 {
+            let time = session.timeSeconds
+            if time >= 0.8 { crossedMidpoint = true }
+            if crossedMidpoint, time < 0.5 {
+                wrapped = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(wrapped)
+        session.seekTransport(to: 1.2, selection: selection, origin: 0, loop: true)
+        XCTAssertFalse(session.isTransportContinuing)
+        XCTAssertEqual(session.timeSeconds, 1.2, accuracy: 0.02)
+    }
+
     func testPlayerActivatesPlaybackAudioSessionAndAdvances() async throws {
         let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "SubtitleExport", withExtension: "mp4"))
         let session = MediaSession()

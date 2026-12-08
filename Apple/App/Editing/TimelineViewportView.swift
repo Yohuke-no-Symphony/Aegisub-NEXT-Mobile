@@ -61,6 +61,9 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     var onScale: ((CGFloat) -> Void)?
     var onSeek: ((MediaTimestamp) -> Void)?
     var onStep: ((Int) -> Void)?
+    var onPlaybackRange: ((TimelineRange) -> Void)?
+    var onClearRangeAndSeek: ((Double) -> Void)?
+    var onViewportCommit: ((TimelineViewportState) -> Void)?
     var onSelect: ((TimelineViewportContent.Clip) -> Void)?
     var onSelectTrack: ((String) -> Void)?
     var onCollapse: ((String) -> Void)?
@@ -78,6 +81,10 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     private lazy var clipPointer = UIPointerInteraction(delegate: self)
     private let pointerMarks = TimelinePointerMarks()
     private var pointerLocation: CGPoint?
+    private var rangeDragAnchor: Double?
+    private var rangePlayheadAnchor: Double?
+    private var rangeDraft: TimelineRange?
+    private var dragOffsetAtLeadingEdge = false
     private var clipDrag: TimelineViewportContent.Drag? {
         didSet {
             if oldValue?.edge != clipDrag?.edge { clipPointer.invalidate() }
@@ -119,7 +126,9 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     }
 
     private var playheadColor: UIColor { UIColor(WorkbenchTheme.warning) }
-    var hasActiveEditGesture: Bool { clipDrag != nil || markerDrag != nil || pinchTime != nil || audioTrackResize != nil }
+    var hasActiveEditGesture: Bool {
+        clipDrag != nil || markerDrag != nil || pinchTime != nil || audioTrackResize != nil || rangeDragAnchor != nil
+    }
 
     init() {
         super.init(frame: .zero)
@@ -136,8 +145,21 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(magnify(_:)))
         pinch.delegate = self
         addGestureRecognizer(pinch)
+        let pointerRange = TimelineRangePointerGesture(target: self, action: #selector(selectPointerRange(_:)))
+        pointerRange.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        pointerRange.acceptsLocation = { [weak self] in self?.isRulerPoint($0) == true }
+        addGestureRecognizer(pointerRange)
+        drag.require(toFail: pointerRange)
+
+        let touchRange = UILongPressGestureRecognizer(target: self, action: #selector(selectTouchRange(_:)))
+        touchRange.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        touchRange.delegate = self
+        addGestureRecognizer(touchRange)
+
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.require(toFail: drag)
+        tap.require(toFail: touchRange)
+        tap.require(toFail: pointerRange)
         addGestureRecognizer(tap)
         let scroll = UIPanGestureRecognizer(target: self, action: #selector(scrollPointer(_:)))
         scroll.allowedScrollTypesMask = .all
@@ -173,6 +195,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             detailKey = nil
             clipDrag = nil
             markerDrag = nil
+            cancelRangeDraft()
         } else {
             refreshAudioDetail()
         }
@@ -188,8 +211,18 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             if sameTab { viewport.vertical = resize.originalVerticalOffset }
             audioTrackResize = nil
         }
-        let restored = restoreViewport(from: tabState)
+        var restored = restoreViewport(from: tabState)
         let prior = content
+        if prior?.workspacePresentation != next.workspacePresentation {
+            cancelRangeDraft()
+            clipDrag = nil
+            markerDrag = nil
+            viewport = next.workspaceViewport ?? TimelineViewportState()
+            tabState?.viewport = viewport
+            previousZoom = nil
+            reportScale()
+            restored = true
+        }
         if prior?.revision != next.revision || prior?.tracks.count != next.tracks.count {
             snapPoints = regularSnapPoints(next, excluding: nil)
             if let draggedClip = clipDrag?.clip ?? markerDrag?.clip {
@@ -212,12 +245,14 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             detailKey = nil
         }
         content = next
+        var committedZoom = false
         if let previousZoom, previousZoom != zoom {
             let headX = viewport.x(for: next.playhead)
             let focus = (0...timeWidth).contains(headX) ? headX : timeWidth / 2
             viewport.zoom(to: viewport.scale * zoom.multiplier, anchoredAt: viewport.time(at: focus), x: focus)
             reportScale()
             accessibilityGeometryDirty = true
+            committedZoom = true
         }
         previousZoom = zoom
         if !restored, prior?.seekGeneration != next.seekGeneration, next.seekGeneration != 0 {
@@ -234,7 +269,80 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             }
         }
         clampViewport()
+        if committedZoom {
+            let updated = viewport
+            let presentation = next.workspacePresentation
+            DispatchQueue.main.async { [weak self] in
+                guard let self, content?.workspacePresentation == presentation else { return }
+                onViewportCommit?(updated)
+            }
+        }
         refreshAudioDetail()
+        setNeedsDisplay()
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer is UILongPressGestureRecognizer else { return true }
+        return isRulerPoint(touch.location(in: self))
+    }
+
+    private func isRulerPoint(_ point: CGPoint) -> Bool {
+        bounds.contains(point) && point.x >= labelWidth && point.y < rulerHeight
+    }
+
+    @objc private func selectPointerRange(_ gesture: TimelineRangePointerGesture) {
+        switch gesture.state {
+        case .began:
+            beginRange(at: gesture.initialLocation)
+            rangePlayheadAnchor = min(duration, max(0, content?.playhead ?? 0))
+            updateRangeDraft(at: gesture.pointerLocation, usePlayhead: true)
+        case .changed:
+            updateRangeDraft(at: gesture.pointerLocation, usePlayhead: !gesture.crossedDragThreshold)
+        case .ended:
+            updateRangeDraft(at: gesture.pointerLocation, usePlayhead: !gesture.crossedDragThreshold)
+            commitRangeDraft()
+        case .failed, .cancelled: cancelRangeDraft()
+        default: break
+        }
+    }
+
+    @objc private func selectTouchRange(_ gesture: UILongPressGestureRecognizer) {
+        let point = gesture.location(in: self)
+        switch gesture.state {
+        case .began: beginRange(at: point)
+        case .changed: updateRangeDraft(at: point)
+        case .ended:
+            updateRangeDraft(at: point)
+            commitRangeDraft()
+        case .failed, .cancelled: cancelRangeDraft()
+        default: break
+        }
+    }
+
+    private func beginRange(at point: CGPoint) {
+        guard pinchTime == nil else { return }
+        becomeFirstResponder()
+        userNavigatedUntil = .now.addingTimeInterval(2)
+        rangeDragAnchor = min(duration, max(0, timelineTime(at: point.x)))
+    }
+
+    private func updateRangeDraft(at point: CGPoint, usePlayhead: Bool = false) {
+        guard let anchor = rangeDragAnchor, pinchTime == nil else { return }
+        let end = min(duration, max(0, timelineTime(at: point.x)))
+        rangeDraft = TimelineRange(usePlayhead ? rangePlayheadAnchor ?? anchor : anchor, end)
+        setNeedsDisplay()
+    }
+
+    private func commitRangeDraft() {
+        let completed = rangeDraft
+        cancelRangeDraft()
+        if let completed { onPlaybackRange?(completed) }
+    }
+
+    private func cancelRangeDraft() {
+        rangeDragAnchor = nil
+        rangePlayheadAnchor = nil
+        rangeDraft = nil
         setNeedsDisplay()
     }
 
@@ -269,6 +377,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             userNavigatedUntil = .now.addingTimeInterval(2)
             clipDrag = nil
             markerDrag = nil
+            cancelRangeDraft()
             pinchTime = viewport.time(at: x)
             pinchScale = viewport.scale
         case .changed:
@@ -283,9 +392,11 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             break
         }
         updateViewport()
+        if gesture.state == .ended { onViewportCommit?(viewport) }
     }
 
     @objc private func pan(_ gesture: TimelineTouchPan) {
+        guard rangeDragAnchor == nil else { return }
         let translation = gesture.translation(in: self)
         let location = gesture.location(in: self)
         pointerLocation = gesture.usesPointer && gesture.state != .cancelled && gesture.state != .failed ? location : nil
@@ -319,6 +430,8 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
                     onSelect?(clip)
                 }
                 prepareSnap(excluding: clip.id)
+                dragOffsetAtLeadingEdge = hit.edge == .start ||
+                    (hit.edge == .move && startPoint.x < labelWidth + timeWidth / 2)
                 clipDrag = .init(clip: clip, edge: hit.edge, time: time, trackID: clip.trackID,
                                  startTime: clip.startTime, endTime: clip.endTime,
                                  trimBoundary: content?.trimBoundary(for: clip, edge: hit.edge))
@@ -359,12 +472,13 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         }
         lastPan = translation
         updateViewport()
+        if gesture.state == .ended { onViewportCommit?(viewport) }
     }
 
     @objc private func scrollPointer(_ gesture: UIPanGestureRecognizer) {
         let delta = gesture.translation(in: self)
         gesture.setTranslation(.zero, in: self)
-        if touchOwnsAudioResize { return }
+        if touchOwnsAudioResize || rangeDragAnchor != nil { return }
         let hasResizeModifier = !gesture.modifierFlags.isDisjoint(with: [.control, .command])
         if gesture.state == .began {
             scrollOwnsAudioResize = false
@@ -401,6 +515,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             viewport.horizontal -= delta.y
         }
         updateViewport()
+        if gesture.state == .ended { onViewportCommit?(viewport) }
     }
 
     private func audioTrackHeight(_ track: TimelineAudioTrack) -> CGFloat {
@@ -506,6 +621,8 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             onSeek?(marker.marker.time)
         } else if content?.classic != true, let clip = clipHit(at: point)?.clip {
             onSelect?(clip)
+        } else if content?.playbackRange != nil, isRulerPoint(point) || clipHit(at: point) == nil {
+            onClearRangeAndSeek?(min(duration, max(0, timelineTime(at: point.x))))
         } else {
             finishSeek(timelineTime(at: point.x))
         }
@@ -851,6 +968,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         context.saveGState()
         context.clip(to: timeArea)
         drawRuler(context: context)
+        drawPlaybackRange(rangeDraft ?? content.playbackRange, context: context)
         drawSelection(content, context: context)
         line(context, x: screenX(content.playhead), from: 0, to: bounds.height, color: playheadColor)
         if let start = content.classicStart {
@@ -864,6 +982,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         fill(CGRect(x: 0, y: 0, width: labelWidth, height: rulerHeight), UIColor(WorkbenchTheme.inset))
         drawText("轨道", at: CGPoint(x: 10, y: 6), size: 12, color: .secondaryLabel)
         line(context, x: labelWidth, from: 0, to: bounds.height, color: UIColor(WorkbenchTheme.separator))
+        if content.showsDragOffset { drawDragOffset() }
         if accessibilityGeometryDirty {
             rebuildAccessibility(content)
             updatePointerMarks()
@@ -1068,6 +1187,45 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             }
         }
         horizontalLine(context, y: rulerHeight)
+    }
+
+    private func drawPlaybackRange(_ range: TimelineRange?, context: CGContext) {
+        guard let range else { return }
+        let start = screenX(range.start)
+        let end = screenX(range.end)
+        let color = UIColor(WorkbenchTheme.accent)
+        fill(CGRect(x: start, y: 0, width: max(0, end - start), height: bounds.height),
+             color.withAlphaComponent(0.18))
+        line(context, x: start, from: 0, to: bounds.height, color: color)
+        line(context, x: end, from: 0, to: bounds.height, color: color)
+    }
+
+    private func drawDragOffset() {
+        guard let drag = clipDrag else { return }
+        let delta = drag.edge == .end ? drag.end - drag.clip.end : drag.start - drag.clip.start
+        guard let text = TimelineDragOffset.format(seconds: delta) else { return }
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
+            .foregroundColor: UIColor.label
+        ]
+        let textSize = (text as NSString).size(withAttributes: attributes)
+        let inset: CGFloat = 4
+        let padding: CGFloat = 7
+        let availableWidth = timeWidth - inset * 2
+        guard textSize.width + padding * 2 <= availableWidth else { return }
+        let preferredWidth = ("-00:00:00.000" as NSString).size(withAttributes: attributes).width + padding * 2
+        let width = min(availableWidth, max(preferredWidth, textSize.width + padding * 2))
+        let height = textSize.height + 8
+        let x = dragOffsetAtLeadingEdge ? labelWidth + inset : bounds.width - inset - width
+        let y = (rulerHeight - height) / 2
+        UIColor(WorkbenchTheme.panel).setFill()
+        let badge = UIBezierPath(roundedRect: CGRect(x: x, y: y, width: width, height: height), cornerRadius: 5)
+        badge.fill()
+        UIColor(WorkbenchTheme.separator).setStroke()
+        badge.lineWidth = 1
+        badge.stroke()
+        let textX = dragOffsetAtLeadingEdge ? x + padding : x + width - padding - textSize.width
+        (text as NSString).draw(at: CGPoint(x: textX, y: y + 4), withAttributes: attributes)
     }
 
     private func drawSelection(_ content: TimelineViewportContent, context: CGContext) {

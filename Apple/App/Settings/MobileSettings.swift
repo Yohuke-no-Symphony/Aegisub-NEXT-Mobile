@@ -7,6 +7,8 @@ import SwiftUI
 final class MobileSettings {
     static let shared = MobileSettings()
     private let source: URL
+    private let workspaceURL: URL
+    private var workspacePreferences = MobileWorkspacePreferences()
     private let store: UserDefaults
     private var imported: SettingsPackage.Contents?
     private var overrides: [String: SettingsJSON] = [:]
@@ -37,6 +39,7 @@ final class MobileSettings {
     init(store: UserDefaults = .standard, directory: URL = .applicationSupportDirectory) {
         self.store = store
         source = directory.appending(path: "AegiNextSettings/desktop.aegisettings")
+        workspaceURL = directory.appending(path: "AegiNext/config.user.json")
         if let data = store.data(forKey: "settings.desktop-overrides") {
             overrides = (try? JSONDecoder().decode([String: SettingsJSON].self, from: data)) ?? [:]
         }
@@ -50,6 +53,7 @@ final class MobileSettings {
             }
         }
         if FileManager.default.fileExists(atPath: source.path) { imported = try? SettingsPackage.inspect(source) }
+        loadWorkspacePreferences()
         refreshShortcutRows()
     }
 
@@ -136,6 +140,10 @@ final class MobileSettings {
         get { value("PreviewQuality")?.integer.flatMap(MobilePreviewQuality.init(rawValue:)) ?? .low }
         set { set("PreviewQuality", .number(Double(newValue.rawValue))) }
     }
+    var showsTimelineDragOffset: Bool {
+        get { value("TimelineDragOffsetTooltipEnabled")?.boolean ?? true }
+        set { set("TimelineDragOffsetTooltipEnabled", .bool(newValue)) }
+    }
     var previewBuffer: Double { previewQuality == .high ? 3 : 1 }
 
     var timingPostProcessor: MobileTimingPostProcessor {
@@ -209,20 +217,66 @@ final class MobileSettings {
     }
 
     func value(_ path: String) -> SettingsJSON? {
+        if MobileWorkspacePreferences.controls(path) { return workspacePreferences.values[path] }
         if let override = overrides[path] { return override }
         return Self.keys(path).reduce(imported?.preferences) { $0?[$1] }
     }
 
     func set(_ path: String, _ value: SettingsJSON) {
+        if MobileWorkspacePreferences.controls(path) {
+            guard workspacePreferences.values[path] != value else { return }
+            workspacePreferences.values[path] = value
+            _ = persistWorkspacePreferences()
+            return
+        }
         overrides[path] = value
         if path == "ShortcutBindings" { refreshShortcutRows() }
         persistOverrides()
     }
 
     func reset(_ path: String) {
+        if MobileWorkspacePreferences.controls(path) {
+            workspacePreferences.values[path] = nil
+            _ = persistWorkspacePreferences()
+            return
+        }
         overrides[path] = nil
         if path == "ShortcutBindings" { refreshShortcutRows() }
         persistOverrides()
+    }
+
+    private func loadWorkspacePreferences() {
+        if let bytes = try? Data(contentsOf: workspaceURL),
+           let previous = try? JSONDecoder().decode(MobileWorkspacePreferences.self, from: bytes), previous.version == 1 {
+            workspacePreferences = previous
+        } else {
+            var legacy = workspacePreferences.values
+            let visible = ["TimelineClassicTimingEnabled", "TimelineSnapEnabled", "TimelineStepEnabled",
+                           "TimelineAutoSeekEnabled", "TimelineSpectrumVisible", "TimelineWaveformVisible",
+                           "Koumori.SnapEnabled", "MaskSnapEnabled", "SubtitleListHideTimes", "SubtitleListHideDuration"]
+            for path in visible {
+                legacy[path] = overrides[path] ?? Self.keys(path).reduce(imported?.preferences) { $0?[$1] }
+            }
+            workspacePreferences = MobileWorkspacePreferences(values: legacy)
+            guard persistWorkspacePreferences() else { return }
+        }
+        let formal = overrides.filter { !MobileWorkspacePreferences.controls($0.key) }
+        if formal != overrides {
+            overrides = formal
+            persistOverrides()
+        }
+    }
+
+    private func persistWorkspacePreferences() -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: workspaceURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try JSONEncoder().encode(workspacePreferences).write(to: workspaceURL, options: .atomic)
+            return true
+        } catch {
+            NSLog("AegiNext workspace settings write: %@", error.localizedDescription)
+            return false
+        }
     }
 
     private func refreshShortcutRows() {

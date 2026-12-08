@@ -16,7 +16,7 @@ internal sealed partial class WorkbenchHost
         {
             switch (action)
             {
-                case "newProject": SwitchProject(() => { CreateDocument(); return Task.CompletedTask; }); break;
+                case "newProject": SwitchProject(CreateDocument); break;
                 case "welcome":
                     SaveDraft();
                     media.Pause();
@@ -68,11 +68,27 @@ internal sealed partial class WorkbenchHost
                         Pick(action, args, create: action == "exportSettings" ? "AegiNext.aegisettings" : null);
                     }
                     break;
-                case "setSetting": SetSetting((string)args["key"]!, args["value"]); break;
+                case "setSetting":
+                    var key = (string)args["key"]!;
+                    if (AndroidWorkspacePreferences.IsWorkspaceSetting(key) && workspacePreferencesStore is { } store)
+                    {
+                        var enabled = (bool?)args["value"] == true;
+                        if (key == "Koumori.SnapEnabled" && enabled)
+                        {
+                            SetSetting("Koumori.Enabled", true);
+                        }
+                        await store.UpdateAsync(current => current with { Toggles = current.Toggles.SetItem(key, enabled) });
+                    }
+                    else
+                    {
+                        SetSetting(key, args["value"]);
+                    }
+                    break;
                 case "setVideoPresets": SetSetting("exportPresets", args["value"], args["savedIds"]?.AsArray()); break;
                 case "setVisibleTracks":
                     visible = args["ids"]?.DeepClone().AsArray();
-                    SaveDraft();
+                    UpdateProjectWorkspace(ProjectWorkspace with { DisabledPreviewTrackIds = DisabledTracks(visible) },
+                        "disabledPreviewTrackIds");
                     Refresh();
                     break;
                 case "selectStreams":
@@ -143,6 +159,10 @@ internal sealed partial class WorkbenchHost
         prefs["savedVideoPresetIds"] = local["savedVideoPresetIds"]?.DeepClone() ?? new JsonArray(
             (local["exportPresets"] as JsonArray ?? []).OfType<JsonObject>().Select(row => row["id"]?.DeepClone()).ToArray());
         prefs["importedVersion"] = local.Flag("imported") ? package["version"]?.DeepClone() : null;
+        if (workspacePreferencesStore != null)
+        {
+            workspacePreferences.ApplyTo(prefs);
+        }
         return prefs;
     }
 
@@ -263,8 +283,20 @@ internal sealed partial class WorkbenchHost
 
     private void ExportSettings(Uri uri)
     {
-        using var input = File.OpenRead(settingsFile);
-        documents.Write(uri, input.CopyTo);
+        var temporary = Path.Combine(root, "settings-export-" + Guid.NewGuid().ToString("N") + ".aegisettings");
+        try
+        {
+            core.Query(EngineJson.Bytes(new JsonObject
+            {
+                ["kind"] = "writeSettings", ["path"] = settingsFile, ["target"] = temporary, ["portableWorkspace"] = true
+            }));
+            using var input = File.OpenRead(temporary);
+            documents.Write(uri, input.CopyTo);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
     }
 
     private async Task MergeProjectResources(IReadOnlyList<Uri> uris, JsonObject options)

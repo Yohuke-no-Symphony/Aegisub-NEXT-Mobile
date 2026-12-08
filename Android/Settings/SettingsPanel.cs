@@ -167,6 +167,14 @@ internal sealed class SettingsPanel(WorkbenchScreen screen)
             values = [.. values, JsonValue.Create(language)!];
         }
         Ui.Identify(Choice(form, rows, "Language", "语言", labels, values), "settings_appearance_language");
+        var timeline = form.Section("时间线");
+        var dragOffset = new Switch(Ui.Activity)
+        {
+            Text = Ui.L("显示拖动偏移提示"),
+            Checked = Host.Settings.Flag("TimelineDragOffsetTooltipEnabled", true)
+        };
+        dragOffset.CheckedChange += (_, args) => Set("TimelineDragOffsetTooltipEnabled", args.IsChecked);
+        form.AddRow(timeline, Ui.Identify(dragOffset, "settings_timeline_drag_offset"));
         form.Show(parent);
     }
 

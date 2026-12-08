@@ -71,6 +71,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         session = ReadJson(SessionFile);
         recent = File.Exists(RecentFile) ? JsonNode.Parse(File.ReadAllText(RecentFile))!.AsArray() : [];
         preferences = LoadPreferences();
+        LoadWorkspacePreferences();
         if (savedInstanceState?.GetString("picker.action") is { } action)
         {
             pendingAction = action;
@@ -79,6 +80,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         media = new(activity, () => (core, projectDirectory, visible?.DeepClone().AsArray(), mediaFile is null ? 0 : Origin, CanvasAspect,
             (int?)preferences["PreviewQuality"] ?? 0), ShowError);
         media.SetVolume((double?)preferences["Volume"] ?? 1);
+        media.TransportCompleted += () => PersistWorkspacePosition(PositionSeconds);
         state = EngineJson.Object(core.Query(EngineJson.Bytes(new JsonObject { ["kind"] = "state", ["directory"] = library })));
         welcome = true;
         VideoJobStore.Recover(activity);
@@ -135,7 +137,9 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     public double PositionSeconds => mediaFile is null ? media.Position : media.Position - Origin;
     public double DurationSeconds => Math.Max(Math.Max(10, media.Duration - Origin), (state["sceneTracks"]?.AsArray() ?? [])
         .SelectMany(track => track?["clips"]?.AsArray() ?? []).Select(clip => EngineJson.Seconds(clip?["end"])).DefaultIfEmpty(0).Max());
-    public bool IsPlaying => media.Playing;
+    public bool IsPlaying => media.PlayRequested;
+    public PlaybackSpan? TimelineSelection { get; private set; }
+    public bool LoopPlayback => ProjectWorkspace.LoopPlayback;
     public bool CanPasteClips => !projectBusy && ReferenceEquals(clipboardCore, core) && clipboardProject == state.Text("id");
     public View Preview => media.View;
     public event Action? Changed;
@@ -145,8 +149,44 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         remove => media.PausedPositionChanged -= value;
     }
 
-    public void Seek(double seconds) => media.Seek(mediaFile is null ? Math.Clamp(seconds, 0, DurationSeconds) : seconds + Origin);
-    public void TogglePlayback() => media.Toggle();
+    private double MediaSeconds(double seconds) => mediaFile is null ? Math.Clamp(seconds, 0, DurationSeconds) : seconds + Origin;
+
+    public void Seek(double seconds)
+    {
+        media.Seek(MediaSeconds(seconds));
+        PersistWorkspacePosition(media.RequestedPosition - (mediaFile is null ? 0 : Origin));
+    }
+
+    public void SetTimelineSelection(PlaybackSpan selection)
+    {
+        TimelineSelection = selection;
+        var start = Math.Max(0, MediaSeconds(selection.Start));
+        var end = Math.Min(media.Duration, MediaSeconds(selection.End));
+        media.SetTransportSelection(end > start ? new(start, end) : null, selectionRequired: true);
+    }
+
+    public void ClearTimelineSelectionAndSeek(double seconds)
+    {
+        TimelineSelection = null;
+        media.SetTransportSelection(null, selectionRequired: false, seekPosition: MediaSeconds(seconds));
+        PersistWorkspacePosition(media.RequestedPosition - (mediaFile is null ? 0 : Origin));
+    }
+
+    public void ToggleLoopPlayback()
+    {
+        UpdateProjectWorkspace(ProjectWorkspace with { LoopPlayback = !LoopPlayback }, "loopPlayback");
+        media.SetTransportLoop(LoopPlayback);
+    }
+
+    public void TogglePlayback()
+    {
+        var wasPlaying = media.PlayRequested;
+        media.Toggle(TimelineSelection.HasValue);
+        if (wasPlaying)
+        {
+            PersistWorkspacePosition(PositionSeconds);
+        }
+    }
 
     private void OnJobChanged()
     {
@@ -267,6 +307,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         }
         session["projectUri"] = projectUri;
         session["treeUri"] = treeUri;
+        session["projectName"] = ProjectWorkspaceFileName;
         session["directory"] = projectDirectory;
         session["position"] = media.Position;
         session["mediaFile"] = mediaFile;
@@ -335,6 +376,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     {
         effectLibrary?.PausePreview();
         media.Pause();
+        PersistWorkspacePosition(PositionSeconds);
         SaveDraft();
     }
 
@@ -410,6 +452,10 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     public void Dispose()
     {
         disposed = true;
+        if (workspacePreferencesStore is { } store)
+        {
+            store.Changed -= WorkspacePreferencesChanged;
+        }
         effectLibrary?.Close();
         CancelMediaSelection();
         VideoJobStore.Changed -= OnJobChanged;

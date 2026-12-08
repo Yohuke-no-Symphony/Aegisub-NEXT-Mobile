@@ -34,7 +34,21 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
         tools.Id = Resource.Id.subtitles_toolbar;
         var track = screen.Track;
         SynchronizeEditingProject();
-        var trackButton = Ui.Button(track?.Text("name") ?? "字幕轨道", () =>
+        tools.SetGravity(GravityFlags.CenterVertical);
+        var buttonSize = WorkbenchToolbarButton.Size(Ui);
+        var spacing = WorkbenchToolbarButton.Spacing(Ui);
+        tools.SetPadding(Ui.Unit(3), 0, Ui.Unit(3), 0);
+        WorkbenchToolbarButton AddTool(string name, string icon, Action action, bool selected = false,
+            bool enabled = true, bool checkable = false, Android.Graphics.Color? foreground = null, string? caption = null)
+        {
+            var button = Ui.ToolbarButton(name, icon, action, selected, enabled, checkable, foreground, caption);
+            tools.AddView(button, new LinearLayout.LayoutParams(caption == null ? buttonSize : -2, buttonSize)
+            {
+                MarginStart = tools.ChildCount == 0 ? 0 : spacing
+            });
+            return button;
+        }
+        AddTool("字幕轨道", "subtitles", () =>
         {
             var choices = Host.State.Rows("tracks").Select(item => (item.Text("name"), (Action)(() =>
             {
@@ -51,43 +65,41 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
             }
             choices.Add(("新建轨道", () => Ui.Prompt("轨道名称", "", name => Ui.Command("appendTrack", new() { ["name"] = name }))));
             Ui.Choose("字幕轨道", choices);
-        });
-        tools.AddView(ToolbarToolTip.Attach(Ui, trackButton, "字幕轨道"));
-        var addCue = Ui.Button("添加字幕", AddCue, symbol: "＋");
-        addCue.Id = Resource.Id.subtitles_add;
-        tools.AddView(ToolbarToolTip.Attach(Ui, addCue));
-        var filter = Ui.Button("颜色标签筛选", () =>
+        }, caption: track?.Text("name") ?? Ui.L("字幕轨道"));
+        AddTool("颜色标签筛选", "filter", () =>
         {
-            var options = Host.State.Rows("colorTags").Select(t => (t.Text("name"), (Action)(() =>
-            {
-                Filter(t.Text("id"));
-            }))).ToList();
-            options.Insert(0, ("所有字幕", () =>
-            {
-                Filter(null);
-            }
-            ));
-            options.Insert(1, ("未标记", () =>
-            {
-                Filter("");
-            }
-            ));
+            var options = Host.State.Rows("colorTags").Select(tag => (tag.Text("name"), (Action)(() => Filter(tag.Text("id"))))).ToList();
+            options.Insert(0, ("未标记", () => Filter("")));
+            options.Insert(0, ("所有字幕", () => Filter(null)));
             Ui.Choose("颜色标签筛选", options);
-        }, tagFilter != null, "≡");
-        tools.AddView(ToolbarToolTip.Attach(Ui, filter));
-        tools.AddView(ToolbarToolTip.Attach(Ui, Ui.Button("多选", ToggleSubtitleSelection, multi, "☑")));
-        var details = Ui.Button("字幕详情", () =>
+        }, tagFilter != null);
+        AddTool("添加字幕", "plus", AddCue).Id = Resource.Id.subtitles_add;
+        var selectedIds = SelectedIds();
+        var delete = AddTool("删除字幕", "trash", () => DeleteSubtitles(SelectedIds()), enabled: selectedIds.Length > 0,
+            foreground: WorkbenchDesign.Color("destructive", Ui.Dark));
+        var split = AddTool("在播放头拆分字幕", "scissors", () =>
+        {
+            if (SelectedIds() is [var id])
+            {
+                CommitSubtitleDrafts();
+                SplitSubtitle(id);
+            }
+        }, enabled: selectedIds.Length == 1);
+        split.Id = Resource.Id.subtitles_split;
+        var merge = AddTool("合并字幕", "merge", () => Shortcut(18), enabled: selectedIds.Length > 1);
+        merge.Id = Resource.Id.subtitles_merge;
+        var details = AddTool("字幕详情", "textSelection", () =>
         {
             if (PrimarySubtitle(SelectedSubtitles()) is { } selected)
             {
                 EditCue(selected);
             }
-        }, symbol: "✎");
-        details.Enabled = SelectedSubtitles().Any();
-        tools.AddView(ToolbarToolTip.Attach(Ui, details));
-        var subtitleTools = Ui.Button("字幕工具", SubtitleTools, symbol: "⋯");
-        subtitleTools.Id = Resource.Id.subtitles_tools;
-        tools.AddView(ToolbarToolTip.Attach(Ui, subtitleTools));
+        }, enabled: selectedIds.Length > 0);
+        AddTool("显示时间", "clock", () => ToggleSubtitleDisplay("SubtitleListHideTimes"), !Host.Settings.Flag("SubtitleListHideTimes"),
+            checkable: true).Id = Resource.Id.subtitles_show_time;
+        AddTool("显示时长", "timer", () => ToggleSubtitleDisplay("SubtitleListHideDuration"), !Host.Settings.Flag("SubtitleListHideDuration"),
+            checkable: true).Id = Resource.Id.subtitles_show_duration;
+        AddTool("字幕工具", "more", SubtitleTools).Id = Resource.Id.subtitles_tools;
         var toolbar = new FrameLayout(Ui.Activity);
         toolbar.SetBackgroundColor(Ui.Inset);
         toolbar.AddView(Ui.Strip(tools), -1, -1);
@@ -131,7 +143,11 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
             id => subtitleDrafts.GetValueOrDefault(id), cue =>
             {
                 PickSubtitle(cue);
-                details.Enabled = SelectedSubtitles().Any();
+                var count = SelectedIds().Length;
+                delete.SetState(false, count > 0);
+                split.SetState(false, count == 1);
+                merge.SetState(false, count > 1);
+                details.SetState(false, count > 0);
             }, SubtitleRowMenu,
             (cue, draft) => subtitleDrafts[cue.Text("id")] = draft, CommitSubtitleDraft, cue =>
             {
@@ -336,16 +352,11 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
         var rows = SelectedSubtitles().ToArray();
         var ids = rows.Select(row => row.Text("id")).ToArray();
         var track = screen.Track?.Text("id");
-        var selected = PrimarySubtitle(rows);
         var choices = new List<(string, Action?)>
         {
-            ("添加字幕", AddCue), ("导入字幕", () => Host.Perform("importSubtitles")), ("自动打轴", Timing),
-            ("删除字幕", ids.Length > 0 ? () => DeleteSubtitles(ids) : null),
-            ("在播放头拆分字幕", ids.Length == 1 ? () => SplitSubtitle(ids[0]) : null),
-            ("合并字幕", ids.Length > 1 ? () => Ui.Command("mergeSubtitles", new() { ["ids"] = WorkbenchData.List(ids) }) : null),
-            ("字幕详情", selected != null ? () => EditCue(selected) : null),
-            ("显示时间", () => ToggleSubtitleDisplay("SubtitleListHideTimes")),
-            ("显示时长", () => ToggleSubtitleDisplay("SubtitleListHideDuration")),
+            (multi ? "结束多选" : "多选字幕", ToggleSubtitleSelection),
+            ("导入字幕", () => Host.Perform("importSubtitles")),
+            ("自动打轴", Timing),
             ("全选可见字幕", VisibleSubtitles().Any() ? SelectVisibleSubtitles : null),
             ("复制片段", ids.Length > 0 ? () => CopySubtitleRows(rows) : null),
             ("在播放头粘贴片段", CanPaste(track) ? () => PasteClips(track) : null),
@@ -682,14 +693,14 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
 
     private string StyleSection
     {
-        get => screen.Preferences.GetString("style.section", "当前样式") ?? "当前样式";
-        set => screen.Preferences.Edit()!.PutString("style.section", value)!.Apply();
+        get => Host.WorkspaceSection(styles: true) ?? "当前样式";
+        set => Host.SetWorkspaceSection(styles: true, value);
     }
 
     private string EffectSection
     {
-        get => screen.Preferences.GetString("effect.section", "特效编辑") ?? "特效编辑";
-        set => screen.Preferences.Edit()!.PutString("effect.section", value)!.Apply();
+        get => Host.WorkspaceSection(styles: false) ?? "特效编辑";
+        set => Host.SetWorkspaceSection(styles: false, value);
     }
 
     private LinearLayout Segments(string selected, string[] titles, Action<string> select)

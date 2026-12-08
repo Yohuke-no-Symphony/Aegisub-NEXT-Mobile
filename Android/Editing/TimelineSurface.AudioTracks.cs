@@ -178,6 +178,10 @@ internal sealed partial class TimelineSurface
     protected override void OnDetachedFromWindow()
     {
         ResetAudioTrackResize();
+        lastDownTime = -1;
+        EndRangeGesture();
+        pressed = marker = null;
+        moved = hadPinch = false;
         base.OnDetachedFromWindow();
     }
 }

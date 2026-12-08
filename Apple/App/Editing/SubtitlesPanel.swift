@@ -143,38 +143,29 @@ struct SubtitlesPanel: View {
     }
 
     private var toolbar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 9) {
+        ScrollView(.horizontal) {
+            HStack(spacing: WorkbenchDesign.shared.metric("toolbarButtonSpacing")) {
                 toolbarTrack
                 filterMenu
-                Spacer(minLength: 2)
                 addButton
-                deleteButton.modifier(ToolbarToolTipSource(label: "删除字幕"))
-                splitButton.modifier(ToolbarToolTipSource(label: "在播放头拆分字幕"))
-                mergeButton.modifier(ToolbarToolTipSource(label: "合并字幕"))
-                detailsButton.modifier(ToolbarToolTipSource(label: "字幕详情"))
-                Button("显示时间", systemImage: showTimes.wrappedValue ? "clock.fill" : "clock") { showTimes.wrappedValue.toggle() }
-                    .modifier(ToolbarToolTipSource(label: "显示时间"))
-                Button("显示时长", systemImage: showDuration.wrappedValue ? "timer.circle.fill" : "timer") {
+                deleteButton
+                splitButton
+                mergeButton
+                detailsButton
+                WorkbenchToolbarButton("显示时间", icon: "clock", selected: showTimes.wrappedValue) {
+                    showTimes.wrappedValue.toggle()
+                }
+                .accessibilityIdentifier("subtitles.showTimes")
+                WorkbenchToolbarButton("显示时长", icon: "timer", selected: showDuration.wrappedValue) {
                     showDuration.wrappedValue.toggle()
                 }
-                .modifier(ToolbarToolTipSource(label: "显示时长"))
-                moreMenu(showPrimary: false)
+                .accessibilityIdentifier("subtitles.showDuration")
+                moreMenu
             }
-            .fixedSize(horizontal: true, vertical: false)
-            HStack(spacing: 10) {
-                toolbarTrack
-                filterMenu
-                Spacer(minLength: 2)
-                addButton
-                moreMenu(showPrimary: true)
-            }
+            .padding(.horizontal, 3)
         }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.borderless)
-        .font(.subheadline)
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+        .scrollIndicators(.hidden)
+        .frame(height: WorkbenchDesign.shared.metric("toolbarButtonSize") + 3)
         .background(WorkbenchTheme.inset)
         .overlay(alignment: .bottom) { Divider() }
         .accessibilityIdentifier("subtitles.toolbar")
@@ -206,15 +197,17 @@ struct SubtitlesPanel: View {
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
                 .frame(maxWidth: 116, alignment: .leading)
+                .padding(.horizontal, 5)
+                .modifier(WorkbenchToolbarLabel(title: "字幕轨道", showsText: true))
         }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .accessibilityIdentifier("subtitles.track")
-        .modifier(ToolbarToolTipSource(label: "字幕轨道"))
     }
 
     private var addButton: some View {
-        Button("添加字幕", systemImage: "plus", action: addSubtitle)
+        WorkbenchToolbarButton("添加字幕", icon: "plus", action: addSubtitle)
             .accessibilityIdentifier("subtitles.add")
-            .modifier(ToolbarToolTipSource(label: "添加字幕"))
     }
 
     private var filterMenu: some View {
@@ -225,19 +218,22 @@ struct SubtitlesPanel: View {
                 Button(tag.name, systemImage: filter == .tag(tag.id) ? "checkmark" : "tag") { setFilter(.tag(tag.id)) }
             }
         } label: {
-            Label("颜色标签筛选", systemImage: filter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+            Label("颜色标签筛选", systemImage: "line.3.horizontal.decrease.circle")
+                .labelStyle(.iconOnly)
+                .modifier(WorkbenchToolbarLabel(title: "颜色标签筛选", selected: filter != .all))
         }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .accessibilityIdentifier("subtitles.filter")
-        .modifier(ToolbarToolTipSource(label: "颜色标签筛选"))
     }
 
     private var deleteButton: some View {
-        Button("删除字幕", systemImage: "trash", role: .destructive) { delete(selectedCues) }
+        WorkbenchToolbarButton("删除字幕", icon: "trash", role: .destructive) { delete(selectedCues) }
             .disabled(selectedCues.isEmpty)
     }
 
     private var splitButton: some View {
-        Button("在播放头拆分字幕", systemImage: "scissors") {
+        WorkbenchToolbarButton("在播放头拆分字幕", icon: "scissors") {
             if let cue = focusedCue { session.splitSubtitle(cue) }
         }
         .disabled(selectedCues.count != 1)
@@ -245,20 +241,20 @@ struct SubtitlesPanel: View {
     }
 
     private var mergeButton: some View {
-        Button("合并字幕", systemImage: "arrow.triangle.merge", action: mergeSelection)
+        WorkbenchToolbarButton("合并字幕", icon: "arrow.triangle.merge", action: mergeSelection)
             .disabled(selectedCues.count < 2)
             .accessibilityIdentifier("subtitles.merge")
     }
 
     private var detailsButton: some View {
-        Button("字幕详情", systemImage: "character.textbox") {
+        WorkbenchToolbarButton("字幕详情", icon: "character.textbox") {
             if let cue = focusedCue { openDetails(cue) }
         }
         .disabled(focusedCue == nil)
         .accessibilityIdentifier("subtitles.details")
     }
 
-    private func moreMenu(showPrimary: Bool) -> some View {
+    private var moreMenu: some View {
         Menu {
             Button(multiSelect ? "结束多选" : "多选字幕", systemImage: "checklist") { toggleMultiSelect() }
             Button("自动打轴", systemImage: "wand.and.stars") {
@@ -266,15 +262,6 @@ struct SubtitlesPanel: View {
             }
             .disabled(!session.media.hasAudio)
             .accessibilityIdentifier("subtitles.autoTiming")
-            if showPrimary {
-                deleteButton
-                splitButton
-                mergeButton
-                detailsButton
-                Divider()
-                Toggle("显示时间", isOn: showTimes)
-                Toggle("显示时长", isOn: showDuration)
-            }
             Button("全选可见字幕", systemImage: "checkmark.circle") {
                 if commitFocused() {
                     multiSelect = true
@@ -289,10 +276,13 @@ struct SubtitlesPanel: View {
                 .disabled(selectedCues.isEmpty)
             tagMenu(selectedCues).disabled(selectedCues.isEmpty)
         } label: {
-            Label(multiSelect ? "已选 \(selectedCues.count) 项" : "字幕工具", systemImage: multiSelect ? "checklist.checked" : "ellipsis.circle")
+            Label(multiSelect ? "已选 \(selectedCues.count) 项" : "字幕工具", systemImage: "ellipsis.circle")
+                .labelStyle(.iconOnly)
+                .modifier(WorkbenchToolbarLabel(title: "字幕工具", selected: multiSelect))
         }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .accessibilityIdentifier("subtitles.tools")
-        .modifier(ToolbarToolTipSource(label: "字幕工具"))
     }
 
     private func tagMenu(_ cues: [SubtitleCue]) -> some View {

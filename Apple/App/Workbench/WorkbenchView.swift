@@ -93,6 +93,11 @@ struct WorkbenchView: View {
         .onChange(of: settings.volume) { _, _ in session.media.configurePreview() }
         .onChange(of: settings.previewQuality) { _, _ in session.media.configurePreview() }
         .onChange(of: settings.audioAnalysisRecipe) { _, _ in session.media.analyzeAudio() }
+        .onChange(of: session.media.isPlaying) { wasPlaying, isPlaying in
+            if wasPlaying, !isPlaying, !session.media.isTransportContinuing {
+                session.persistWorkspacePosition()
+            }
+        }
         .onChange(of: session.media.lastError) { _, message in
             if let message { session.errorMessage = message }
         }
@@ -350,11 +355,11 @@ struct WorkbenchView: View {
         case .exportVideo: sheet = .videoExport
         case .undo: session.undo()
         case .redo: session.redo()
-        case .play: session.media.togglePlay()
-        case .previousFrame: session.media.step(by: -1)
-        case .nextFrame: session.media.step(by: 1)
-        case .seekBackward: session.media.seek(by: -5)
-        case .seekForward: session.media.seek(by: 5)
+        case .play: session.togglePlayback()
+        case .previousFrame: session.stepPlayback(by: -1)
+        case .nextFrame: session.stepPlayback(by: 1)
+        case .seekBackward: session.seek(session.projectTime - 5)
+        case .seekForward: session.seek(session.projectTime + 5)
         case .auditionBeforeSubtitle, .auditionAfterSubtitle, .auditionSubtitleBegin, .auditionSubtitle, .auditionSubtitleEnd:
             session.auditionSubtitle(command)
         case .seekClipStart, .seekClipEnd: session.seekSelectedClipBoundary(command)

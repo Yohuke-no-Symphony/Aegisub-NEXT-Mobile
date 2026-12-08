@@ -37,6 +37,11 @@ internal sealed class MediaPreview : IDisposable
     private double auditionStart;
     private bool loop;
     private bool karaoke;
+    private PlaybackSpan? transportRange;
+    private bool transportLoop;
+    private bool transportPlaying;
+    private long appliedClippingStart;
+    private long? appliedClippingEnd;
     private float volume = 1;
 
     internal MediaPreview(Context context, Func<(MobileEngineSession, string, JsonArray?, double, double, int)> renderState, Action<Exception> report)
@@ -61,10 +66,16 @@ internal sealed class MediaPreview : IDisposable
     internal bool PlayRequested => tailStart.HasValue || Player?.PlayWhenReady == true;
     internal bool AuditioningKaraoke => karaoke && auditionEnd >= 0;
     internal double Duration { get; private set; }
+    internal double RequestedPosition => position;
+    private double PlaybackEnd => transportPlaying && transportRange is { } range ? range.End : Duration;
     internal double Position => tailStart is { } started
-        ? Math.Min(Duration, tailPosition + Stopwatch.GetElapsedTime(started).TotalSeconds)
-        : Player is { IsPlaying: true } active ? Math.Max(0, active.CurrentPosition) / 1000.0 : position;
+        ? Math.Min(PlaybackEnd, tailPosition + Stopwatch.GetElapsedTime(started).TotalSeconds)
+        : Player is { IsPlaying: true } active ? AbsolutePlayerPosition(active) : position;
+
+    private double AbsolutePlayerPosition(IExoPlayer active) => appliedClippingStart / 1_000_000d +
+        Math.Max(0, active.CurrentPosition) / 1_000d;
     internal event Action? PausedPositionChanged;
+    internal event Action? TransportCompleted;
 
     internal async Task<PreparedMediaPlayback> Prepare(string path, MediaStreamInfo? image, bool hasAudio, double seconds,
         long[] frameTimes, CancellationToken token)
@@ -81,7 +92,7 @@ internal sealed class MediaPreview : IDisposable
             Alpha = 0.01f,
             ImportantForAccessibility = ImportantForAccessibility.No
         };
-        var staged = new PreparedMediaPlayback(candidate, surface, size, quality, frameTimes);
+        var staged = new PreparedMediaPlayback(candidate, surface, size, quality, frameTimes, path);
         try
         {
             candidate.SeekParameters = SeekParameters.Exact;
@@ -124,6 +135,7 @@ internal sealed class MediaPreview : IDisposable
             {
                 throw new IOException("媒体播放器无法解码所选音视频流。");
             }
+            staged.DecodedDuration = candidate.Duration > 0 ? candidate.Duration / 1_000d : null;
             return staged;
         }
         catch
@@ -146,6 +158,10 @@ internal sealed class MediaPreview : IDisposable
         Duration = duration;
         position = Math.Clamp(seconds, 0, Duration > 0 ? Duration : double.MaxValue);
         auditionEnd = -1;
+        transportRange = null;
+        transportPlaying = false;
+        appliedClippingStart = 0;
+        appliedClippingEnd = null;
         ResizeVideo();
         if (prepared is not null)
         {
@@ -169,14 +185,79 @@ internal sealed class MediaPreview : IDisposable
 
     internal void Seek(double seconds)
     {
-        if (double.IsFinite(seconds))
+        if (!double.IsFinite(seconds))
         {
-            if (auditionEnd >= 0)
-            {
-                Pause();
-            }
-            Reposition(seconds);
+            return;
         }
+        if (auditionEnd >= 0 || transportPlaying && transportRange is { } range && !range.Contains(seconds))
+        {
+            Pause();
+        }
+        if (!transportPlaying)
+        {
+            SetPlaybackSource(null, seconds);
+        }
+        Reposition(seconds);
+    }
+
+    internal void SetTransportSelection(PlaybackSpan? selection, bool selectionRequired, double? seekPosition = null)
+    {
+        var resume = transportPlaying && PlayRequested;
+        var start = seekPosition ?? Position;
+        if (resume)
+        {
+            Pause();
+        }
+        transportRange = selection;
+        if (resume && (!selectionRequired || selection.HasValue) &&
+            !(seekPosition is { } destination && destination >= Duration))
+        {
+            StartTransport(start);
+        }
+        else if (seekPosition is { } position)
+        {
+            Seek(position);
+        }
+    }
+
+    internal void SetTransportLoop(bool enabled) => transportLoop = enabled;
+
+    private void SetPlaybackSource(PlaybackSpan? range, double position)
+    {
+        if (playback is not { } prepared)
+        {
+            return;
+        }
+        var active = prepared.Player;
+        var decodedDuration = DecodedDuration(active);
+        var start = range is { } bounds && bounds.Start < decodedDuration
+            ? (long)Math.Ceiling(bounds.Start * 1_000_000) : 0;
+        long? end = range is { } bound && bound.End < decodedDuration
+            ? (long)Math.Floor(bound.End * 1_000_000) : null;
+        if (appliedClippingStart == start && appliedClippingEnd == end)
+        {
+            return;
+        }
+        using var file = new Java.IO.File(prepared.Path);
+        using var uri = Android.Net.Uri.FromFile(file);
+        using var builder = new MediaItem.Builder();
+        builder.SetUri(uri);
+        if (start > 0 || end.HasValue)
+        {
+            using var clipping = new MediaItem.ClippingConfiguration.Builder();
+            clipping.SetStartPositionUs(start);
+            if (end is { } upper)
+            {
+                clipping.SetEndPositionUs(upper);
+            }
+            using var configuration = clipping.Build();
+            builder.SetClippingConfiguration(configuration);
+        }
+        using var item = builder.Build();
+        active.SetMediaItem(item, MediaTimingIndex.DecoderPosition(Math.Max(0, Math.Min(position, decodedDuration) - start / 1_000_000d), []));
+        active.Prepare();
+        appliedClippingStart = start;
+        appliedClippingEnd = end;
     }
 
     internal bool TryStepFrame(int frames)
@@ -198,7 +279,9 @@ internal sealed class MediaPreview : IDisposable
         {
             var active = prepared.Player;
             var target = Math.Min(position, DecodedDuration(active));
-            active.SeekTo(MediaTimingIndex.DecoderPosition(target, useContainingFrame && !wasPlaying ? prepared.FrameTimes : []));
+            var relative = Math.Max(0, target - appliedClippingStart / 1_000_000d);
+            active.SeekTo(MediaTimingIndex.DecoderPosition(relative,
+                appliedClippingStart == 0 && useContainingFrame && !wasPlaying ? prepared.FrameTimes : []));
             if (wasPlaying)
             {
                 Play(active);
@@ -215,6 +298,7 @@ internal sealed class MediaPreview : IDisposable
             return;
         }
         Pause();
+        SetPlaybackSource(null, start);
         Reposition(start, useContainingFrame: false);
         auditionStart = position;
         auditionEnd = Math.Clamp(end, auditionStart, Duration > 0 ? Duration : double.MaxValue);
@@ -248,7 +332,8 @@ internal sealed class MediaPreview : IDisposable
         }
         else if (Player is { PlayWhenReady: true } active)
         {
-            position = active.PlaybackState == PlaybackState.StateEnded ? Duration : Math.Max(0, active.CurrentPosition) / 1000.0;
+            position = active.PlaybackState == PlaybackState.StateEnded
+                ? Math.Min(PlaybackEnd, DecodedDuration(active)) : AbsolutePlayerPosition(active);
             active.Pause();
             if (position < Duration && playback is { FrameTimes.Length: > 0 })
             {
@@ -256,28 +341,39 @@ internal sealed class MediaPreview : IDisposable
             }
         }
         auditionEnd = -1;
+        transportPlaying = false;
     }
 
-    internal void Toggle()
+    internal void Toggle(bool selectionRequired)
     {
         if (PlayRequested)
         {
             Pause();
         }
-        else if (Player is { } active)
+        else if (!selectionRequired || transportRange.HasValue)
         {
-            if (position >= Duration)
-            {
-                Seek(0);
-            }
-            Reposition(position, useContainingFrame: false);
-            Play(active);
+            StartTransport(position);
         }
+    }
+
+    private void StartTransport(double requested)
+    {
+        if (Player is not { } active)
+        {
+            return;
+        }
+        var start = transportRange is { } range
+            ? range.Contains(requested) ? requested : range.Start
+            : requested >= Duration ? 0 : requested;
+        SetPlaybackSource(transportRange, start);
+        Reposition(start, useContainingFrame: false);
+        transportPlaying = true;
+        Play(active);
     }
 
     private void Play(IExoPlayer active)
     {
-        if (position >= DecodedDuration(active) && position < Duration)
+        if (position >= DecodedDuration(active) && position < PlaybackEnd)
         {
             active.Pause();
             tailStart = Stopwatch.GetTimestamp();
@@ -290,7 +386,24 @@ internal sealed class MediaPreview : IDisposable
         UpdateVideoVisibility();
     }
 
-    private double DecodedDuration(IExoPlayer active) => active.Duration > 0 ? Math.Min(Duration, active.Duration / 1000d) : Duration;
+    private double DecodedDuration(IExoPlayer active) =>
+        Math.Min(Duration, playback?.DecodedDuration ?? (active.Duration > 0 ? active.Duration / 1_000d : Duration));
+
+    private void FinishTransport()
+    {
+        var end = PlaybackEnd;
+        Pause();
+        position = end;
+        if (transportLoop)
+        {
+            StartTransport(transportRange?.Start ?? 0);
+        }
+        else
+        {
+            Dirty();
+            TransportCompleted?.Invoke();
+        }
+    }
 
     private void UpdateVideoVisibility()
     {
@@ -400,8 +513,12 @@ internal sealed class MediaPreview : IDisposable
             }
             if (active is { PlayWhenReady: true, PlaybackState: PlaybackState.StateEnded })
             {
-                position = DecodedDuration(active);
-                if (position < Duration)
+                position = Math.Min(PlaybackEnd, DecodedDuration(active));
+                if (transportPlaying && (appliedClippingEnd != null || position >= PlaybackEnd))
+                {
+                    FinishTransport();
+                }
+                else if (position < PlaybackEnd)
                 {
                     Play(active);
                 }
@@ -422,6 +539,11 @@ internal sealed class MediaPreview : IDisposable
             {
                 Pause();
             }
+        }
+        else if (transportPlaying && time >= PlaybackEnd)
+        {
+            FinishTransport();
+            time = Position;
         }
         else if (tailStart.HasValue && time >= Duration)
         {

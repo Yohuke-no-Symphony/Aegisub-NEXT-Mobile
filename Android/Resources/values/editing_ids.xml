@@ -22,6 +22,10 @@
   <item type="id" name="assets_panel" />
   <item type="id" name="subtitles_toolbar" />
   <item type="id" name="subtitles_add" />
+  <item type="id" name="subtitles_split" />
+  <item type="id" name="subtitles_merge" />
+  <item type="id" name="subtitles_show_time" />
+  <item type="id" name="subtitles_show_duration" />
   <item type="id" name="subtitles_row_select" />
   <item type="id" name="subtitles_text" />
   <item type="id" name="subtitles_start" />

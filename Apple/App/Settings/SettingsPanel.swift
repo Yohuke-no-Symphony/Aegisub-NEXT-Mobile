@@ -78,6 +78,10 @@ struct SettingsPanel: View {
                 }
             }
             .accessibilityIdentifier("settings.appearance.language")
+            Section("时间线") {
+                Toggle("显示拖动偏移提示", isOn: $settings.showsTimelineDragOffset)
+                    .accessibilityIdentifier("settings.timeline.dragOffsetTooltip")
+            }
         }
         .navigationTitle("外观和语言")
     }

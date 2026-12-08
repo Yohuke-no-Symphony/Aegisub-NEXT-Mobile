@@ -1,5 +1,6 @@
 using Android.Graphics;
 using Android.Views;
+using AegiNext.Application.Workspace;
 using System.Globalization;
 using System.Text.Json.Nodes;
 
@@ -38,7 +39,7 @@ internal sealed partial class TimelineSurface : View
     private double zoom = 45;
     private TextView? scaleLabel;
     private TextView? classicHint;
-    private bool audioSnap;
+    private bool AudioSnap => Show("TimelineAudioSnapEnabled", false);
     private bool follow = true;
     private float verticalOffset;
     private float downX;
@@ -52,6 +53,11 @@ internal sealed partial class TimelineSurface : View
     private bool hadPinch;
     private bool moved;
     private bool menuOpened;
+    private bool rangeGesture;
+    private bool rangeClickUsesPlayhead;
+    private double rangeAnchor;
+    private double rangePlayhead;
+    private PlaybackSpan? rangeDraft;
     private float dragX;
     private float dragY;
     private float hoverX = -1;
@@ -73,7 +79,9 @@ internal sealed partial class TimelineSurface : View
     private float SpectrumHeight => IsAudioTrackVisible(AudioTrackKind.SPECTROGRAM) ? Ui.Unit(AudioTrackHeight(AudioTrackKind.SPECTROGRAM)) : 0;
     private float AudioHeight => WaveHeight + SpectrumHeight;
     private float TrackTop => Ruler + AudioHeight;
-    private double Scale => Ui.Activity.Resources!.DisplayMetrics!.Density * zoom;
+    private float Density => Ui.Activity.Resources!.DisplayMetrics!.Density;
+    private double Scale => Density * zoom;
+    private void SaveViewport() => Host.SetWorkspaceViewport(new(origin, zoom, verticalOffset / Density));
     private bool Show(string key, bool fallback) => Host.Settings.Flag(key, fallback);
 
     internal TimelineSurface(WorkbenchScreen screen) : base(screen.Ui.Activity)
@@ -89,12 +97,17 @@ internal sealed partial class TimelineSurface : View
     internal void ResetViewport()
     {
         ResetAudioTrackResize();
-        origin = 0;
-        verticalOffset = 0;
-        zoom = 45;
+        EndRangeGesture();
+        var workspace = Host.ProjectWorkspace;
+        var viewport = workspace.Viewport;
+        origin = viewport?.StartSeconds ?? 0;
+        verticalOffset = (float)(viewport?.VerticalOffset ?? 0) * Density;
+        zoom = Math.Clamp(viewport?.PixelsPerSecond ?? 45, MINIMUM_SCALE, MAXIMUM_SCALE);
+        follow = workspace.FollowPlayback;
         clipToCenter = null;
         viewportNeedsLayout = true;
         collapsed.Clear();
+        collapsed.UnionWith(workspace.Timeline.CollapsedTrackIds.Select(id => id.ToString()));
         classicStart = null;
         UpdateScaleLabel();
     }
@@ -223,7 +236,7 @@ internal sealed partial class TimelineSurface : View
                 ["start"] = start + shift.Seconds,
                 ["end"] = end + shift.Seconds,
                 ["width"] = Math.Min(768, Math.Max(1, Width - (int)Header)),
-                ["includeEnergyBoundaries"] = audioSnap
+                ["includeEnergyBoundaries"] = AudioSnap
             };
             var graph = await Task.Run(() => Host.Query(request));
             if (version != graphVersion || graphDisposed || !IsAttachedToWindow)
@@ -498,6 +511,7 @@ internal sealed partial class TimelineSurface : View
             canvas.Restore();
         }
         Rect(canvas, Header, 0, Width, Ruler, Ui.Inset);
+        DrawTimelineSelection(canvas);
         var step = RulerInterval;
         var minor = step / 5;
         var firstTick = (long)Math.Ceiling(origin / minor);
@@ -549,6 +563,13 @@ internal sealed partial class TimelineSurface : View
             var atEdge = ClipEdge(hoverClip, hoverX) != "move";
             Text(canvas, atEdge ? "↔" : "✥", hoverX + Ui.Unit(7), hoverY - Ui.Unit(6), Ui.Foreground, 13);
         }
+        if (preview is { } placement && pressed is { } dragged && Show("TimelineDragOffsetTooltipEnabled", true))
+        {
+            var offset = edge == "end"
+                ? placement.End - EditingTimestamp.From(dragged["end"])
+                : placement.Start - EditingTimestamp.From(dragged["start"]);
+            DrawDragOffset(canvas, offset.Seconds);
+        }
         canvas.Restore();
         Rect(canvas, 0, 0, Header, Ruler, Ui.Inset);
         Text(canvas, Ui.L("轨道"), Ui.Unit(10), Ui.Unit(17), Ui.Secondary);
@@ -584,7 +605,7 @@ internal sealed partial class TimelineSurface : View
         Rect(canvas, Header - 1, 0, Header + 1, Height, Ui.Line);
         if (Host.IsPlaying)
         {
-            if (follow && !moved && global::Android.OS.SystemClock.UptimeMillis() >= userNavigatedUntil &&
+            if (follow && !moved && !rangeGesture && global::Android.OS.SystemClock.UptimeMillis() >= userNavigatedUntil &&
                 (head < Header || head > Header + (Width - Header) * .9))
             {
                 origin = Math.Clamp(Host.PositionSeconds - Math.Max(0, (Width - Header) / Scale) * 0.15, 0, MaximumOrigin);
@@ -724,7 +745,7 @@ internal sealed partial class TimelineSurface : View
         return row;
     }
 
-    private void ZoomTo(double requested, double? anchor = null, float? x = null)
+    private void ZoomTo(double requested, double? anchor = null, float? x = null, bool persist = true)
     {
         DelayPlaybackFollow();
         var head = TimeX(Host.PositionSeconds);
@@ -735,6 +756,10 @@ internal sealed partial class TimelineSurface : View
         UpdateScaleLabel();
         RefreshGraph();
         Invalidate();
+        if (persist)
+        {
+            SaveViewport();
+        }
     }
 
     private void UpdateScaleLabel()
@@ -782,9 +807,8 @@ internal sealed partial class TimelineSurface : View
         Toggle("按最小刻度步进", "TimelineStepEnabled", false, "ruler");
         Add("音频能量边界吸附", () =>
         {
-            audioSnap = !audioSnap;
-            screen.RequestRender();
-        }, "energy", audioSnap, Host.State.Flag("canAuditionSubtitle"));
+            Host.Perform("setSetting", new() { ["key"] = "TimelineAudioSnapEnabled", ["value"] = !AudioSnap });
+        }, "energy", AudioSnap, Host.State.Flag("canAuditionSubtitle"));
         var koumori = Host.Settings.At("Koumori.SnapEnabled")?.GetValue<bool>() == true;
         Add("Koumori 智能吸附", () =>
         {
@@ -804,17 +828,20 @@ internal sealed partial class TimelineSurface : View
         Add("时间线跟随播放", () =>
         {
             follow = !follow;
+            Host.SetWorkspaceFollow(follow);
             screen.RequestRender();
         }, "follow", follow);
         Add("展开所有轨道动画", () =>
         {
             collapsed.Clear();
+            Host.SetWorkspaceCollapsed(collapsed);
             screen.RequestRender();
             Invalidate();
         }, "expand", enabled: collapsed.Count > 0);
         Add("折叠所有轨道动画", () =>
         {
             collapsed.UnionWith(tracks.Select(track => track.Text("id")));
+            Host.SetWorkspaceCollapsed(collapsed);
             screen.RequestRender();
             Invalidate();
         }, "collapse", enabled: tracks.Any(track => !collapsed.Contains(track.Text("id")) && HasMarkers(track)));
@@ -871,6 +898,7 @@ internal sealed partial class TimelineSurface : View
             var horizontal = e.GetAxisValue(Axis.Hscroll);
             var vertical = e.GetAxisValue(Axis.Vscroll);
             origin = Math.Clamp(origin - (horizontal != 0 ? horizontal : vertical) * Ui.Unit(80) / Scale, 0, MaximumOrigin);
+            SaveViewport();
             RefreshGraph();
             Invalidate();
             return true;
@@ -901,6 +929,13 @@ internal sealed partial class TimelineSurface : View
                 downVertical = verticalOffset;
                 moved = hadPinch = menuOpened = false;
                 pinchWidth = 0;
+                EndRangeGesture();
+                var inRuler = x >= Header && y >= 0 && y < Ruler;
+                var isTouch = e.GetToolType(0) == MotionEventToolType.Finger;
+                if (inRuler && !isTouch && (e.MetaState & MetaKeyStates.ShiftOn) != 0)
+                {
+                    BeginRangeGesture(x, fromMouse: true);
+                }
                 var markerHit = MarkerHit(x, y);
                 pressed = markerHit?.Clip ?? Hit(x, y);
                 marker = markerHit?.Key;
@@ -918,6 +953,15 @@ internal sealed partial class TimelineSurface : View
                 {
                     if (lastDownTime != eventTime || hadPinch || moved || !IsAttachedToWindow)
                     {
+                        return;
+                    }
+                    if (inRuler)
+                    {
+                        if (isTouch)
+                        {
+                            BeginRangeGesture(downX, fromMouse: false);
+                            Invalidate();
+                        }
                         return;
                     }
                     menuOpened = true;
@@ -952,11 +996,12 @@ internal sealed partial class TimelineSurface : View
                     pinchTime = ProjectTime(Math.Clamp(center, Header, Math.Max(Header, Width)));
                     pinchZoom = zoom;
                     hadPinch = true;
+                    EndRangeGesture();
                     pressed = null;
                     marker = null;
                 }
                 DelayPlaybackFollow();
-                ZoomTo(pinchZoom * distance / pinchWidth, pinchTime, Math.Clamp(center, Header, Math.Max(Header, Width)));
+                ZoomTo(pinchZoom * distance / pinchWidth, pinchTime, Math.Clamp(center, Header, Math.Max(Header, Width)), persist: false);
                 break;
             case MotionEventActions.PointerUp when e.PointerCount == 2:
                 var remaining = e.ActionIndex == 0 ? 1 : 0;
@@ -982,7 +1027,11 @@ internal sealed partial class TimelineSurface : View
                     break;
                 }
                 DelayPlaybackFollow();
-                if (pressed == null)
+                if (rangeGesture)
+                {
+                    rangeDraft = PlaybackSpan.Between(rangeAnchor, SelectionTime(x));
+                }
+                else if (pressed == null)
                 {
                     origin = Math.Clamp(downOrigin - (x - downX) / Scale, 0, MaximumOrigin);
                     verticalOffset = Math.Clamp(downVertical - (y - downY), 0, MaximumVertical);
@@ -995,13 +1044,31 @@ internal sealed partial class TimelineSurface : View
                 break;
             case MotionEventActions.Up:
                 lastDownTime = -1;
+                if (hadPinch || moved && pressed is null && !rangeGesture)
+                {
+                    SaveViewport();
+                }
                 if (!menuOpened && !hadPinch)
                 {
-                    Ui.Run(() => Finish(x, y));
+                    if (rangeGesture)
+                    {
+                        var endpoint = SelectionTime(x);
+                        var selection = moved ? PlaybackSpan.Between(rangeAnchor, endpoint) :
+                            rangeClickUsesPlayhead ? PlaybackSpan.Between(rangePlayhead, endpoint) : null;
+                        if (selection is { } span)
+                        {
+                            Host.SetTimelineSelection(span);
+                        }
+                    }
+                    else
+                    {
+                        Ui.Run(() => Finish(x, y));
+                    }
                 }
                 goto case MotionEventActions.Cancel;
             case MotionEventActions.Cancel:
                 lastDownTime = -1;
+                EndRangeGesture();
                 pressed = null;
                 marker = null;
                 dragTrack = null;
@@ -1015,6 +1082,79 @@ internal sealed partial class TimelineSurface : View
     }
 
     private long lastDownTime = -1;
+
+    private double SelectionTime(float x) => Math.Clamp(Stepped(ProjectTime(Math.Clamp(x, Header, Math.Max(Header, Width)))).Seconds,
+        0, Math.Max(0, LastTime));
+
+    private void BeginRangeGesture(float x, bool fromMouse)
+    {
+        rangeGesture = true;
+        rangeClickUsesPlayhead = fromMouse;
+        rangeAnchor = SelectionTime(x);
+        rangePlayhead = Math.Clamp(Host.PositionSeconds, 0, Math.Max(0, LastTime));
+        DelayPlaybackFollow();
+    }
+
+    private void EndRangeGesture()
+    {
+        rangeGesture = false;
+        rangeDraft = null;
+    }
+
+    private void DrawTimelineSelection(Canvas canvas)
+    {
+        if ((rangeDraft ?? Host.TimelineSelection) is not { } selection)
+        {
+            return;
+        }
+        var start = TimeX(selection.Start);
+        var end = TimeX(selection.End);
+        if (end <= Header || start >= Width)
+        {
+            return;
+        }
+        var cap = Ui.Unit(1);
+        Rect(canvas, start, 0, end, Height, WorkbenchUi.WithOpacity(Ui.Accent, .16f));
+        Rect(canvas, start - cap / 2, 0, start + cap / 2, Height, Ui.Accent);
+        Rect(canvas, end - cap / 2, 0, end + cap / 2, Height, Ui.Accent);
+    }
+
+    private void DrawDragOffset(Canvas canvas, double seconds)
+    {
+        var milliseconds = (long)Math.Round(seconds * 1_000, MidpointRounding.AwayFromZero);
+        var magnitude = Math.Abs(milliseconds);
+        var sign = milliseconds switch { < 0 => "-", > 0 => "+", _ => "" };
+        var hours = magnitude / 3_600_000;
+        var minutes = magnitude / 60_000 % 60;
+        var wholeSeconds = magnitude / 1_000 % 60;
+        var fraction = magnitude % 1_000;
+        var label = magnitude switch
+        {
+            < 1_000 => FormattableString.Invariant($"{sign}{magnitude}ms"),
+            < 60_000 => FormattableString.Invariant($"{sign}{wholeSeconds}.{fraction:000}s"),
+            < 3_600_000 => FormattableString.Invariant($"{sign}{minutes}:{wholeSeconds:00}.{fraction:000}"),
+            _ => FormattableString.Invariant($"{sign}{hours}:{minutes:00}:{wholeSeconds:00}.{fraction:000}")
+        };
+        var inset = Ui.Unit(4);
+        var padding = Ui.Unit(7);
+        var height = Ui.Unit(22);
+        paint.TextSize = Ui.Unit(12);
+        paint.SetTypeface(Typeface.Monospace);
+        var textWidth = paint.MeasureText(label);
+        var availableWidth = Width - Header - inset * 2;
+        if (textWidth + padding * 2 > availableWidth)
+        {
+            return;
+        }
+        var width = Math.Min(availableWidth, Math.Max(paint.MeasureText("-00:00:00.000"), textWidth) + padding * 2);
+        var leading = edge == "start" || edge == "move" && downX < (Header + Width) / 2;
+        var left = leading ? Header + inset : Width - inset - width;
+        var top = (Ruler - height) / 2;
+        paint.Color = Ui.Panel;
+        canvas.DrawRoundRect(left, top, left + width, top + height, padding, padding, paint);
+        var textX = leading ? left + padding : left + width - padding - textWidth;
+        Text(canvas, label, textX, top + (height - paint.Ascent() - paint.Descent()) / 2, Ui.Foreground, 12, true);
+    }
 
     private void DelayPlaybackFollow() => userNavigatedUntil = global::Android.OS.SystemClock.UptimeMillis() + 2_000;
 
@@ -1084,7 +1224,7 @@ internal sealed partial class TimelineSurface : View
                 nearest = EditingTimestamp.FromSeconds(model.Value);
             }
         }
-        if (nearest != null || !audioSnap || tolerance < energyPeakSeconds / 2)
+        if (nearest != null || !AudioSnap || tolerance < energyPeakSeconds / 2)
         {
             return nearest;
         }
@@ -1226,6 +1366,7 @@ internal sealed partial class TimelineSurface : View
                             collapsed.Remove(id);
                         }
                         verticalOffset = Math.Clamp(verticalOffset, 0, MaximumVertical);
+                        Host.SetWorkspaceCollapsed(collapsed);
                     }
                     else
                     {
@@ -1239,7 +1380,11 @@ internal sealed partial class TimelineSurface : View
                 return;
             }
             var classic = Show("TimelineClassicTimingEnabled", false);
-            if (pressed != null && marker != null)
+            if (pressed == null && (Host.TimelineSelection != null || y < Ruler))
+            {
+                Host.ClearTimelineSelectionAndSeek(Stepped(ProjectTime(x)).Seconds);
+            }
+            else if (pressed != null && marker != null)
             {
                 screen.Select(pressed, Show("TimelineAutoSeekEnabled", true));
                 FinishSeek(EditingTimestamp.From(marker["time"]), classic);

@@ -180,6 +180,12 @@ internal sealed class WorkbenchIcon(Context context, string name, Color color, i
             case "play":
                 Shape(canvas, true, 7, 4, 21, 12, 7, 20);
                 break;
+            case "repeat":
+                Shape(canvas, false, 4, 11, 4, 6, 19, 6);
+                Shape(canvas, false, 16, 2, 20, 6, 16, 10);
+                Shape(canvas, false, 20, 13, 20, 18, 5, 18);
+                Shape(canvas, false, 8, 14, 4, 18, 8, 22);
+                break;
             case "pause":
                 paint.SetStyle(Paint.Style.Fill);
                 Rectangle(canvas, 6, 4, 10, 20);
@@ -290,6 +296,28 @@ internal sealed class WorkbenchIcon(Context context, string name, Color color, i
                 Line(canvas, 9, 4, 15, 4);
                 Line(canvas, 10, 10, 10, 18);
                 Line(canvas, 14, 10, 14, 18);
+                break;
+            case "filter":
+                canvas.DrawCircle(12, 12, 9, paint);
+                Line(canvas, 6.5f, 8, 17.5f, 8);
+                Line(canvas, 8.5f, 12, 15.5f, 12);
+                Line(canvas, 10.5f, 16, 13.5f, 16);
+                break;
+            case "scissors":
+                canvas.DrawCircle(6, 6, 3, paint);
+                canvas.DrawCircle(6, 18, 3, paint);
+                Line(canvas, 8.5f, 8, 21, 19);
+                Line(canvas, 8.5f, 16, 21, 5);
+                break;
+            case "merge":
+                Shape(canvas, false, 5, 6, 12, 12, 12, 21);
+                Line(canvas, 12, 12, 19, 6);
+                break;
+            case "timer":
+                canvas.DrawCircle(12, 13, 8, paint);
+                Line(canvas, 9, 2, 15, 2);
+                Line(canvas, 12, 2, 12, 5);
+                Shape(canvas, false, 12, 8, 12, 13, 15, 15);
                 break;
             case "close":
                 Line(canvas, 7, 7, 17, 17);

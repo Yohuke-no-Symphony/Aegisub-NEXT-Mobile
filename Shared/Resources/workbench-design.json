@@ -7,6 +7,7 @@
     "defaultAccent": ["0B6852", "13856B"],
     "secondaryTrack": ["65539A", "BAADE8"],
     "warning": ["95510D", "F2B873"],
+    "destructive": ["B4231E", "FF6961"],
     "timelineSnapFill": ["395EAC", "4D90FF"],
     "timelineSnapBorder": ["305DAD", "9DC4FF"],
     "formCanvas": ["F2F2F7", "000000"],

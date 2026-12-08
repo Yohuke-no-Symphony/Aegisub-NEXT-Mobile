@@ -740,3 +740,6 @@
 "样式预览尺寸无效。" = "The style preview size is invalid.";
 "请输入 DSL 参数值。" = "Enter a DSL parameter value.";
 "预览参数必须用名称指定。" = "Identify preview parameters by name.";
+"循环播放" = "Loop Playback";
+"显示拖动偏移提示" = "Show Drag Offset Tooltip";
+"停止多选" = "End Multi-Selection";

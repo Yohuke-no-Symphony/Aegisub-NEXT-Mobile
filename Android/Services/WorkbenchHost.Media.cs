@@ -224,6 +224,7 @@ internal sealed partial class WorkbenchHost
             audioIndex = audio;
             mediaStreamCount = streams.Count;
             mediaFrameRate = videoStream?.FrameRate ?? 0;
+            TimelineSelection = null;
             media.Load(prepared, absolutePosition, duration);
             prepared = null;
             committed = true;
@@ -292,6 +293,7 @@ internal sealed partial class WorkbenchHost
             var frameRate = mediaFrameRate > 0 ? mediaFrameRate : EngineJson.Seconds(state["frameRate"]);
             Seek(PositionSeconds + frames / (frameRate > 0 ? frameRate : 30));
         }
+        PersistWorkspacePosition(PositionSeconds);
         return Task.CompletedTask;
     }
 

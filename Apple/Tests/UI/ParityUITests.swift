@@ -44,7 +44,7 @@ final class ParityUITests: XCTestCase {
         _ = try element("workbench.preview", in: app)
         let compact = app.buttons["phone.styles"].exists
         let panelSelector = compact ? "phone.styles" : "dock.styles"
-        let anchors = ["workbench.project", "workbench.export", "workbench.preview", "workbench.timeline", "transport.play"]
+        let anchors = ["workbench.project", "workbench.export", "workbench.preview", "workbench.timeline", "transport.play", "transport.loop"]
         try capture("workbench", in: app, orientation: orientation, identifiers: anchors + [compact ? "phone.timeline" : "workbench.layouts"])
         try element(panelSelector, in: app).tap()
         try capture("styles", in: app, orientation: orientation, identifiers: ["workbench.preview", "styles.panel", panelSelector])

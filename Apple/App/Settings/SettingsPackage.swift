@@ -19,6 +19,7 @@ enum SettingsPackage {
         var target: String?
         var preferences: SettingsJSON?
         var exportPresets: SettingsJSON?
+        var portableWorkspace: Bool?
     }
 
     static func inspect(_ url: URL) throws -> Contents {
@@ -56,11 +57,10 @@ enum SettingsPackage {
 
     @concurrent
     static func exportFile(source: URL, preferences: SettingsJSON?, exports: SettingsJSON?) async throws -> Data {
-        if preferences == nil && exports == nil { return try Data(contentsOf: source) }
         let target = URL.temporaryDirectory.appending(path: UUID().uuidString + ".aegisettings")
         defer { try? FileManager.default.removeItem(at: target) }
         _ = try EngineSession().query(Request(kind: "writeSettings", path: source.path, target: target.path,
-                                              preferences: preferences, exportPresets: exports), as: [String: SettingsJSON].self)
+                                              preferences: preferences, exportPresets: exports, portableWorkspace: true), as: [String: SettingsJSON].self)
         return try Data(contentsOf: target)
     }
 }

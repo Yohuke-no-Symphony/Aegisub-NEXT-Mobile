@@ -30,6 +30,10 @@ struct TimelineViewportContent {
     var isPlaying: Bool
     var classic: Bool
     var classicStart: Double?
+    var playbackRange: TimelineRange? = nil
+    var showsDragOffset = true
+    var workspacePresentation: UUID?
+    var workspaceViewport: TimelineViewportState?
 
     func isAudioTrackVisible(_ track: TimelineAudioTrack) -> Bool {
         switch track {

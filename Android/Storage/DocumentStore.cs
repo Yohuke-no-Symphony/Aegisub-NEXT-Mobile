@@ -9,7 +9,7 @@ using Uri = Android.Net.Uri;
 
 namespace AegiNext.Mobile.AndroidApp;
 
-internal sealed class DocumentStore(Context context)
+internal sealed partial class DocumentStore(Context context)
 {
     private readonly ContentResolver resolver = context.ContentResolver!;
     private readonly string root = Path.Combine(context.FilesDir!.AbsolutePath, "documents");

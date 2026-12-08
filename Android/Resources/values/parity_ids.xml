@@ -16,6 +16,7 @@
     <item type="id" name="workbench_tasks_active" />
     <item type="id" name="workbench_assets" />
     <item type="id" name="transport_play" />
+    <item type="id" name="transport_loop" />
     <item type="id" name="transport_time" />
     <item type="id" name="preview_quality" />
     <item type="id" name="phone_timeline" />
@@ -40,6 +41,7 @@
     <item type="id" name="timeline_audio_waveform" />
     <item type="id" name="timeline_audio_spectrogram" />
     <item type="id" name="settings_appearance_language" />
+    <item type="id" name="settings_timeline_drag_offset" />
     <item type="id" name="welcome_title" />
     <item type="id" name="welcome_search_container" />
     <item type="id" name="tasks_sheet" />

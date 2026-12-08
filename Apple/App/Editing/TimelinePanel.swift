@@ -5,10 +5,12 @@ struct TimelinePanel: View {
     let tabState: TimelineTabState?
 
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @SceneStorage("timeline.audioSnap") private var audioSnap = false
-    @SceneStorage("timeline.follow") private var follow = true
+    @SceneStorage("timeline.audioSnap") private var previousAudioSnap = false
+    @SceneStorage("timeline.follow") private var previousFollow = true
+    @SceneStorage("timeline.follow.migrated") private var didMigrateFollow = false
     @State private var trackProjection: (revision: UInt64, tracks: [TimelineViewportContent.Track])?
-    @State private var collapsed: Set<String> = []
+    private var collapsed: Set<String> { Set(session.workspaceState.timeline.collapsedTrackIds) }
+    private var follow: Bool { session.workspaceState.followPlayback }
     @State private var classicStart: MediaTimestamp?
     @State private var showPostProcessor = false
     @State private var zoom = TimelineViewport.ZoomRequest()
@@ -23,6 +25,7 @@ struct TimelinePanel: View {
         return (revision, projectTracks())
     }
     private var settings: MobileSettings { .shared }
+    private var audioSnap: Bool { preference("TimelineAudioSnapEnabled", default: previousAudioSnap) }
     private var snap: Bool { preference("TimelineSnapEnabled", default: true) }
     private var step: Bool { preference("TimelineStepEnabled", default: false) }
     private var wave: Bool { preference("TimelineWaveformVisible", default: true) }
@@ -33,7 +36,6 @@ struct TimelinePanel: View {
     init(session: WorkbenchSession, tabState: TimelineTabState?) {
         self.session = session
         self.tabState = tabState
-        _collapsed = State(initialValue: tabState?.collapsedTracks ?? [])
         _scale = State(initialValue: Double(tabState?.viewport?.scale ?? 45))
     }
 
@@ -77,6 +79,16 @@ struct TimelinePanel: View {
         .accessibilityIdentifier("workbench.timeline")
         .parityBounds("parity.timeline")
         .onDisappear { session.clipTrackState.timelineHasKeyboardFocus = false }
+        .onChange(of: session.workspacePresentation, initial: true) {
+            if !didMigrateFollow, !previousFollow, session.migrateLegacyFollowPlayback(previousFollow) {
+                didMigrateFollow = true
+            }
+        }
+        .onAppear {
+            if settings.value("TimelineAudioSnapEnabled") == nil, previousAudioSnap {
+                settings.set("TimelineAudioSnapEnabled", .bool(true))
+            }
+        }
         .onChange(of: session.previewRevision, initial: true) {
             trackProjection = (session.previewRevision, projectTracks())
         }
@@ -91,6 +103,9 @@ struct TimelinePanel: View {
         view.onScale = { scale = Double($0) }
         view.onSeek = seek
         view.onStep = step(mediaFrames:)
+        view.onViewportCommit = session.setWorkspaceViewport
+        view.onPlaybackRange = session.setPlaybackRange
+        view.onClearRangeAndSeek = session.clearPlaybackRangeAndSeek(to:)
         view.onSelect = select
         view.onSelectTrack = select(trackID:)
         view.onCollapse = toggleCollapsed
@@ -148,7 +163,10 @@ struct TimelinePanel: View {
                                       modelBoundaries: settings.koumoriSnapEnabled ? session.media.koumori.boundaries : nil,
                                       maximumModelSnap: Double(settings.koumoriSnapMilliseconds) / 1000,
                                       follow: follow, step: step,
-                                      isPlaying: session.media.isPlaying, classic: classic, classicStart: classicStart?.seconds)
+                                      isPlaying: session.media.isPlaying, classic: classic, classicStart: classicStart?.seconds,
+                                      playbackRange: session.playbackRange, showsDragOffset: settings.showsTimelineDragOffset,
+                                      workspacePresentation: session.workspacePresentation,
+                                      workspaceViewport: session.workspaceState.viewport?.value)
     }
 
     private func toolbar(_ content: TimelineViewportContent, axis: Axis) -> some View {
@@ -167,7 +185,9 @@ struct TimelinePanel: View {
                 WorkbenchToolbarButton("按最小刻度步进", icon: "ruler", selected: step) {
                     settings.set("TimelineStepEnabled", .bool(!step))
                 }
-                WorkbenchToolbarButton("音频能量边界吸附", icon: "waveform.path", selected: audioSnap) { audioSnap.toggle() }
+                WorkbenchToolbarButton("音频能量边界吸附", icon: "waveform.path", selected: audioSnap) {
+                    settings.set("TimelineAudioSnapEnabled", .bool(!audioSnap))
+                }
                     .disabled(content.audio == nil)
                 WorkbenchToolbarButton("Koumori 智能吸附", icon: "wand.and.stars", selected: settings.koumoriSnapEnabled) {
                     settings.koumoriSnapEnabled.toggle()
@@ -185,7 +205,7 @@ struct TimelinePanel: View {
                 WorkbenchToolbarButton("选中片段时自动定位", icon: "scope", selected: autoSeek) {
                     settings.set("TimelineAutoSeekEnabled", .bool(!autoSeek))
                 }
-                WorkbenchToolbarButton("时间线跟随播放", icon: "location.viewfinder", selected: follow) { follow.toggle() }
+                WorkbenchToolbarButton("时间线跟随播放", icon: "location.viewfinder", selected: follow) { session.setFollowPlayback(!follow) }
                 WorkbenchToolbarButton("展开所有轨道动画", icon: "chevron.down.2") { setCollapsed([]) }
                     .disabled(collapsed.isEmpty)
                 WorkbenchToolbarButton("折叠所有轨道动画", icon: "chevron.up.2") { setCollapsed(Set(content.tracks.map(\.id))) }
@@ -214,8 +234,7 @@ struct TimelinePanel: View {
     }
 
     private func setCollapsed(_ tracks: Set<String>) {
-        collapsed = tracks
-        tabState?.collapsedTracks = tracks
+        session.setWorkspaceCollapsedTracks(tracks)
     }
 
     private func select(trackID: String) {
@@ -340,11 +359,7 @@ struct TimelinePanel: View {
     }
 
     private func step(mediaFrames count: Int) {
-        if session.media.sourceURL == nil {
-            session.seek(max(0, session.projectTime + Double(count) / session.media.frameRate))
-        } else {
-            session.media.step(by: count)
-        }
+        session.stepPlayback(by: count)
     }
 
     private func moveMarker(_ marker: SceneTimelineMarker, layer: String, time: MediaTimestamp) {

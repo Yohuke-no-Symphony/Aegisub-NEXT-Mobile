@@ -65,8 +65,8 @@ verify_device_binary() {
 mobile_bridge_sha256() (
     cd -- "$repo_root"
     export LC_ALL=C
-    find Apple/NativeCore Shared/Engine Shared/Resources/effect-script-hints.json \
+    find Apple/NativeCore Shared/Engine Shared/Resources/effect-script-hints.json Shared/Distribution/AegiNext.WorkspaceState.patch \
         \( -name bin -o -name obj \) -prune -o \
-        -type f \( -name '*.cs' -o -name '*.csproj' -o -name '*.h' -o -name 'effect-script-hints.json' \) -print0 |
+        -type f \( -name '*.cs' -o -name '*.csproj' -o -name '*.h' -o -name 'effect-script-hints.json' -o -name 'AegiNext.WorkspaceState.patch' \) -print0 |
         /usr/bin/sort -z | /usr/bin/xargs -0 /usr/bin/shasum -a 256 | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'
 )

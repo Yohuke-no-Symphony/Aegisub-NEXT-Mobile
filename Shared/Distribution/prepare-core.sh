@@ -8,7 +8,7 @@ resolve_mobile_core
 destination=${1:?A cache directory for the shared core source is required.}
 mkdir -p -- "$destination"
 destination=$(cd -- "$destination" && pwd -P)
-signature=$( { printf '%s\n' "$source_commit"; shasum -a 256 "$build_patch" "$koumori_patch" "$preview_patch" "$preview_source" "$mobile_distribution/prepare-core.sh" "$mobile_distribution/core-source.sh"; } | shasum -a 256 | awk '{print $1}')
+signature=$( { printf '%s\n' "$source_commit"; shasum -a 256 "$build_patch" "$koumori_patch" "$preview_patch" "$workspace_state_patch" "$preview_source" "$mobile_distribution/prepare-core.sh" "$mobile_distribution/core-source.sh"; } | shasum -a 256 | awk '{print $1}')
 if [[ -f "$destination/source/.mobile-source" && $(cat "$destination/source/.mobile-source") == "$signature" ]]; then
     exit 0
 fi

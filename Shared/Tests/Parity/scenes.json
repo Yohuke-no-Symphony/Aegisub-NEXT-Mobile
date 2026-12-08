@@ -2,7 +2,7 @@
   "iosBaseline": "91452ac4089a6e9e9f05a662cf2c5ce3dae8d5d2",
   "automated": [
     {"id": "welcome", "title": "欢迎页", "geometry": ["welcome.new", "welcome.open"]},
-    {"id": "workbench", "title": "工作台", "geometry": ["workbench.project", "workbench.export", "workbench.preview", "workbench.timeline"]},
+    {"id": "workbench", "title": "工作台", "geometry": ["workbench.project", "workbench.export", "workbench.preview", "workbench.timeline", "transport.loop"]},
     {"id": "styles", "title": "样式面板", "geometry": ["workbench.preview"]},
     {"id": "effects", "title": "特效面板", "geometry": ["workbench.preview"]},
     {"id": "library", "title": "资源库", "geometry": ["library.styles", "library.effects", "library.transfer"]},
@@ -61,21 +61,30 @@
       "capture": "波形、语谱、调整高度、缩放和按钮提示录屏"
     },
     {
+      "id": "timeline-range-playback",
+      "title": "时间线选区与循环播放",
+      "entry": "有媒体的工程 → 时间刻度、预览播放和循环按钮",
+      "states": "无选区、正向和反向选区、跨越当前视口、循环启用和关闭、暂停与到点停止",
+      "gesture": "触屏在刻度长按后拖动，外接键鼠 Shift 点击和拖动。缩放后点按刻度或轨道空白，播放中切换循环、替换选区和清除选区。",
+      "verify": "核对选区高亮、区内续播、区外起播、到点停止、选区或整段循环。检查双指缩放不提交选区，循环状态随工程恢复，选区随会话保留，工程无额外未保存标记。",
+      "capture": "选区、播放时码、循环按钮和触摸取消录屏"
+    },
+    {
       "id": "timeline-edit",
       "title": "轨道和片段编辑",
       "entry": "时间线 → 轨道标题、片段菜单与设置",
       "states": "单轨、多轨、隐藏、锁定、单选和多选",
       "gesture": "管理轨道，移动、修剪、吸附、分割、复制粘贴，撤销和重做",
-      "verify": "比较选择、轨道顺序、光标、边界精确时码及撤销重做后的工程数据。",
-      "capture": "轨道菜单、吸附标记及跨轨编辑录屏"
+      "verify": "比较选择、轨道顺序、光标、拖动偏移提示、边界精确时码及撤销重做后的工程数据。核对左端修剪时提示固定在标尺左侧，右端修剪时固定在右侧，整段移动时固定在起手所在一侧。核对数值显示吸附后的偏移，取消手势立即隐藏，设置中关闭后重启依然关闭。",
+      "capture": "轨道菜单、吸附标记、拖动偏移及跨轨编辑录屏"
     },
     {
       "id": "subtitle-editor",
       "title": "字幕列表、输入与富文本",
       "entry": "字幕 → 添加、正文、详情和格式",
       "states": "空表、筛选、输入法、选区、纯文本及富文本",
-      "gesture": "新增并输入，切换和恢复面板，选择混排文字应用局部样式，按住格式字母按钮或字幕列表工具按钮。",
-      "verify": "核对自动聚焦、键盘出现和收起条件、草稿保存、选区范围及撤销。核对字母按钮与时间线按钮的尺寸和选中态一致，提示在按住期间显示在按钮上方。",
+      "gesture": "新增并输入，切换和恢复面板，选择混排文字应用局部样式，按住格式字母按钮或字幕列表工具按钮，在窄屏横向滚动工具栏。",
+      "verify": "核对自动聚焦、键盘出现和收起条件、草稿保存、选区范围及撤销。核对字幕工具栏与时间线按钮的尺寸和选中态一致，滚动后可触达分割、合并、显示时间、显示时长和更多。",
       "capture": "空表和工具栏、新建后的键盘、选区、预览和格式按钮提示"
     },
     {

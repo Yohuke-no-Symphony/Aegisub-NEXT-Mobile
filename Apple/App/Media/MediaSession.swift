@@ -31,7 +31,11 @@ final class MediaSession {
     private var pendingSeek: UUID?
     private var karaokeAudition: Range<Double>?
     private var karaokeLoops = false
+    private var transportActive = false
+    private var transportRange: Range<Double>?
+    private var transportLoops = false
     var isAuditioningKaraoke: Bool { karaokeAudition != nil }
+    var isTransportContinuing: Bool { transportActive }
     private(set) var selectedAudioTrackID: CMPersistentTrackID?
     private(set) var selectedVideoTrackID: CMPersistentTrackID?
     private var playbackObserver: NSKeyValueObservation?
@@ -218,10 +222,65 @@ final class MediaSession {
         lastError = nil
     }
 
-    func togglePlay() {
+    private var hasPlaybackRequest: Bool {
+        transportActive || resources.playbackRequest != nil || player.timeControlStatus != .paused
+    }
+
+    func toggleTransport(selection: TimelineRange?, origin: Double, loop: Bool) {
         guard player.currentItem != nil else { return }
-        if resources.playbackRequest != nil || player.timeControlStatus != .paused { pause() }
-        else { play() }
+        if hasPlaybackRequest { pause() }
+        else { startTransport(selection: selection, origin: origin, loop: loop) }
+    }
+
+    func updateTransport(selection: TimelineRange?, origin: Double, loop: Bool, seekTo: Double? = nil) {
+        if hasPlaybackRequest, transportActive {
+            startTransport(selection: selection, origin: origin, loop: loop, at: seekTo)
+        } else if let seekTo {
+            seek(to: seekTo)
+        }
+    }
+
+    func seekTransport(to target: Double, selection: TimelineRange?, origin: Double, loop: Bool) {
+        guard transportActive, hasPlaybackRequest else {
+            seek(to: target)
+            return
+        }
+        if selection == nil || selection?.mediaRange(offset: origin, duration: duration)?.contains(target) == true {
+            startTransport(selection: selection, origin: origin, loop: loop, at: target)
+        } else {
+            pause()
+            seek(to: target)
+        }
+    }
+
+    func setTransportLoop(_ loop: Bool) {
+        transportLoops = loop
+    }
+
+    private func startTransport(selection: TimelineRange?, origin: Double, loop: Bool, at position: Double? = nil) {
+        guard let item = player.currentItem, duration > 0 else { return }
+        let range = selection?.mediaRange(offset: origin, duration: duration)
+        guard selection == nil || range != nil else { pause(); return }
+        pause(releaseAudio: false)
+        transportActive = true
+        transportRange = range
+        transportLoops = loop
+        let target = min(duration, max(0, position ?? timeSeconds))
+        let bounds = range ?? 0..<duration
+        let playbackStart = bounds.contains(target) ? target : bounds.lowerBound
+        if let range {
+            item.forwardPlaybackEndTime = CMTime(seconds: range.upperBound, preferredTimescale: 60_000)
+        }
+        repositionTransportAndPlay(playbackStart)
+    }
+
+    private func repositionTransportAndPlay(_ time: Double) {
+        let generation = playbackGeneration
+        seek(to: time, endingAudition: false) { [weak self] completed in
+            guard let self, playbackGeneration == generation, transportActive else { return }
+            if completed { play() }
+            else { pause() }
+        }
     }
 
     func play() {
@@ -240,7 +299,8 @@ final class MediaSession {
                 try Task.checkCancellation()
                 configurePreview()
                 player.isMuted = false
-                if player.currentItem?.forwardPlaybackEndTime.isValid != true, timeSeconds >= duration - 0.035 {
+                if !transportActive, player.currentItem?.forwardPlaybackEndTime.isValid != true,
+                   timeSeconds >= duration - 0.035 {
                     seek(to: 0)
                 }
                 player.play()
@@ -255,6 +315,8 @@ final class MediaSession {
     }
 
     func pause(releaseAudio: Bool = true) {
+        transportActive = false
+        transportRange = nil
         karaokeAudition = nil
         karaokeLoops = false
         playbackGeneration = UUID()
@@ -292,39 +354,43 @@ final class MediaSession {
         if isAuditioningKaraoke { pause() }
     }
 
-    func seek(by seconds: Double) {
-        seek(to: timeSeconds + seconds)
+    func seek(to seconds: Double) {
+        seek(to: seconds, endingAudition: true)
     }
 
-    func seek(to seconds: Double) {
+    private func seek(to seconds: Double, endingAudition: Bool, completion: (@MainActor @Sendable (Bool) -> Void)? = nil) {
         guard let item = player.currentItem, seconds.isFinite else { return }
-        if item.forwardPlaybackEndTime.isValid { pause() }
+        if endingAudition, item.forwardPlaybackEndTime.isValid { pause() }
         let target = min(duration, max(0, seconds))
         let seekID = UUID()
         pendingSeek = seekID
         timeSeconds = target
         player.seek(to: CMTime(seconds: target, preferredTimescale: 60_000),
-                    toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                    toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor in
                 guard let self, self.pendingSeek == seekID else { return }
                 self.pendingSeek = nil
+                completion?(finished)
                 self.updateClock()
             }
         }
     }
 
-    func step(by count: Int) {
+    func step(by count: Int, completion: (@MainActor @Sendable () -> Void)? = nil) {
         guard let item = player.currentItem, count != 0 else { return }
         pause()
         if !isAudioOnly, (count > 0 ? item.canStepForward : item.canStepBackward) {
+            let generation = playbackGeneration
             item.step(byCount: count)
             Task { [weak self, weak item] in
                 try? await Task.sleep(for: .milliseconds(40))
-                guard let self, let item, self.player.currentItem === item else { return }
+                guard let self, let item, self.player.currentItem === item, generation == self.playbackGeneration else { return }
                 self.updateClock()
+                completion?()
             }
         } else {
             seek(to: timeSeconds + Double(count) / frameRate)
+            completion?()
         }
     }
 
@@ -342,6 +408,10 @@ final class MediaSession {
         resources.finishObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.visit == observedVisit, self.resources.playbackRequest == nil else { return }
+                if self.transportActive {
+                    self.finishTransport()
+                    return
+                }
                 if let range = self.karaokeAudition, self.karaokeLoops {
                     self.auditionKaraoke(range, loop: true)
                     return
@@ -351,8 +421,26 @@ final class MediaSession {
         }
     }
 
+    private func finishTransport() {
+        guard transportActive, pendingSeek == nil, resources.playbackRequest == nil,
+              let time = player.currentItem?.currentTime().seconds, time.isFinite else { return }
+        let end = transportRange?.upperBound ?? duration
+        // AVPlayer may round an item boundary to the asset timescale.
+        let endTolerance = 1.0 / 600.0
+        guard time >= end - endTolerance else { return }
+        timeSeconds = end
+        if transportLoops {
+            repositionTransportAndPlay(transportRange?.lowerBound ?? 0)
+        } else {
+            pause()
+        }
+    }
+
     private func updateClock() {
         guard pendingSeek == nil, let time = player.currentItem?.currentTime(), time.seconds.isFinite else { return }
         timeSeconds = min(duration, max(0, time.seconds))
+        if transportActive, player.timeControlStatus == .paused {
+            finishTransport()
+        }
     }
 }
