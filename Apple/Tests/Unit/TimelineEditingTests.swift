@@ -42,6 +42,52 @@ final class TimelineEditingTests: XCTestCase {
     }
 
     @MainActor
+    func testPlaybackRangeTintPreservesClipAndLanePixels() throws {
+        let view = TimelineViewportView()
+        view.frame = CGRect(x: 0, y: 0, width: 320, height: 140)
+        let tab = TimelineTabState()
+        tab.viewport = TimelineViewportState(scale: 50)
+        let clip = TimelineViewportContent.Clip(id: "clip", trackID: "track", startTime: .init(seconds: 1),
+                                                endTime: .init(seconds: 2), title: "字幕", scene: nil)
+        let palette = TimelineViewportContent.Palette(wave: "", start: "", end: "", selected: "", inactive: "#FF4455",
+                                                     low: "", middle: "", high: "")
+        var content = TimelineViewportContent(revision: 1, tracks: [.init(id: "track", name: "Track", clips: [clip])],
+                                              collapsed: [], playhead: 0, duration: 10, audioOffset: 0, palette: palette,
+                                              wave: false, spectrum: false, waveformGain: 1, spectrumBrightness: 1,
+                                              spectrumContrast: 1, snap: false, audioSnap: false, follow: false,
+                                              step: false, isPlaying: false, classic: false)
+        let zoom = TimelineViewport.ZoomRequest()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: view.bounds.size, format: format)
+        func render() throws -> CGImage {
+            view.update(content, zoom: zoom, tabState: tab)
+            return try XCTUnwrap(renderer.image { _ in view.draw(view.bounds) }.cgImage)
+        }
+        func pixel(_ image: CGImage, x: Int, y: Int) throws -> [UInt8] {
+            let sample = try XCTUnwrap(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                                  space: CGColorSpaceCreateDeviceRGB(),
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                                      CGBitmapInfo.byteOrder32Big.rawValue))
+            context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            return Array(UnsafeBufferPointer(start: bytes, count: 4))
+        }
+
+        let unselected = try render()
+        content.playbackRange = TimelineRange(0.5, 3.5)
+        let selected = try render()
+        let clipPixel = try pixel(selected, x: 132, y: 53)
+        let lanePixel = try pixel(selected, x: 188, y: 53)
+        XCTAssertEqual(clipPixel[3], 255)
+        XCTAssertEqual(lanePixel[3], 255)
+        XCTAssertNotEqual(clipPixel, lanePixel)
+        XCTAssertNotEqual(clipPixel, try pixel(unselected, x: 132, y: 53))
+        XCTAssertNotEqual(lanePixel, try pixel(unselected, x: 188, y: 53))
+    }
+
+    @MainActor
     func testAudioTrackGeometryFollowsSettingsVisibilityAndAccessibilityAdjustment() throws {
         let view = TimelineViewportView()
         view.frame = CGRect(x: 0, y: 0, width: 320, height: 225)

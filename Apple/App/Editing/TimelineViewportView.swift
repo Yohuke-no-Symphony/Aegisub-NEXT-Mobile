@@ -993,8 +993,9 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         context.restoreGState()
         context.saveGState()
         context.clip(to: timeArea)
-        drawRuler(context: context)
+        fill(CGRect(x: labelWidth, y: 0, width: timeWidth, height: rulerHeight), UIColor(WorkbenchTheme.inset))
         drawPlaybackRange(rangeDraft ?? content.playbackRange, context: context)
+        drawRuler(context: context)
         drawSelection(content, context: context)
         line(context, x: screenX(content.playhead), from: 0, to: bounds.height, color: playheadColor)
         if let start = content.classicStart {
@@ -1193,7 +1194,6 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     }
 
     private func drawRuler(context: CGContext) {
-        fill(CGRect(x: labelWidth, y: 0, width: timeWidth, height: rulerHeight), UIColor(WorkbenchTheme.inset))
         let interval = viewport.rulerInterval
         let minor = interval / 5
         let start = max(0, Int(ceil(viewport.time(at: 0) / minor)))
@@ -1220,8 +1220,8 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         let start = screenX(range.start)
         let end = screenX(range.end)
         let color = UIColor(WorkbenchTheme.accent)
-        fill(CGRect(x: start, y: 0, width: max(0, end - start), height: bounds.height),
-             color.withAlphaComponent(0.18))
+        color.withAlphaComponent(WorkbenchDesign.shared.metric("timelineSelectionOpacity")).setFill()
+        UIRectFillUsingBlendMode(CGRect(x: start, y: 0, width: max(0, end - start), height: bounds.height), .normal)
         line(context, x: start, from: 0, to: bounds.height, color: color)
         line(context, x: end, from: 0, to: bounds.height, color: color)
     }

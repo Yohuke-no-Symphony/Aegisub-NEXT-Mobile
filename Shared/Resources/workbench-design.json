@@ -70,6 +70,7 @@
     "toolbarButtonSelectedOpacity": 0.16,
     "toolbarButtonDisabledOpacity": 0.45,
     "toolbarToolTipGap": 8,
+    "timelineSelectionOpacity": 0.16,
     "timelineSnapOpacity": 0.17,
     "phoneSheetTop": 62,
     "sheetCornerRadius": 44,

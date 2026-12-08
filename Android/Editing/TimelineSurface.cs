@@ -1145,9 +1145,11 @@ internal sealed partial class TimelineSurface : View
             return;
         }
         var cap = Ui.Unit(1);
-        Rect(canvas, start, 0, end, Height, WorkbenchUi.WithOpacity(Ui.Accent, .16f));
-        Rect(canvas, start - cap / 2, 0, start + cap / 2, Height, Ui.Accent);
-        Rect(canvas, end - cap / 2, 0, end + cap / 2, Height, Ui.Accent);
+        var color = Ui.Accent;
+        Rect(canvas, start, 0, end, Height,
+            WorkbenchUi.WithOpacity(color, WorkbenchDesign.Metric("timelineSelectionOpacity")));
+        Rect(canvas, start - cap / 2, 0, start + cap / 2, Height, color);
+        Rect(canvas, end - cap / 2, 0, end + cap / 2, Height, color);
     }
 
     private void DrawDragOffset(Canvas canvas, double seconds)
