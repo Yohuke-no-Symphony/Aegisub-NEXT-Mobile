@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Shared/web-prototype/assets/aeginext.png" width="96" alt="AegiNext icon" />
+  <img src="Shared/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="96" alt="AegiNext icon" />
 </p>
 
 <h1 align="center">AegiNext Mobile</h1>
