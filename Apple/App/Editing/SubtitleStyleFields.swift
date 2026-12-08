@@ -63,7 +63,7 @@ struct SubtitleStyleFields: View {
     }
 
     private var fontTraits: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: WorkbenchDesign.shared.metric("toolbarButtonSpacing")) {
             trait("粗体", symbol: "bold", key: \.bold)
             trait("斜体", symbol: "italic", key: \.italic)
             trait("下划线", symbol: "underline", key: \.underline)
@@ -74,12 +74,10 @@ struct SubtitleStyleFields: View {
     private func trait(_ label: LocalizedStringKey, symbol: String,
                        key: WritableKeyPath<SubtitleAppearance, Bool?>) -> some View {
         let value = field(key, fallback: false)
-        return Toggle(isOn: value) {
-            Label(label, systemImage: symbol)
-                .labelStyle(.iconOnly)
-                .frame(minWidth: 18, minHeight: 25)
+        return WorkbenchToolbarButton(label, icon: symbol, selected: value.wrappedValue) {
+            value.wrappedValue.toggle()
         }
-        .toggleStyle(.button)
+        .accessibilityRepresentation { Toggle(label, isOn: value) }
     }
 
     private func group<Content: View>(_ title: LocalizedStringKey,

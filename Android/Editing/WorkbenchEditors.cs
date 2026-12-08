@@ -34,7 +34,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
         tools.Id = Resource.Id.subtitles_toolbar;
         var track = screen.Track;
         SynchronizeEditingProject();
-        tools.AddView(Ui.Button(track?.Text("name") ?? "字幕轨道", () =>
+        var trackButton = Ui.Button(track?.Text("name") ?? "字幕轨道", () =>
         {
             var choices = Host.State.Rows("tracks").Select(item => (item.Text("name"), (Action)(() =>
             {
@@ -51,11 +51,12 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
             }
             choices.Add(("新建轨道", () => Ui.Prompt("轨道名称", "", name => Ui.Command("appendTrack", new() { ["name"] = name }))));
             Ui.Choose("字幕轨道", choices);
-        }));
+        });
+        tools.AddView(ToolbarToolTip.Attach(Ui, trackButton, "字幕轨道"));
         var addCue = Ui.Button("添加字幕", AddCue, symbol: "＋");
         addCue.Id = Resource.Id.subtitles_add;
-        tools.AddView(addCue);
-        tools.AddView(Ui.Button("颜色标签筛选", () =>
+        tools.AddView(ToolbarToolTip.Attach(Ui, addCue));
+        var filter = Ui.Button("颜色标签筛选", () =>
         {
             var options = Host.State.Rows("colorTags").Select(t => (t.Text("name"), (Action)(() =>
             {
@@ -72,8 +73,9 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
             }
             ));
             Ui.Choose("颜色标签筛选", options);
-        }, tagFilter != null, "≡"));
-        tools.AddView(Ui.Button("多选", ToggleSubtitleSelection, multi, "☑"));
+        }, tagFilter != null, "≡");
+        tools.AddView(ToolbarToolTip.Attach(Ui, filter));
+        tools.AddView(ToolbarToolTip.Attach(Ui, Ui.Button("多选", ToggleSubtitleSelection, multi, "☑")));
         var details = Ui.Button("字幕详情", () =>
         {
             if (PrimarySubtitle(SelectedSubtitles()) is { } selected)
@@ -82,10 +84,10 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
             }
         }, symbol: "✎");
         details.Enabled = SelectedSubtitles().Any();
-        tools.AddView(details);
+        tools.AddView(ToolbarToolTip.Attach(Ui, details));
         var subtitleTools = Ui.Button("字幕工具", SubtitleTools, symbol: "⋯");
         subtitleTools.Id = Resource.Id.subtitles_tools;
-        tools.AddView(subtitleTools);
+        tools.AddView(ToolbarToolTip.Attach(Ui, subtitleTools));
         var toolbar = new FrameLayout(Ui.Activity);
         toolbar.SetBackgroundColor(Ui.Inset);
         toolbar.AddView(Ui.Strip(tools), -1, -1);

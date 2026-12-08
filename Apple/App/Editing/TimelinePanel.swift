@@ -14,6 +14,7 @@ struct TimelinePanel: View {
     @State private var zoom = TimelineViewport.ZoomRequest()
     @State private var scale = 45.0
     @State private var trackDialogs = TrackManagementDialogs()
+    private let design = WorkbenchDesign.shared
 
     private var compact: Bool { sizeClass == .compact }
     private var projection: (revision: UInt64, tracks: [TimelineViewportContent.Track]) {
@@ -44,16 +45,13 @@ struct TimelinePanel: View {
         let content = viewportContent
         VStack(spacing: 0) {
             PanelHeader(title: "时间线", icon: "timeline.selection") {
-                Button("缩小时间线", systemImage: "minus") { zoom = .init(multiplier: 1 / 1.4) }
-                    .labelStyle(.iconOnly)
+                WorkbenchToolbarButton("缩小时间线", icon: "minus") { zoom = .init(multiplier: 1 / 1.4) }
                 Text("\(scale.formatted(.number.precision(.fractionLength(scale < 1 ? 2 : 0)))) px/s")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("时间线比例，每秒 \(scale.formatted()) 点")
-                Button("放大时间线", systemImage: "plus") { zoom = .init(multiplier: 1.4) }
-                    .labelStyle(.iconOnly)
+                WorkbenchToolbarButton("放大时间线", icon: "plus") { zoom = .init(multiplier: 1.4) }
             }
-            .buttonStyle(.borderless)
 
             if compact {
                 toolbar(content, axis: .horizontal)
@@ -76,7 +74,6 @@ struct TimelinePanel: View {
                     .background(WorkbenchTheme.inset)
             }
         }
-        .modifier(ToolbarToolTipOverlay(placement: compact || UIDevice.current.userInterfaceIdiom == .phone ? .above : .trailing))
         .accessibilityIdentifier("workbench.timeline")
         .parityBounds("parity.timeline")
         .onDisappear { session.clipTrackState.timelineHasKeyboardFocus = false }
@@ -155,39 +152,52 @@ struct TimelinePanel: View {
     }
 
     private func toolbar(_ content: TimelineViewportContent, axis: Axis) -> some View {
-        let layout = axis == .vertical ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 1))
+        let spacing = design.metric("toolbarButtonSpacing")
+        let layout = axis == .vertical ? AnyLayout(VStackLayout(spacing: spacing)) : AnyLayout(HStackLayout(spacing: spacing))
         return ScrollView(axis == .vertical ? .vertical : .horizontal) {
             layout {
-                button("删除片段", icon: "trash", enabled: !content.selectedLayers.isEmpty && !session.isSavingProject) {
+                WorkbenchToolbarButton("删除片段", icon: "trash") {
                     session.removeClips(session.selectedTimelineClipIDs)
                 }
+                .disabled(content.selectedLayers.isEmpty || session.isSavingProject)
                 .accessibilityIdentifier("timeline.delete")
-                toggle("片段边界吸附", icon: "point.topleft.down.to.point.bottomright.curvepath", active: snap) { settings.set("TimelineSnapEnabled", .bool(!snap)) }
-                toggle("按最小刻度步进", icon: "ruler", active: step) { settings.set("TimelineStepEnabled", .bool(!step)) }
-                toggle("音频能量边界吸附", icon: "waveform.path", active: audioSnap, enabled: content.audio != nil) { audioSnap.toggle() }
-                toggle("Koumori 智能吸附", icon: "wand.and.stars", active: settings.koumoriSnapEnabled, enabled: session.media.hasAudio) {
+                WorkbenchToolbarButton("片段边界吸附", icon: "point.topleft.down.to.point.bottomright.curvepath", selected: snap) {
+                    settings.set("TimelineSnapEnabled", .bool(!snap))
+                }
+                WorkbenchToolbarButton("按最小刻度步进", icon: "ruler", selected: step) {
+                    settings.set("TimelineStepEnabled", .bool(!step))
+                }
+                WorkbenchToolbarButton("音频能量边界吸附", icon: "waveform.path", selected: audioSnap) { audioSnap.toggle() }
+                    .disabled(content.audio == nil)
+                WorkbenchToolbarButton("Koumori 智能吸附", icon: "wand.and.stars", selected: settings.koumoriSnapEnabled) {
                     settings.koumoriSnapEnabled.toggle()
                     if settings.koumoriSnapEnabled { session.media.analyzeTiming() }
                 }
-                toggle("显示语谱能量图", icon: "chart.bar.xaxis", active: spectrum) { settings.set("TimelineSpectrumVisible", .bool(!spectrum)) }
-                    .accessibilityIdentifier("timeline.spectrogram.toggle")
-                toggle("显示波形", icon: "waveform", active: wave) { settings.set("TimelineWaveformVisible", .bool(!wave)) }
-                    .accessibilityIdentifier("timeline.waveform.toggle")
-                toggle("选中片段时自动定位", icon: "scope", active: autoSeek) { settings.set("TimelineAutoSeekEnabled", .bool(!autoSeek)) }
-                toggle("时间线跟随播放", icon: "location.viewfinder", active: follow) { follow.toggle() }
-                button("展开所有轨道动画", icon: "chevron.down.2", enabled: !collapsed.isEmpty) { setCollapsed([]) }
-                button("折叠所有轨道动画", icon: "chevron.up.2", enabled: content.tracks.contains {
-                    !collapsed.contains($0.id) && $0.clips.contains { !$0.markers.isEmpty }
-                }) {
-                    setCollapsed(Set(content.tracks.map(\.id)))
+                .disabled(!session.media.hasAudio)
+                WorkbenchToolbarButton("显示语谱能量图", icon: "chart.bar.xaxis", selected: spectrum) {
+                    settings.set("TimelineSpectrumVisible", .bool(!spectrum))
                 }
-                toggle("经典打轴", icon: "cursorarrow.click.2", active: classic) {
+                .accessibilityIdentifier("timeline.spectrogram.toggle")
+                WorkbenchToolbarButton("显示波形", icon: "waveform", selected: wave) {
+                    settings.set("TimelineWaveformVisible", .bool(!wave))
+                }
+                .accessibilityIdentifier("timeline.waveform.toggle")
+                WorkbenchToolbarButton("选中片段时自动定位", icon: "scope", selected: autoSeek) {
+                    settings.set("TimelineAutoSeekEnabled", .bool(!autoSeek))
+                }
+                WorkbenchToolbarButton("时间线跟随播放", icon: "location.viewfinder", selected: follow) { follow.toggle() }
+                WorkbenchToolbarButton("展开所有轨道动画", icon: "chevron.down.2") { setCollapsed([]) }
+                    .disabled(collapsed.isEmpty)
+                WorkbenchToolbarButton("折叠所有轨道动画", icon: "chevron.up.2") { setCollapsed(Set(content.tracks.map(\.id))) }
+                    .disabled(!content.tracks.contains {
+                        !collapsed.contains($0.id) && $0.clips.contains { !$0.markers.isEmpty }
+                    })
+                WorkbenchToolbarButton("经典打轴", icon: "cursorarrow.click.2", selected: classic) {
                     settings.set("TimelineClassicTimingEnabled", .bool(!classic))
                     classicStart = nil
                 }
-                button("事件后续处理器", icon: "clock.arrow.circlepath", enabled: content.tracks.contains { !$0.clips.isEmpty }) {
-                    showPostProcessor = true
-                }
+                WorkbenchToolbarButton("事件后续处理器", icon: "clock.arrow.circlepath") { showPostProcessor = true }
+                    .disabled(!content.tracks.contains { !$0.clips.isEmpty })
             }
             .padding(axis == .vertical ? .vertical : .horizontal, 3)
         }
@@ -195,27 +205,6 @@ struct TimelinePanel: View {
         .frame(width: axis == .vertical ? 38 : nil, height: axis == .horizontal ? 38 : nil)
         .background(WorkbenchTheme.inset)
         .accessibilityLabel("时间线工具栏")
-    }
-
-    private func button(_ label: LocalizedStringKey, icon: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .medium))
-                .frame(width: 35, height: 35)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
-        .accessibilityLabel(label)
-        .disabled(!enabled)
-        .modifier(ToolbarToolTipSource(label: label, tracksTouch: false))
-    }
-
-    private func toggle(_ label: LocalizedStringKey, icon: String, active: Bool, enabled: Bool = true, action: @escaping () -> Void) -> some View {
-        button(label, icon: icon, enabled: enabled, action: action)
-            .foregroundStyle(active ? WorkbenchTheme.accent : .secondary)
-            .background(active ? WorkbenchTheme.accent.opacity(0.10) : .clear, in: .rect(cornerRadius: 6))
-            .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func toggleCollapsed(_ id: String) {

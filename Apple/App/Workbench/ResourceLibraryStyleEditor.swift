@@ -47,6 +47,7 @@ struct ResourceLibraryStyleEditor: View {
                 }
             }
         }
+        .modifier(ToolbarToolTipOverlay())
         .confirmationDialog("移除个人样式？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除样式", role: .destructive) { if let preset { delete(preset.id) } }
             Button("取消", role: .cancel) {}

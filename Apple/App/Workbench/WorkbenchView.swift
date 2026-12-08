@@ -70,6 +70,7 @@ struct WorkbenchView: View {
         }
         .ignoresSafeArea(keyboardPresentation.isConnected ? .keyboard : [], edges: .bottom)
         .background(WorkbenchTheme.canvas)
+        .modifier(ToolbarToolTipOverlay())
     }
 
     var body: some View {

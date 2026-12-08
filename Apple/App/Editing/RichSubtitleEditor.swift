@@ -25,6 +25,7 @@ struct RichSubtitleEditor: View {
                         }
                 }
             }
+            .modifier(ToolbarToolTipOverlay())
         }
         .onChange(of: session.cue?.id) {
             expanded = false
@@ -140,12 +141,12 @@ private struct RichSubtitleEditorSurface: View {
                 if state == .normal {
                     emphasisTools
                     Divider().frame(height: 18)
-                    fontButton
-                    sizeMenu
+                    fontButton.modifier(ToolbarToolTipSource(label: "字体"))
+                    sizeMenu.modifier(ToolbarToolTipSource(label: "字号"))
                     Divider().frame(height: 18)
                 }
-                propertiesButton
-                clearButton.labelStyle(.iconOnly)
+                propertiesButton.modifier(ToolbarToolTipSource(label: "文字格式"))
+                WorkbenchToolbarButton("清除格式", icon: "eraser") { apply(nil) }
             }
             .fixedSize(horizontal: true, vertical: false)
             HStack(spacing: 4) {
@@ -159,11 +160,16 @@ private struct RichSubtitleEditorSurface: View {
                     propertiesButton
                     clearButton
                 } label: {
+                    let design = WorkbenchDesign.shared
+                    let size = design.metric("toolbarButtonSize")
                     Label("更多格式", systemImage: "ellipsis.circle")
                         .labelStyle(.iconOnly)
-                        .frame(width: 34, height: 40)
+                        .font(.system(size: design.metric("toolbarButtonIconSize"), weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: size, height: size)
                 }
                 .accessibilityIdentifier("subtitles.rich.more")
+                .modifier(ToolbarToolTipSource(label: "更多格式"))
             }
         }
         .font(.subheadline)
@@ -171,30 +177,23 @@ private struct RichSubtitleEditorSurface: View {
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 
-    @ViewBuilder
     private var emphasisTools: some View {
-        emphasisButton("粗体", icon: "bold", field: \.bold)
-        emphasisButton("斜体", icon: "italic", field: \.italic)
-        emphasisButton("下划线", icon: "underline", field: \.underline)
-        emphasisButton("删除线", icon: "strikethrough", field: \.strikethrough)
+        HStack(spacing: WorkbenchDesign.shared.metric("toolbarButtonSpacing")) {
+            emphasisButton("粗体", icon: "bold", field: \.bold)
+            emphasisButton("斜体", icon: "italic", field: \.italic)
+            emphasisButton("下划线", icon: "underline", field: \.underline)
+            emphasisButton("删除线", icon: "strikethrough", field: \.strikethrough)
+        }
     }
 
     private func emphasisButton(_ title: LocalizedStringKey, icon: String,
                                 field: WritableKeyPath<SubtitleAppearance, Bool?>) -> some View {
         let active = formatting[keyPath: field] == true
-        return Button {
+        return WorkbenchToolbarButton(title, icon: icon, selected: active && selection.length > 0) {
             var change = SubtitleAppearance()
             change[keyPath: field] = !active
             apply(change)
-        } label: {
-            Image(systemName: icon)
-                .frame(width: 34, height: 40)
-                .background(active && selection.length > 0 ? WorkbenchTheme.accent.opacity(0.16) : .clear,
-                            in: .rect(cornerRadius: 5))
-                .contentShape(Rectangle())
         }
-        .accessibilityLabel(Text(title))
-        .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier("subtitles.rich.\(icon)")
     }
 

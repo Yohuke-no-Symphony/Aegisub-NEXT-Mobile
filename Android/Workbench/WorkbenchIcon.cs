@@ -25,6 +25,12 @@ internal sealed class WorkbenchIcon(Context context, string name, Color color, i
         }
     }
 
+    internal void SetColor(Color value)
+    {
+        paint.Color = value;
+        Invalidate();
+    }
+
     protected override void OnDraw(Canvas canvas)
     {
         base.OnDraw(canvas);
@@ -237,6 +243,23 @@ internal sealed class WorkbenchIcon(Context context, string name, Color color, i
                 Line(canvas, 12, 4, 12, 20);
                 Line(canvas, 8, 20, 16, 20);
                 break;
+            case "bold":
+                DrawLetter(canvas, "B", TypefaceStyle.Bold);
+                break;
+            case "italic":
+                DrawLetter(canvas, "I", TypefaceStyle.Italic);
+                break;
+            case "underline":
+                DrawLetter(canvas, "U", TypefaceStyle.Normal, PaintFlags.UnderlineText);
+                break;
+            case "strikethrough":
+                DrawLetter(canvas, "S", TypefaceStyle.Normal, PaintFlags.StrikeThruText);
+                break;
+            case "eraser":
+                Shape(canvas, false, 3, 14, 13, 4, 21, 12, 13, 20, 9, 20, 3, 14);
+                Line(canvas, 8, 9, 16, 17);
+                Line(canvas, 13, 20, 21, 20);
+                break;
             case "textSelection":
                 Shape(canvas, false, 3, 8, 3, 4, 7, 4);
                 Shape(canvas, false, 17, 4, 21, 4, 21, 8);
@@ -328,6 +351,18 @@ internal sealed class WorkbenchIcon(Context context, string name, Color color, i
                 break;
         }
         canvas.Restore();
+    }
+
+    private void DrawLetter(Canvas canvas, string letter, TypefaceStyle style, PaintFlags decoration = 0)
+    {
+        paint.SetStyle(Paint.Style.Fill);
+        paint.SetTypeface(Typeface.Create(Typeface.Default, style));
+        paint.TextAlign = Paint.Align.Center;
+        paint.TextSize = 22;
+        var originalFlags = paint.Flags;
+        paint.Flags |= decoration;
+        canvas.DrawText(letter, 12, 12 - (paint.Ascent() + paint.Descent()) / 2, paint);
+        paint.Flags = originalFlags;
     }
 
     private void Line(Canvas canvas, float x1, float y1, float x2, float y2)

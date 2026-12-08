@@ -25,10 +25,10 @@ internal sealed class SubtitleStyleFields(WorkbenchUi ui, JsonNode? style, JsonO
         family.AddView(ui.Button("搜索字体", () => CurrentStyleEditor.PickFont(ui, font.Text, name => font.Text = name, libraryFonts), symbol: "⌕"));
         fields.AddView(family);
         var traits = ui.Stack(true);
-        Trait(traits, "粗体", "bold", "B");
-        Trait(traits, "斜体", "italic", "I");
-        Trait(traits, "下划线", "underline", "U");
-        Trait(traits, "删除线", "strikethrough", "S");
+        Trait(traits, "粗体", "bold");
+        Trait(traits, "斜体", "italic");
+        Trait(traits, "下划线", "underline");
+        Trait(traits, "删除线", "strikethrough");
         fields.AddView(traits);
         NumberGrid(fields, [("字号", "fontSize", 64, .01, 4096), ("字距", "letterSpacing", 0, -4096, 4096)]);
 
@@ -119,19 +119,24 @@ internal sealed class SubtitleStyleFields(WorkbenchUi ui, JsonNode? style, JsonO
         target.AddView(grid, -1, -2);
     }
 
-    private void Trait(LinearLayout parent, string title, string key, string label)
+    private void Trait(LinearLayout parent, string title, string key)
     {
-        var button = new ToggleButton(ui.Activity) { TextOn = label, TextOff = label, ContentDescription = ui.L(title) };
         var initial = style.Flag(key);
         original[key] = initial;
-        button.Checked = draft.Flag(key, initial);
-        button.SetTextColor(ui.Foreground);
-        button.CheckedChange += (_, e) =>
+        var button = new WorkbenchToolbarButton(ui, title, key) { Checkable = true };
+        button.SetState(draft.Flag(key, initial));
+        button.Click += (_, _) =>
         {
-            draft[key] = e.IsChecked;
+            var selected = !button.Selected;
+            button.SetState(selected);
+            draft[key] = selected;
             Changed?.Invoke();
         };
-        parent.AddView(button, ui.Unit(42), ui.Unit(36));
+        var size = WorkbenchToolbarButton.Size(ui);
+        parent.AddView(button, new LinearLayout.LayoutParams(size, size)
+        {
+            MarginStart = parent.ChildCount == 0 ? 0 : WorkbenchToolbarButton.Spacing(ui)
+        });
     }
 
     private void ColorField(LinearLayout parent, string label, string key, string fallback)

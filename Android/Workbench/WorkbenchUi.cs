@@ -195,6 +195,14 @@ internal sealed class WorkbenchUi
         return button;
     }
 
+    internal WorkbenchToolbarButton ToolbarButton(string title, string icon, Action action, bool selected = false, bool enabled = true)
+    {
+        var button = new WorkbenchToolbarButton(this, title, icon);
+        button.Click += (_, _) => Run(action);
+        button.SetState(selected, enabled);
+        return button;
+    }
+
     internal View Separator(Color? tint = null)
     {
         var separator = new View(Activity);

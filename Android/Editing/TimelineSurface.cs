@@ -713,12 +713,13 @@ internal sealed partial class TimelineSurface : View
         row.SetBackgroundColor(Ui.Inset);
         row.AddView(Ui.Icon("timeline", Ui.Foreground, 19), Ui.Unit(21), -1);
         row.AddView(Ui.Label(Ui.L("时间线"), 15, true), WorkbenchUi.Grow(true));
-        row.AddView(Ui.IconButton("缩小时间线", "minus", () => ZoomTo(zoom / 1.4), Ui.Foreground), Ui.Unit(38), -1);
+        var buttonSize = WorkbenchToolbarButton.Size(Ui);
+        row.AddView(Ui.ToolbarButton("缩小时间线", "minus", () => ZoomTo(zoom / 1.4)), buttonSize, buttonSize);
         scaleLabel = Ui.Label("", 12);
         scaleLabel.SetTypeface(Typeface.Monospace, TypefaceStyle.Normal);
         scaleLabel.SetTextColor(Ui.Secondary);
         row.AddView(scaleLabel, -2, -1);
-        row.AddView(Ui.IconButton("放大时间线", "plus", () => ZoomTo(zoom * 1.4), Ui.Foreground), Ui.Unit(38), -1);
+        row.AddView(Ui.ToolbarButton("放大时间线", "plus", () => ZoomTo(zoom * 1.4)), buttonSize, buttonSize);
         UpdateScaleLabel();
         return row;
     }
@@ -747,19 +748,22 @@ internal sealed partial class TimelineSurface : View
     internal View Tools(bool vertical = false)
     {
         var row = Ui.Stack(!vertical);
+        row.SetGravity(vertical ? GravityFlags.CenterHorizontal : GravityFlags.CenterVertical);
         row.SetBackgroundColor(Ui.Inset);
-        row.SetPadding(vertical ? 0 : Ui.Unit(3), vertical ? Ui.Unit(3) : 0, vertical ? 0 : Ui.Unit(3), 0);
+        var padding = Ui.Unit(3);
+        row.SetPadding(vertical ? 0 : padding, vertical ? padding : 0, vertical ? 0 : padding, vertical ? padding : 0);
+        var buttonSize = WorkbenchToolbarButton.Size(Ui);
+        var spacing = WorkbenchToolbarButton.Spacing(Ui);
         void Add(string title, Action action, string symbol, bool selected = false, bool enabled = true)
         {
-            var item = Ui.IconButton(title, symbol, action, selected ? Ui.Accent : Ui.Secondary);
-            item.Enabled = enabled;
-            item.Alpha = enabled ? 1 : .45f;
-            item.Selected = selected;
-            if (selected)
+            var item = Ui.ToolbarButton(title, symbol, action, selected, enabled);
+            var layout = new LinearLayout.LayoutParams(buttonSize, buttonSize);
+            if (row.ChildCount > 0)
             {
-                item.Background = Ui.Background(WorkbenchUi.WithOpacity(Ui.Accent, .10f), 6);
+                layout.TopMargin = vertical ? spacing : 0;
+                layout.MarginStart = vertical ? 0 : spacing;
             }
-            row.AddView(item, Ui.Unit(35), Ui.Unit(35));
+            row.AddView(item, layout);
         }
         void Toggle(string title, string key, bool initial, string symbol)
         {
@@ -773,7 +777,7 @@ internal sealed partial class TimelineSurface : View
                 Invalidate();
             }, symbol, Show(key, initial));
         }
-        Add("删除片段", () => screen.EditingShortcut(16), "close", enabled: screen.Selection.Count > 0);
+        Add("删除片段", () => screen.EditingShortcut(16), "trash", enabled: screen.Selection.Count > 0);
         Toggle("片段边界吸附", "TimelineSnapEnabled", true, "snap");
         Toggle("按最小刻度步进", "TimelineStepEnabled", false, "ruler");
         Add("音频能量边界吸附", () =>

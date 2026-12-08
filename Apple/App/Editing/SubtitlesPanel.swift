@@ -72,7 +72,6 @@ struct SubtitlesPanel: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .modifier(ToolbarToolTipOverlay(placement: .below))
         .onGeometryChange(for: Bool.self) { $0.size.width >= 500 } action: { wideRows = $0 }
         .accessibilityIdentifier("workbench.subtitles")
         .background {
@@ -139,6 +138,7 @@ struct SubtitlesPanel: View {
                         }
                 }
             }
+            .modifier(ToolbarToolTipOverlay())
         }
     }
 

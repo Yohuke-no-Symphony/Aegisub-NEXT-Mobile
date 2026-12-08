@@ -165,30 +165,30 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
     {
         var row = Ui.Stack(true);
         row.SetGravity(GravityFlags.CenterVertical);
-        var sizes = Ui.Button("字号", PickSize);
+        var buttonSize = WorkbenchToolbarButton.Size(Ui);
+        var spacing = WorkbenchToolbarButton.Spacing(Ui);
+        var sizes = ToolbarToolTip.Attach(Ui, Ui.Button("字号", PickSize));
         sizes.Id = Resource.Id.subtitle_rich_font_size;
-        var font = Ui.Button("字体", PickFont);
+        var font = ToolbarToolTip.Attach(Ui, Ui.Button("字体", PickFont));
         font.Id = Resource.Id.subtitle_rich_font;
         font.SetSingleLine(true);
         font.Ellipsize = TextUtils.TruncateAt.End;
         font.SetMaxWidth(Ui.Unit(135));
-        var properties = Ui.Button("文字格式", FormatSelection);
+        var properties = ToolbarToolTip.Attach(Ui, Ui.Button("文字格式", FormatSelection));
         properties.Id = Resource.Id.subtitle_rich_properties;
-        var clear = Ui.Button("清除格式", () => Span(null), symbol: "⌫");
-        var traits = new Dictionary<string, TextView>(StringComparer.Ordinal);
-        AddTrait("粗体", "bold", "B", TypefaceStyle.Bold, Resource.Id.subtitle_rich_bold);
-        AddTrait("斜体", "italic", "I", TypefaceStyle.Italic, Resource.Id.subtitle_rich_italic);
-        AddTrait("下划线", "underline", "U", TypefaceStyle.Normal, Resource.Id.subtitle_rich_underline);
-        traits["underline"].PaintFlags |= PaintFlags.UnderlineText;
-        AddTrait("删除线", "strikethrough", "S", TypefaceStyle.Normal, Resource.Id.subtitle_rich_strikethrough);
-        traits["strikethrough"].PaintFlags |= PaintFlags.StrikeThruText;
+        var clear = Ui.ToolbarButton("清除格式", "eraser", () => Span(null));
+        var traits = new Dictionary<string, WorkbenchToolbarButton>(StringComparer.Ordinal);
+        AddTrait("粗体", "bold", Resource.Id.subtitle_rich_bold);
+        AddTrait("斜体", "italic", Resource.Id.subtitle_rich_italic);
+        AddTrait("下划线", "underline", Resource.Id.subtitle_rich_underline);
+        AddTrait("删除线", "strikethrough", Resource.Id.subtitle_rich_strikethrough);
         row.AddView(font);
         row.AddView(sizes);
         row.AddView(properties);
-        row.AddView(clear);
+        row.AddView(clear, buttonSize, buttonSize);
         row.AddView(new View(Ui.Activity), WorkbenchUi.Grow(true));
         var showInlineTools = false;
-        var more = Ui.Button("更多格式", () =>
+        var more = Ui.ToolbarButton("更多格式", "more", () =>
         {
             var options = new List<(string Label, Action? Select)>();
             var canFormat = visual != null || Range().Length > 0;
@@ -204,9 +204,9 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
             }
             options.Add(("动画", screen.InspectScene));
             EditingActionMenu.Show(Ui, "更多格式", options);
-        }, symbol: "⋯");
+        });
         more.Id = Resource.Id.subtitle_rich_more;
-        row.AddView(more);
+        row.AddView(more, buttonSize, buttonSize);
         refreshFormatControls = Refresh;
         row.LayoutChange += (_, e) =>
         {
@@ -217,13 +217,12 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         };
         return row;
 
-        void AddTrait(string title, string key, string symbol, TypefaceStyle typeface, int id)
+        void AddTrait(string title, string key, int id)
         {
-            var button = Ui.Button(title, () => Span(new() { [key] = !SelectedStyle().Flag(key) }), symbol: symbol);
+            var button = Ui.ToolbarButton(title, key, () => Span(new() { [key] = !SelectedStyle().Flag(key) }));
             button.Id = id;
-            button.SetTypeface(Typeface.Default, typeface);
             traits.Add(key, button);
-            row.AddView(button, Ui.Unit(38), Ui.Unit(40));
+            row.AddView(button, new LinearLayout.LayoutParams(buttonSize, buttonSize) { MarginEnd = spacing });
         }
 
         void Refresh()
@@ -234,27 +233,25 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
             foreach (var (key, button) in traits)
             {
                 button.Visibility = normal ? ViewStates.Visible : ViewStates.Gone;
-                button.Enabled = hasSelection;
-                button.Selected = hasSelection && style.Flag(key);
-                button.SetTextColor(button.Selected ? Ui.Accent : Ui.Foreground);
-                button.Background = button.Selected ? Ui.Background(WorkbenchUi.WithOpacity(Ui.Accent, .16f), 5) : null;
-                button.Alpha = hasSelection ? 1f : .45f;
+                button.SetState(hasSelection && style.Flag(key), hasSelection);
             }
             font.Text = style.Text("fontFamily", Ui.L("字体"));
             var size = style["fontSize"];
             sizes.Text = size != null ? Ui.L("字号") + " " + size.Seconds().ToString("G", CultureInfo.CurrentCulture) : Ui.L("字号");
-            var inlineWidth = ButtonWidth(properties) + Ui.Unit(76);
+            var inlineWidth = ButtonWidth(properties) + buttonSize * 2;
             if (normal)
             {
-                inlineWidth += traits.Count * Ui.Unit(38) + Math.Min(ButtonWidth(font), Ui.Unit(135)) + ButtonWidth(sizes);
+                inlineWidth += traits.Count * (buttonSize + spacing) + Math.Min(ButtonWidth(font), Ui.Unit(135)) + ButtonWidth(sizes);
             }
             showInlineTools = row.Width >= inlineWidth;
             font.Visibility = sizes.Visibility = normal && showInlineTools ? ViewStates.Visible : ViewStates.Gone;
             properties.Visibility = clear.Visibility = showInlineTools ? ViewStates.Visible : ViewStates.Gone;
-            foreach (var button in new[] { font, sizes, properties, clear })
+            var canFormat = hasSelection || !normal;
+            clear.SetState(false, canFormat);
+            foreach (var button in new[] { font, sizes, properties })
             {
-                button.Enabled = hasSelection || !normal;
-                button.Alpha = button.Enabled ? 1f : .45f;
+                button.Enabled = canFormat;
+                button.Alpha = canFormat ? 1f : WorkbenchDesign.Metric("toolbarButtonDisabledOpacity");
             }
         }
 
