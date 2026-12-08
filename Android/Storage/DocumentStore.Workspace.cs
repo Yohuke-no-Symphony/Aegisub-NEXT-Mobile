@@ -84,15 +84,7 @@ internal sealed partial class DocumentStore
     {
         using var input = resolver.OpenInputStream(file) ?? throw new IOException("无法读取工程状态。");
         using var buffer = new MemoryStream();
-        var chunk = new byte[8 * 1024];
-        while (input.Read(chunk, 0, chunk.Length) is var count && count > 0)
-        {
-            if (buffer.Length + count > ProjectWorkspaceStateStore.MAXIMUM_FILE_BYTES)
-            {
-                throw new InvalidDataException("工程状态文件过大。");
-            }
-            buffer.Write(chunk, 0, count);
-        }
+        input.CopyTo(buffer);
         return buffer.ToArray();
     }
 

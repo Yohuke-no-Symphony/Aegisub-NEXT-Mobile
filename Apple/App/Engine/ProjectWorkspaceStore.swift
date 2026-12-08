@@ -132,8 +132,6 @@ actor ProjectWorkspaceStore {
 
     private func dataIfPresent(_ file: URL) throws -> Data? {
         do {
-            let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            guard size <= 16 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
             return try Data(contentsOf: file)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             return nil

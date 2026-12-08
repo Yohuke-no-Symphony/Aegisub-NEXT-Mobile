@@ -63,8 +63,9 @@ internal sealed class AndroidProjectWorkspaceStore(DocumentStore documents, stri
                     WriteLocal(state, []);
                 }
             }
-            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or Java.IO.IOException
-                or Java.Lang.SecurityException or Java.Lang.IllegalArgumentException or Java.Lang.UnsupportedOperationException)
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+                or JsonException or ArgumentException or Java.IO.IOException or Java.Lang.SecurityException
+                or Java.Lang.IllegalArgumentException or Java.Lang.UnsupportedOperationException)
             {
                 if (local is null && pending.Count == 0)
                 {
@@ -102,8 +103,7 @@ internal sealed class AndroidProjectWorkspaceStore(DocumentStore documents, stri
         }
         try
         {
-            if (new FileInfo(mirrorPath).Length > ProjectWorkspaceStateStore.MAXIMUM_FILE_BYTES + 8_192 ||
-                JsonNode.Parse(File.ReadAllBytes(mirrorPath)) is not JsonObject mirror ||
+            if (JsonNode.Parse(File.ReadAllBytes(mirrorPath)) is not JsonObject mirror ||
                 mirror["content"] is not JsonObject sidecar)
             {
                 throw new InvalidDataException("工程状态副本格式无效。");
@@ -114,7 +114,8 @@ internal sealed class AndroidProjectWorkspaceStore(DocumentStore documents, stri
                 .OfType<string>().Intersect(Fields.Append("collapsedTrackIds"), StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
             return (state, pending ?? new(StringComparer.Ordinal));
         }
-        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+            or JsonException or InvalidOperationException or ArgumentException)
         {
             global::Android.Util.Log.Warn("AegiNextWorkspace", error.Message);
             return (null, new(StringComparer.Ordinal));

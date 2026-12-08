@@ -39,10 +39,10 @@ index 00000000..d70944b6
 +}
 diff --git a/src/AegiNext.Application/Workspace/ProjectWorkspaceStateStore.cs b/src/AegiNext.Application/Workspace/ProjectWorkspaceStateStore.cs
 new file mode 100644
-index 00000000..e11befce
+index 00000000..b67d348d
 --- /dev/null
 +++ b/src/AegiNext.Application/Workspace/ProjectWorkspaceStateStore.cs
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,231 @@
 +using System.Text.Json;
 +using System.Text.Json.Nodes;
 +
@@ -53,7 +53,6 @@ index 00000000..e11befce
 +{
 +    public const string DIRECTORY_NAME = ".aegn";
 +    public const string FILE_NAME = "config.user.json";
-+    public const int MAXIMUM_FILE_BYTES = WorkspaceStateFile.MAXIMUM_BYTES;
 +    private readonly string path;
 +    private readonly string fileName;
 +    private readonly Guid projectId;
@@ -61,8 +60,6 @@ index 00000000..e11befce
 +    private static readonly WorkspaceStateJsonContext context = new(new JsonSerializerOptions
 +    {
 +        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-+        MaxDepth = 32,
-+        AllowDuplicateProperties = false,
 +        Converters = { new MediaTimeJsonConverter() }
 +    });
 +
@@ -174,13 +171,12 @@ index 00000000..e11befce
 +
 +    private static JsonObject Decode(ReadOnlySpan<byte> bytes)
 +    {
-+        WorkspaceStateFile.ValidateSize(bytes.Length);
 +        if (bytes.IsEmpty)
 +        {
 +            return new() { ["version"] = 1, ["projects"] = new JsonObject() };
 +        }
 +
-+        using var document = JsonDocument.Parse(bytes.ToArray(), WorkspaceStateFile.DocumentOptions);
++        using var document = JsonDocument.Parse(bytes.ToArray());
 +        if (document.RootElement.ValueKind != JsonValueKind.Object ||
 +            !document.RootElement.TryGetProperty("version", out var version) ||
 +            version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number != 1 ||
@@ -189,7 +185,7 @@ index 00000000..e11befce
 +            throw new InvalidDataException("Unsupported project workspace state.");
 +        }
 +
-+        return JsonNode.Parse(bytes, documentOptions: WorkspaceStateFile.DocumentOptions)!.AsObject();
++        return JsonNode.Parse(bytes)!.AsObject();
 +    }
 +
 +    private static JsonObject? MatchingEntry(JsonObject root, string fileName, Guid projectId) =>
@@ -264,9 +260,7 @@ index 00000000..e11befce
 +            root.WriteTo(writer);
 +        }
 +
-+        var bytes = buffer.ToArray();
-+        WorkspaceStateFile.ValidateSize(bytes.Length);
-+        return bytes;
++        return buffer.ToArray();
 +    }
 +
 +    private static void ValidateIdentity(string fileName, Guid projectId, string platform)
@@ -282,22 +276,14 @@ index 00000000..e11befce
 +}
 diff --git a/src/AegiNext.Application/Workspace/WorkspaceStateFile.cs b/src/AegiNext.Application/Workspace/WorkspaceStateFile.cs
 new file mode 100644
-index 00000000..1db083db
+index 00000000..99e60587
 --- /dev/null
 +++ b/src/AegiNext.Application/Workspace/WorkspaceStateFile.cs
-@@ -0,0 +1,86 @@
-+using System.Text.Json;
-+
+@@ -0,0 +1,68 @@
 +namespace AegiNext.Application.Workspace;
 +
 +internal static class WorkspaceStateFile
 +{
-+    internal const int MAXIMUM_BYTES = 32 * 1024 * 1024;
-+    internal static JsonDocumentOptions DocumentOptions { get; } = new()
-+    {
-+        MaxDepth = 32,
-+        AllowDuplicateProperties = false
-+    };
 +    private static readonly SemaphoreSlim[] gates =
 +        Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 +
@@ -308,15 +294,14 @@ index 00000000..1db083db
 +        {
 +            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
 +                FileShare.Read | FileShare.Delete, 4096, FileOptions.Asynchronous);
-+            ValidateSize(stream.Length);
-+            var bytes = new byte[(int)stream.Length];
-+            await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
-+            if (bytes.Length == 0)
++            using var buffer = new MemoryStream();
++            await stream.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
++            if (buffer.Length == 0)
 +            {
 +                throw new InvalidDataException("Empty workspace state file.");
 +            }
 +
-+            return bytes;
++            return buffer.ToArray();
 +        }
 +        catch (FileNotFoundException)
 +        {
@@ -344,7 +329,6 @@ index 00000000..1db083db
 +                return;
 +            }
 +
-+            ValidateSize(desired.Length);
 +            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 +            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
 +            try
@@ -361,14 +345,6 @@ index 00000000..1db083db
 +        finally
 +        {
 +            gate.Release();
-+        }
-+    }
-+
-+    internal static void ValidateSize(long bytes)
-+    {
-+        if (bytes > MAXIMUM_BYTES)
-+        {
-+            throw new InvalidDataException("Workspace state exceeds its size limit.");
 +        }
 +    }
 +}
@@ -388,10 +364,10 @@ index 00000000..902f4010
 +internal sealed partial class WorkspaceStateJsonContext : JsonSerializerContext;
 diff --git a/src/AegiNext.Application/Workspace/WorkspaceStateStore.cs b/src/AegiNext.Application/Workspace/WorkspaceStateStore.cs
 new file mode 100644
-index 00000000..00b808b1
+index 00000000..02a3d5a7
 --- /dev/null
 +++ b/src/AegiNext.Application/Workspace/WorkspaceStateStore.cs
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,78 @@
 +using System.Text.Json;
 +using System.Text.Json.Serialization.Metadata;
 +
@@ -409,9 +385,7 @@ index 00000000..00b808b1
 +        this.typeInfo = typeInfo ?? (JsonTypeInfo<T>)new JsonSerializerOptions
 +        {
 +            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-+            TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
-+            AllowDuplicateProperties = false,
-+            MaxDepth = 32
++            TypeInfoResolver = new DefaultJsonTypeInfoResolver()
 +        }.GetTypeInfo(typeof(T));
 +    }
 +
@@ -460,7 +434,7 @@ index 00000000..00b808b1
 +            return null;
 +        }
 +
-+        using var document = JsonDocument.Parse(bytes, WorkspaceStateFile.DocumentOptions);
++        using var document = JsonDocument.Parse(bytes);
 +        if (document.RootElement.ValueKind != JsonValueKind.Object ||
 +            !document.RootElement.TryGetProperty("version", out var version) ||
 +            version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) ||
