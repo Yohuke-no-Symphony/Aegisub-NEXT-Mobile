@@ -2,7 +2,7 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
   <background>
     <shape>
-      <gradient android:angle="270" android:startColor="#91AED0" android:endColor="#5D80AF" />
+      <solid android:color="#18191E" />
     </shape>
   </background>
   <foreground android:drawable="@drawable/aeginext_launcher_foreground" />
