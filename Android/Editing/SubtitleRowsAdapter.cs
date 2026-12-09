@@ -311,7 +311,7 @@ internal sealed class SubtitleRowsAdapter(WorkbenchUi ui, JsonObject[] cues, Fun
 
     private void AddTiming(LinearLayout metadata, JsonObject cue, string key, string title)
     {
-        var time = EditingTimestamp.From(cue[key]).Display();
+        var time = EditingTimestamp.From(cue[key]).DisplayRounded();
         var field = new EditText(ui.Activity)
         {
             Id = key == "start" ? Resource.Id.subtitles_start : Resource.Id.subtitles_end,
@@ -387,6 +387,8 @@ internal sealed class SubtitleRowsAdapter(WorkbenchUi ui, JsonObject[] cues, Fun
                 }
             }
         };
-        metadata.AddView(field, ui.Unit(74), -1);
+        var textWidth = (int)Math.Ceiling(field.Paint!.MeasureText(time));
+        var fieldWidth = Math.Max(ui.Unit(74), textWidth + field.PaddingLeft + field.PaddingRight);
+        metadata.AddView(field, fieldWidth, -1);
     }
 }
