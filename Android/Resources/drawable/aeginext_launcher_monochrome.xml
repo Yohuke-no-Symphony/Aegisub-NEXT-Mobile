@@ -4,8 +4,8 @@
     android:height="108dp"
     android:viewportWidth="432"
     android:viewportHeight="432">
-  <group android:translateX="100" android:translateY="100"
-      android:scaleX="0.185008" android:scaleY="0.185008">
+  <group android:translateX="98" android:translateY="92"
+      android:scaleX="0.204147" android:scaleY="0.204147">
     <path
         android:name="mascot"
         android:fillColor="#FFFFFF"
