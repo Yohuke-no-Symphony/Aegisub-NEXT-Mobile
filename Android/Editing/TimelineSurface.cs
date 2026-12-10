@@ -820,13 +820,13 @@ internal sealed partial class TimelineSurface : View
                 Invalidate();
             }, symbol, Show(key, initial));
         }
-        Add("删除片段", () => screen.EditingShortcut(16), "trash", enabled: screen.Selection.Count > 0);
+        Add("删除片段", () => screen.EditingShortcut(16), "timelineTrash", enabled: screen.Selection.Count > 0);
         Toggle("片段边界吸附", "TimelineSnapEnabled", true, "snap");
         Toggle("按最小刻度步进", "TimelineStepEnabled", false, "ruler");
         Add("音频能量边界吸附", () =>
         {
             Host.Perform("setSetting", new() { ["key"] = "TimelineAudioSnapEnabled", ["value"] = !AudioSnap });
-        }, "energy", AudioSnap, Host.State.Flag("canAuditionSubtitle"));
+        }, "waveform.path", AudioSnap, Host.State.Flag("canAuditionSubtitle"));
         var koumori = Host.Settings.At("Koumori.SnapEnabled")?.GetValue<bool>() == true;
         Add("Koumori 智能吸附", () =>
         {
@@ -839,16 +839,16 @@ internal sealed partial class TimelineSurface : View
             {
                 Host.Perform("analyzeTiming");
             }
-        }, "effects", koumori, Host.State.Flag("canAuditionSubtitle"));
-        Toggle("显示语谱能量图", "TimelineSpectrumVisible", false, "spectrum");
-        Toggle("显示波形", "TimelineWaveformVisible", true, "waveform");
+        }, "wand.and.stars", koumori, Host.State.Flag("canAuditionSubtitle"));
+        Toggle("显示语谱能量图", "TimelineSpectrumVisible", false, "chart.bar.xaxis");
+        Toggle("显示波形", "TimelineWaveformVisible", true, "waveformBars");
         Toggle("选中片段时自动定位", "TimelineAutoSeekEnabled", true, "scope");
         Add("时间线跟随播放", () =>
         {
             follow = !follow;
             Host.SetWorkspaceFollow(follow);
             screen.RequestRender();
-        }, "follow", follow);
+        }, "location.viewfinder", follow);
         Add("展开所有轨道动画", () =>
         {
             collapsed.Clear();
@@ -869,8 +869,8 @@ internal sealed partial class TimelineSurface : View
             classicStart = null;
             UpdateClassicHint();
             Host.Perform("setSetting", new() { ["key"] = "TimelineClassicTimingEnabled", ["value"] = !classic });
-        }, "clock", classic);
-        Add("事件后续处理器", () => screen.Settings.PostProcess(), "tasks", enabled: tracks.Any(track => track.Rows("clips").Any()));
+        }, "cursorarrow.click.2", classic);
+        Add("事件后续处理器", () => screen.Settings.PostProcess(), "clock.arrow.circlepath", enabled: tracks.Any(track => track.Rows("clips").Any()));
         var toolbar = vertical ? (View)Ui.Scroll(row) : Ui.Strip(row);
         toolbar.SetBackgroundColor(Ui.Inset);
         toolbar.ContentDescription = Ui.L("时间线工具栏");

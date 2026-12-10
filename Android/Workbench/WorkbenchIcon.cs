@@ -9,7 +9,6 @@ internal sealed class WorkbenchIcon(Context context, string name, Color color, i
     private readonly Paint paint = new(PaintFlags.AntiAlias)
     {
         Color = color,
-        StrokeWidth = 1.65f,
         StrokeCap = Paint.Cap.Round,
         StrokeJoin = Paint.Join.Round
     };
@@ -39,6 +38,7 @@ internal sealed class WorkbenchIcon(Context context, string name, Color color, i
         canvas.Translate((Width - side) * .5f, (Height - side) * .5f);
         canvas.Scale(side / 24f, side / 24f);
         paint.SetStyle(Paint.Style.Stroke);
+        paint.StrokeWidth = 1.65f;
         switch (symbol)
         {
             case "preview":
@@ -323,44 +323,117 @@ internal sealed class WorkbenchIcon(Context context, string name, Color color, i
                 Line(canvas, 7, 7, 17, 17);
                 Line(canvas, 17, 7, 7, 17);
                 break;
+            case "timelineTrash":
+                paint.StrokeWidth = 1.8f;
+                Line(canvas, 3, 6, 21, 6);
+                path.Reset();
+                path.MoveTo(8, 6);
+                path.LineTo(8, 4);
+                path.QuadTo(8, 2.5f, 9.5f, 2.5f);
+                path.LineTo(14.5f, 2.5f);
+                path.QuadTo(16, 2.5f, 16, 4);
+                path.LineTo(16, 6);
+                path.MoveTo(5, 6);
+                path.LineTo(6, 20);
+                path.QuadTo(6.1f, 21.5f, 7.5f, 21.5f);
+                path.LineTo(16.5f, 21.5f);
+                path.QuadTo(17.9f, 21.5f, 18, 20);
+                path.LineTo(19, 6);
+                canvas.DrawPath(path, paint);
+                Line(canvas, 8.75f, 9, 9.25f, 18.5f);
+                Line(canvas, 12, 9, 12, 18.5f);
+                Line(canvas, 15.25f, 9, 14.75f, 18.5f);
+                break;
             case "snap":
-                Shape(canvas, false, 3, 15, 8, 8, 8, 13, 15, 17, 15, 12, 21, 9);
+                paint.StrokeWidth = 1.9f;
+                canvas.DrawCircle(6.5f, 4.5f, 2.5f, paint);
+                canvas.DrawCircle(17.5f, 19.5f, 2.5f, paint);
+                path.Reset();
+                path.MoveTo(6.5f, 7);
+                path.CubicTo(6.5f, 14, 17.5f, 10, 17.5f, 17);
+                canvas.DrawPath(path, paint);
                 break;
             case "ruler":
-                Line(canvas, 5, 12, 20, 12);
-                Line(canvas, 19, 4, 19, 20);
-                Line(canvas, 9, 12, 9, 16);
+                paint.StrokeWidth = 1.8f;
+                Rectangle(canvas, 1.5f, 7.5f, 22.5f, 16.5f, 1.5f);
+                paint.StrokeWidth = 1.15f;
+                for (var index = 0; index < 9; index++)
+                {
+                    var x = 4 + index * 2;
+                    Line(canvas, x, 8, x, index % 2 == 0 ? 12.5f : 11);
+                }
+                break;
+            case "waveform.path":
+                paint.StrokeWidth = 1.75f;
+                Shape(canvas, false, 1, 12, 4, 12, 5.2f, 8.5f, 7, 17, 8.8f, 5,
+                    10.5f, 22, 12.3f, 2, 14.2f, 19, 16, 6, 17.8f, 16, 19.5f, 9, 20.8f, 12, 23, 12);
+                break;
+            case "wand.and.stars":
+                paint.StrokeWidth = 1.6f;
+                Line(canvas, 6.5f, 7, 20, 20.5f);
+                paint.StrokeWidth = 2.9f;
+                Line(canvas, 10, 10.5f, 20, 20.5f);
+                Sparkle(canvas, 16, 5, 3.8f);
+                Sparkle(canvas, 4.2f, 14.5f, 2.7f);
+                Sparkle(canvas, 8, 19, 2);
+                break;
+            case "chart.bar.xaxis":
+                paint.SetStyle(Paint.Style.Fill);
+                Rectangle(canvas, 2, 8.5f, 6.25f, 17.8f);
+                Rectangle(canvas, 7.25f, 3.5f, 11.5f, 17.8f);
+                Rectangle(canvas, 12.5f, 6, 16.75f, 17.8f);
+                Rectangle(canvas, 17.75f, 10.5f, 22, 17.8f);
+                paint.SetStyle(Paint.Style.Stroke);
+                paint.StrokeWidth = 1.8f;
+                Line(canvas, 1.5f, 21, 22.5f, 21);
+                break;
+            case "waveformBars":
+                paint.StrokeWidth = 1.9f;
+                Line(canvas, 3, 10.5f, 3, 13.5f);
+                Line(canvas, 6.6f, 6.5f, 6.6f, 17.5f);
+                Line(canvas, 10.2f, 2.5f, 10.2f, 21.5f);
+                Line(canvas, 13.8f, 7.5f, 13.8f, 16.5f);
+                Line(canvas, 17.4f, 4.5f, 17.4f, 19.5f);
+                Line(canvas, 21, 9, 21, 15);
                 break;
             case "waveform":
-            case "energy":
                 path.Reset();
                 path.MoveTo(3, 13);
                 path.CubicTo(5, 4, 7, 4, 9, 12);
                 path.CubicTo(11, 20, 13, 20, 15, 12);
                 path.CubicTo(17, 4, 19, 4, 21, 11);
                 canvas.DrawPath(path, paint);
-                if (symbol == "energy")
-                {
-                    Line(canvas, 4, 18, 20, 18);
-                }
-                break;
-            case "spectrum":
-                Rectangle(canvas, 4, 5, 20, 19);
-                Line(canvas, 8, 6, 8, 18);
-                Line(canvas, 12, 6, 12, 18);
-                Line(canvas, 16, 6, 16, 18);
                 break;
             case "scope":
-            case "follow":
-                canvas.DrawCircle(12, 12, 6, paint);
-                canvas.DrawCircle(12, 12, 2.5f, paint);
-                if (symbol == "scope")
-                {
-                    Line(canvas, 12, 2, 12, 7);
-                    Line(canvas, 12, 17, 12, 22);
-                    Line(canvas, 2, 12, 7, 12);
-                    Line(canvas, 17, 12, 22, 12);
-                }
+                paint.StrokeWidth = 1.8f;
+                canvas.DrawCircle(12, 12, 8.25f, paint);
+                Line(canvas, 12, 1, 12, 7.75f);
+                Line(canvas, 12, 16.25f, 12, 23);
+                Line(canvas, 1, 12, 7.75f, 12);
+                Line(canvas, 16.25f, 12, 23, 12);
+                break;
+            case "location.viewfinder":
+                paint.StrokeWidth = 1.9f;
+                path.Reset();
+                path.MoveTo(3, 8);
+                path.LineTo(3, 5.5f);
+                path.QuadTo(3, 3, 5.5f, 3);
+                path.LineTo(8, 3);
+                path.MoveTo(16, 3);
+                path.LineTo(18.5f, 3);
+                path.QuadTo(21, 3, 21, 5.5f);
+                path.LineTo(21, 8);
+                path.MoveTo(21, 16);
+                path.LineTo(21, 18.5f);
+                path.QuadTo(21, 21, 18.5f, 21);
+                path.LineTo(16, 21);
+                path.MoveTo(8, 21);
+                path.LineTo(5.5f, 21);
+                path.QuadTo(3, 21, 3, 18.5f);
+                path.LineTo(3, 16);
+                canvas.DrawPath(path, paint);
+                paint.StrokeWidth = 1.6f;
+                Shape(canvas, false, 7, 12.5f, 17, 8, 12.5f, 17.5f, 12, 13, 7, 12.5f);
                 break;
             case "expand":
             case "collapse":
@@ -369,9 +442,23 @@ internal sealed class WorkbenchIcon(Context context, string name, Color color, i
                 {
                     canvas.Rotate(180, 12, 12);
                 }
-                Shape(canvas, false, 7, 6, 12, 11, 17, 6);
-                Shape(canvas, false, 7, 13, 12, 18, 17, 13);
+                paint.StrokeWidth = 2.2f;
+                Shape(canvas, false, 4.5f, 4.5f, 12, 12, 19.5f, 4.5f);
+                Shape(canvas, false, 4.5f, 12.5f, 12, 20, 19.5f, 12.5f);
                 canvas.Restore();
+                break;
+            case "cursorarrow.click.2":
+                paint.StrokeWidth = 1.85f;
+                canvas.DrawArc(2, 2, 22, 22, 119, 241, false, paint);
+                canvas.DrawArc(6.1f, 6.1f, 17.9f, 17.9f, 124, 221, false, paint);
+                Shape(canvas, true, 12, 11, 19.5f, 17.8f, 15.8f, 17.9f, 17.6f, 22, 15.6f, 23,
+                    13.8f, 18.8f, 11.3f, 21.2f);
+                break;
+            case "clock.arrow.circlepath":
+                paint.StrokeWidth = 1.9f;
+                canvas.DrawArc(3, 2.5f, 22, 21.5f, 145, -317, false, paint);
+                Shape(canvas, false, 12.5f, 7.5f, 12.5f, 12, 15, 15.8f);
+                Shape(canvas, true, 0, 10, 6, 10, 3, 15);
                 break;
             case "clock":
                 canvas.DrawCircle(12, 12, 8, paint);
@@ -401,6 +488,13 @@ internal sealed class WorkbenchIcon(Context context, string name, Color color, i
     private void Rectangle(Canvas canvas, float left, float top, float right, float bottom, float radius = 1)
     {
         canvas.DrawRoundRect(left, top, right, bottom, radius, radius, paint);
+    }
+
+    private void Sparkle(Canvas canvas, float x, float y, float radius)
+    {
+        var inset = radius * .28f;
+        Shape(canvas, true, x, y - radius, x + inset, y - inset, x + radius, y, x + inset, y + inset,
+            x, y + radius, x - inset, y + inset, x - radius, y, x - inset, y - inset);
     }
 
     private void Shape(Canvas canvas, bool fill, params float[] points)
