@@ -57,7 +57,7 @@ struct VideoExportJob: Codable, Sendable {
     }
 
     func run(in directory: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
-        let access = try source.accessVerified()
+        let access = try source.accessVerified(stagingIn: directory)
         defer { access.close() }
         let core = try EngineSession()
         let project = try core.open(Data(contentsOf: Self.snapshotURL(in: directory), options: .mappedIfSafe))
@@ -69,8 +69,11 @@ struct VideoExportJob: Codable, Sendable {
         let compositor: SubtitleFrameCompositor
         if core.hasSharedRenderer {
             let projectPath = directory.path
-            compositor = SubtitleFrameCompositor(imageProvider: { time in
-                try core.render(seconds: time - offset, width: width, height: height, projectDirectory: projectPath)
+            compositor = SubtitleFrameCompositor(imageProvider: { time, frameSize in
+                let output = SDRVideoBurner.dimensions(frameSize, height: options.height)
+                let scale = min(1, output.width / Double(width), output.height / Double(height))
+                return try core.renderBurnInOverlay(seconds: time - offset, width: max(1, Int((Double(width) * scale).rounded())),
+                                                    height: max(1, Int((Double(height) * scale).rounded())), projectDirectory: projectPath)
             }, strictSharedRenderer: true)
         } else {
             await ProjectFontRegistry.register(project: Self.snapshotURL(in: directory), fonts: project.fontPaths ?? [], library: library)

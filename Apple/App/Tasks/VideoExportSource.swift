@@ -2,6 +2,8 @@ import CryptoKit
 import Foundation
 
 struct VideoExportSource: Codable, Sendable {
+    static let stagingPrefix = ".source-"
+
     let url: URL
     let bookmark: Data?
     let directoryBookmark: Data?
@@ -16,14 +18,25 @@ struct VideoExportSource: Codable, Sendable {
     struct Access {
         let url: URL
         private let scopes: [URL]
+        private let staging: URL?
 
-        init(url: URL, scopes: [URL]) {
+        init(url: URL, scopes: [URL], staging: URL? = nil) {
             self.url = url
             self.scopes = scopes
+            self.staging = staging
         }
 
         func close() {
             for scope in scopes.reversed() { scope.stopAccessingSecurityScopedResource() }
+            if let staging { try? FileManager.default.removeItem(at: staging) }
+        }
+    }
+
+    private struct StagingFailure: LocalizedError {
+        let error: Error
+
+        var errorDescription: String? {
+            String(localized: "无法创建压制使用的临时素材副本。\(error.localizedDescription)")
         }
     }
 
@@ -47,25 +60,24 @@ struct VideoExportSource: Codable, Sendable {
             (try? candidate.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true ? candidate : nil
         }
         let relativePath = directory.flatMap { relativePath(of: url, in: $0) }
-        return Self(url: url, bookmark: try? url.bookmarkData(),
-                    directoryBookmark: relativePath == nil ? nil : directory.flatMap { try? $0.bookmarkData() },
-                    relativePath: relativePath, fingerprint: try fingerprint(of: url))
-    }
-
-    func replacingURL(_ candidate: URL) throws -> Self {
-        let replacement: Self
         do {
-            replacement = try Self.capture(url: candidate, projectAccess: nil)
+            return Self(url: url, bookmark: try? url.bookmarkData(),
+                        directoryBookmark: relativePath == nil ? nil : directory.flatMap { try? $0.bookmarkData() },
+                        relativePath: relativePath, fingerprint: try fingerprint(of: url))
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             throw Failure.unavailable
         }
+    }
+
+    func replacingURL(_ candidate: URL) throws -> Self {
+        let replacement = try Self.capture(url: candidate, projectAccess: nil)
         guard replacement.fingerprint == fingerprint else { throw Failure.changed }
         return replacement
     }
 
-    func accessVerified() throws -> Access {
+    func accessVerified(stagingIn jobDirectory: URL) throws -> Access {
         let directory = Self.resolve(directoryBookmark)
         let parentScope = directory.flatMap { $0.startAccessingSecurityScopedResource() ? $0 : nil }
         var retained = false
@@ -82,26 +94,38 @@ struct VideoExportSource: Codable, Sendable {
         for candidate in candidates where seen.insert(candidate).inserted {
             try Task.checkCancellation()
             let hasScope = candidate.startAccessingSecurityScopedResource()
+            let staging = Self.isInAppContainer(candidate) ? nil : jobDirectory.appending(
+                path: Self.stagingPrefix + UUID().uuidString, directoryHint: .isDirectory)
+            let stagedMedia = staging?.appending(path: candidate.lastPathComponent, directoryHint: .notDirectory)
+            var keepStaging = false
+            defer {
+                if !retained && hasScope { candidate.stopAccessingSecurityScopedResource() }
+                if let staging, !keepStaging { try? FileManager.default.removeItem(at: staging) }
+            }
             do {
-                let current = try Self.fingerprint(of: candidate)
+                let current = try Self.fingerprint(of: candidate, copyingTo: stagedMedia)
                 if current == fingerprint {
+                    if let staging, let stagedMedia {
+                        keepStaging = true
+                        return Access(url: stagedMedia, scopes: [], staging: staging)
+                    }
                     retained = true
                     let scopes = [parentScope, hasScope ? candidate : nil].compactMap { $0 }
                     return Access(url: candidate, scopes: scopes)
                 }
                 foundDifferentContent = true
             } catch is CancellationError {
-                if hasScope { candidate.stopAccessingSecurityScopedResource() }
                 throw CancellationError()
+            } catch let error as StagingFailure {
+                throw error
             } catch {
                 // Try the other saved references before requesting authorization again.
             }
-            if hasScope { candidate.stopAccessingSecurityScopedResource() }
         }
         throw foundDifferentContent ? Failure.changed : Failure.unavailable
     }
 
-    private static func fingerprint(of url: URL) throws -> Fingerprint {
+    private static func fingerprint(of url: URL, copyingTo destination: URL? = nil) throws -> Fingerprint {
         try Task.checkCancellation()
         var coordinationError: NSError?
         var outcome: Result<Fingerprint, Error>?
@@ -112,13 +136,22 @@ struct VideoExportSource: Codable, Sendable {
                 }
                 let file = try FileHandle(forReadingFrom: coordinatedURL)
                 defer { try? file.close() }
+                let output = try destination.map(openStagingFile)
+                defer { try? output?.close() }
                 var bytes: Int64 = 0
                 var digest = SHA256()
-                while let data = try file.read(upToCount: 1024 * 1024), !data.isEmpty {
+                while try autoreleasepool(invoking: {
+                    guard let data = try file.read(upToCount: 1024 * 1024), !data.isEmpty else { return false }
                     try Task.checkCancellation()
                     bytes += Int64(data.count)
                     digest.update(data: data)
-                }
+                    do {
+                        try output?.write(contentsOf: data)
+                    } catch {
+                        throw StagingFailure(error: error)
+                    }
+                    return true
+                }) {}
                 guard bytes > 0 else { throw Failure.unavailable }
                 return Fingerprint(bytes: bytes, sha256: digest.finalize().map { String(format: "%02x", $0) }.joined())
             }
@@ -126,6 +159,26 @@ struct VideoExportSource: Codable, Sendable {
         if let coordinationError { throw coordinationError }
         guard let outcome else { throw Failure.unavailable }
         return try outcome.get()
+    }
+
+    private static func openStagingFile(_ url: URL) throws -> FileHandle {
+        do {
+            let files = FileManager.default
+            try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: false,
+                                      attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+            guard files.createFile(atPath: url.path, contents: nil,
+                                   attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            return try FileHandle(forWritingTo: url)
+        } catch {
+            throw StagingFailure(error: error)
+        }
+    }
+
+    private static func isInAppContainer(_ url: URL) -> Bool {
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).resolvingSymlinksInPath().path
+        return url.resolvingSymlinksInPath().path.hasPrefix(home + "/")
     }
 
     private static func resolve(_ bookmark: Data?) -> URL? {

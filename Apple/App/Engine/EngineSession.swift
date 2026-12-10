@@ -118,6 +118,12 @@ final class EngineSession: @unchecked Sendable {
         return try composePreview(EngineCommand(kind: "effectScriptPreviewFrame", id: id, time: timestamp), time: time)
     }
 
+    func renderBurnInOverlay(seconds: Double, width: Int, height: Int, projectDirectory: String) throws -> CGImage? {
+        let request = EngineCommand(kind: "burnInOverlay", time: MediaTimestamp(seconds: seconds), projectDirectory: projectDirectory,
+                                    outputWidth: width, outputHeight: height)
+        return try render(request, width: width, height: height, allowsEmpty: true)
+    }
+
     func renderLibraryStylePreview(_ request: LibraryStylePreviewRequest) throws -> CGImage? {
         if hasSharedRenderer {
             return try render(request, width: request.previewWidth, height: request.previewHeight, allowsEmpty: true)

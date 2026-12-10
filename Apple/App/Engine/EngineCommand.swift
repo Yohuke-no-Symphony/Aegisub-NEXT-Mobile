@@ -29,6 +29,8 @@ struct EngineCommand: Encodable {
     var projectDirectory: String?
     var previewWidth: Int?
     var previewHeight: Int?
+    var outputWidth: Int?
+    var outputHeight: Int?
     var ids: [String]?
     var secondId: String?
     var karaokeClipId: String?

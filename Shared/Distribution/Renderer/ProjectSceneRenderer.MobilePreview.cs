@@ -11,18 +11,28 @@ public sealed partial class ProjectSceneRenderer
 {
     private byte[] mobilePreviewPixels = [];
     private (int Width, int Height) mobilePreviewSize;
+    private bool mobileOverlayIsPreview;
     private ImmutableArray<EvaluatedLayer> mobilePreviewLayers = [];
     private ImmutableArray<ImageFrameIdentity?> mobilePreviewFrames = [];
 
     /// <summary>绘制 203 nit SDR 透明叠层。返回像素仅供下次渲染前读取，空叠层返回空缓冲。</summary>
     public byte[] RenderPreviewOverlay(ProjectDocument document, MediaTime time, int width, int height)
     {
-        ObjectDisposedException.ThrowIf(isDisposed, this);
-        ArgumentNullException.ThrowIfNull(document);
         if (width is <= 0 or > 32768 || height is <= 0 or > 32768 || (long)width * height > 33177600)
         {
             throw new ArgumentOutOfRangeException(nameof(width), "The preview surface exceeds the pixel budget.");
         }
+        return RenderMobileOverlay(document, time, width, height, preview: true);
+    }
+
+    /// <summary>按输出尺寸绘制烧录叠层，保留工程参考白；没有可见图层时返回空缓冲。</summary>
+    public byte[] RenderBurnInOverlay(ProjectDocument document, MediaTime time, int width, int height) =>
+        RenderMobileOverlay(document, time, width, height, preview: false);
+
+    private byte[] RenderMobileOverlay(ProjectDocument document, MediaTime time, int width, int height, bool preview)
+    {
+        ObjectDisposedException.ThrowIf(isDisposed, this);
+        ArgumentNullException.ThrowIfNull(document);
 
         Prepare(document);
         var layers = EvaluatePreview(time);
@@ -30,8 +40,10 @@ public sealed partial class ProjectSceneRenderer
         {
             return [];
         }
-        var frames = ImageFrames(document, layers, time, skipUnavailableImagesInPreview);
-        if (mobilePreviewSize == (width, height) && Equivalent(mobilePreviewLayers, layers) && mobilePreviewFrames.SequenceEqual(frames))
+        var tolerateImageFailure = preview && skipUnavailableImagesInPreview;
+        var frames = ImageFrames(document, layers, time, tolerateImageFailure);
+        if (mobilePreviewSize == (width, height) && mobileOverlayIsPreview == preview &&
+            Equivalent(mobilePreviewLayers, layers) && mobilePreviewFrames.SequenceEqual(frames))
         {
             return mobilePreviewPixels;
         }
@@ -45,7 +57,7 @@ public sealed partial class ProjectSceneRenderer
         var blurScale = Math.Min(scaleX, scaleY);
         foreach (var layer in layers)
         {
-            DrawLayer(document, scene.Canvas, layer, time, width, height, blurScale, skipUnavailableImagesInPreview);
+            DrawLayer(document, scene.Canvas, layer, time, width, height, blurScale, tolerateImageFailure);
         }
 
         var length = checked(width * height * 4);
@@ -53,7 +65,7 @@ public sealed partial class ProjectSceneRenderer
         {
             mobilePreviewPixels = new byte[length];
         }
-        if (document.ReferenceWhiteNits.Equals(PREVIEW_REFERENCE_WHITE_NITS))
+        if (!preview || document.ReferenceWhiteNits.Equals(PREVIEW_REFERENCE_WHITE_NITS))
         {
             scene.CopySrgbBgra(mobilePreviewPixels);
         }
@@ -68,6 +80,7 @@ public sealed partial class ProjectSceneRenderer
         }
         mobilePreviewLayers = layers;
         mobilePreviewFrames = frames;
+        mobileOverlayIsPreview = preview;
         mobilePreviewSize = (width, height);
         return mobilePreviewPixels;
     }

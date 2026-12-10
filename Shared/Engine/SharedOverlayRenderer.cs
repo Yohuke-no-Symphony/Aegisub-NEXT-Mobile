@@ -73,6 +73,10 @@ internal sealed class SharedOverlayRenderer : IDisposable
         return target!.CopySrgbBgra();
     }
 
+    internal byte[] RenderBurnInOverlay(ProjectDocument document, MediaTime time, string? projectDirectory,
+        ImmutableArray<FontFamilyBundle> privateFonts, Guid requestedFontRevision, int width, int height) =>
+        Prepare(projectDirectory, privateFonts, requestedFontRevision).RenderBurnInOverlay(document, time, width, height);
+
     internal byte[] EditGeometry(ProjectDocument document, MediaTime time, string? projectDirectory,
         ImmutableArray<FontFamilyBundle> privateFonts, Guid requestedFontRevision, Guid? layerId, Guid? rangeId, ScenePoint? hitPoint)
     {

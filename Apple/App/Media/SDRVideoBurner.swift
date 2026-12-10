@@ -152,25 +152,28 @@ enum SDRVideoBurner {
             try Task.checkCancellation()
             guard writer.status == .writing else { throw writer.error ?? MediaError.unableToWrite }
             if reader.status == .failed { throw reader.error ?? MediaError.unableToRead }
-            var advanced = false
-            for index in pending.indices.reversed() {
-                let channel = pending[index]
-                guard channel.input.isReadyForMoreMediaData else { continue }
-                advanced = true
-                guard let sample = try channel.nextSample() else {
-                    if reader.status == .failed { throw reader.error ?? MediaError.unableToRead }
-                    channel.input.markAsFinished()
-                    pending.remove(at: index)
-                    continue
-                }
-                guard channel.input.append(sample) else { throw writer.error ?? MediaError.unableToWrite }
-                if channel.video, duration.isFinite, duration > 0 {
-                    let current = max(0, min(0.99, sample.presentationTimeStamp.seconds / duration))
-                    if current - lastProgress >= 0.01 {
-                        lastProgress = current
-                        progress(current)
+            let advanced = try autoreleasepool {
+                var advanced = false
+                for index in pending.indices.reversed() {
+                    let channel = pending[index]
+                    guard channel.input.isReadyForMoreMediaData else { continue }
+                    advanced = true
+                    guard let sample = try channel.nextSample() else {
+                        if reader.status == .failed { throw reader.error ?? MediaError.unableToRead }
+                        channel.input.markAsFinished()
+                        pending.remove(at: index)
+                        continue
+                    }
+                    guard channel.input.append(sample) else { throw writer.error ?? MediaError.unableToWrite }
+                    if channel.video, duration.isFinite, duration > 0 {
+                        let current = max(0, min(0.99, sample.presentationTimeStamp.seconds / duration))
+                        if current - lastProgress >= 0.01 {
+                            lastProgress = current
+                            progress(current)
+                        }
                     }
                 }
+                return advanced
             }
             if !advanced { try await Task.sleep(for: .milliseconds(3)) }
         }

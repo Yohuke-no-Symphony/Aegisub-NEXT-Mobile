@@ -72,7 +72,8 @@ internal sealed partial class EngineSession : IDisposable
 #if AEGINEXT_SHARED_RENDERER
         using var json = JsonDocument.Parse(bytes.ToArray(), requestOptions);
         var request = json.RootElement;
-        switch (request.OptionalString("kind"))
+        var kind = request.OptionalString("kind");
+        switch (kind)
         {
             case "effectScriptPreview":
                 return RenderEffectScriptPreview(request);
@@ -97,6 +98,15 @@ internal sealed partial class EngineSession : IDisposable
             rendererTrackIds = trackIds;
         }
 
+        var worker = sharedRenderer ??= new(beginRenderScope);
+        if (kind == "burnInOverlay")
+        {
+            var outputWidth = request.RequiredInt("outputWidth");
+            var outputHeight = request.RequiredInt("outputHeight");
+            return worker.Use(renderer => renderer.RenderBurnInOverlay(rendererDocument!, time, directory,
+                rendererLibrary.FontFamilies, rendererFontRevision, outputWidth, outputHeight));
+        }
+
         var previewWidth = request.OptionalInt("previewWidth");
         var previewHeight = request.OptionalInt("previewHeight");
         if (previewWidth.HasValue != previewHeight.HasValue)
@@ -104,7 +114,6 @@ internal sealed partial class EngineSession : IDisposable
             throw new InvalidDataException("Preview rendering requires both pixel dimensions.");
         }
         (int Width, int Height)? previewSize = previewWidth is { } width && previewHeight is { } height ? (width, height) : null;
-        var worker = sharedRenderer ??= new(beginRenderScope);
         return worker.Render(rendererDocument!, time, directory, rendererLibrary.FontFamilies, rendererFontRevision, previewSize);
 #else
         throw new PlatformNotSupportedException("The shared AegiNext renderer is not included in this build.");

@@ -30,18 +30,24 @@ struct VideoExportStorage: Sendable {
                 try? FileManager.default.removeItem(at: folder)
             } else if UUID(uuidString: name) != nil, let job = try? VideoExportJob.read(from: folder) {
                 jobs[job.id] = job
-                removePartialOutput(for: job.id)
+                removeTemporaryFiles(for: job.id)
             }
         }
         return jobs
     }
 
-    func removePartialOutput(for id: UUID) {
+    func removeTemporaryFiles(for id: UUID) {
         for file in contents(of: jobDirectory(id)) {
-            if Self.isPartialOutput(file) {
+            if Self.isPartialOutput(file) || Self.isStagedSource(file) {
                 try? FileManager.default.removeItem(at: file)
             }
         }
+    }
+
+    private static func isStagedSource(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        let prefix = VideoExportSource.stagingPrefix
+        return name.hasPrefix(prefix) && UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
     }
 
     static func legacyFinalizedOutput(in directory: URL) -> URL? {

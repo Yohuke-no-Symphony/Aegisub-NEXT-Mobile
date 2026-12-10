@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 typealias SubtitleFrameProvider = @Sendable (Double) -> [SubtitleOverlayCue]
-typealias SubtitleImageProvider = @Sendable (Double) throws -> CGImage?
+typealias SubtitleImageProvider = @Sendable (Double, CGSize) throws -> CGImage?
 
 struct SubtitleOverlayRun: Sendable, Equatable {
     let location: Int

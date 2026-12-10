@@ -21,16 +21,18 @@ final class SubtitleFrameCompositor: @unchecked Sendable {
 
     func composition(for asset: AVAsset, isolation: isolated (any Actor)? = #isolation) async throws -> AVVideoComposition {
         try await AVVideoComposition(applyingFiltersTo: asset) { [self] parameters in
-            let source = parameters.sourceImage
-            let extent = source.extent
-            guard let overlay = try renderFrame(time: parameters.compositionTime.seconds, size: extent.size) else {
-                return AVCIImageFilteringResult(resultImage: source, ciContext: nil)
+            try autoreleasepool {
+                let source = parameters.sourceImage
+                let extent = source.extent
+                guard let overlay = try renderFrame(time: parameters.compositionTime.seconds, size: extent.size) else {
+                    return AVCIImageFilteringResult(resultImage: source, ciContext: nil)
+                }
+                let positioned = CIImage(cgImage: overlay)
+                    .transformed(by: CGAffineTransform(scaleX: extent.width / Double(overlay.width),
+                                                       y: extent.height / Double(overlay.height)))
+                    .transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
+                return AVCIImageFilteringResult(resultImage: positioned.composited(over: source), ciContext: nil)
             }
-            let positioned = CIImage(cgImage: overlay)
-                .transformed(by: CGAffineTransform(scaleX: extent.width / Double(overlay.width),
-                                                   y: extent.height / Double(overlay.height)))
-                .transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
-            return AVCIImageFilteringResult(resultImage: positioned.composited(over: source), ciContext: nil)
         }
     }
 
@@ -44,7 +46,7 @@ final class SubtitleFrameCompositor: @unchecked Sendable {
             return nil
         }
         do {
-            if let imageProvider { return try imageProvider(time) }
+            if let imageProvider { return try imageProvider(time, size) }
         } catch {
             if strictSharedRenderer { throw error }
         }

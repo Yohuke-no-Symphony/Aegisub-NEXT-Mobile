@@ -206,7 +206,7 @@ final class WorkbenchSession {
         let offset = playbackOffset
         let directory = projectDirectoryURL
         let scope = projectDirectoryAccessURL.map(ScopedFileAccess.init)
-        return { time in
+        return { time, _ in
             defer { withExtendedLifetime(scope) {} }
             return try renderingCore.render(seconds: time - offset, width: width, height: height,
                                             projectDirectory: directory?.path,

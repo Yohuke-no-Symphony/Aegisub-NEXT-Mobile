@@ -30,7 +30,7 @@ final class MobileTaskCenter {
         self.jobs = jobs
         let saved = (try? JSONDecoder().decode([MobileTask].self, from: Data(contentsOf: storage.historyURL))) ?? []
         for entry in saved where entry.kind == .videoExport && jobs[entry.id] == nil {
-            storage.removePartialOutput(for: entry.id)
+            storage.removeTemporaryFiles(for: entry.id)
         }
         var entries = saved
         let known = Set(saved.map(\.id))
@@ -99,7 +99,7 @@ final class MobileTaskCenter {
         let entry = entries[index]
         if let existing = active(kind: entry.kind, resource: entry.resource) { return existing }
         if jobs[id] != nil {
-            storage.removePartialOutput(for: id)
+            storage.removeTemporaryFiles(for: id)
             entries[index].state = .queued
             entries[index].progress = 0
             entries[index].detail = nil
@@ -247,7 +247,7 @@ final class MobileTaskCenter {
             operations[id] = nil
         case .failure(let error):
             if jobs[id] != nil {
-                storage.removePartialOutput(for: id)
+                storage.removeTemporaryFiles(for: id)
             } else {
                 try? FileManager.default.removeItem(at: storage.jobDirectory(id))
             }
