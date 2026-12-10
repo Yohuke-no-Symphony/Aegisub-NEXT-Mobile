@@ -22,18 +22,24 @@ internal sealed class TaskCenterRow
     private readonly ProgressBar progress;
     private string state = "";
 
-    internal TaskCenterRow(WorkbenchUi ui, string id, bool video)
+    internal TaskCenterRow(WorkbenchUi ui, string id, string kind)
     {
         this.ui = ui;
         this.id = id;
-        this.video = video;
+        video = kind == "video";
         var row = ui.Stack();
         row.SetBackgroundColor(WorkbenchDesign.Color("formCard", ui.Dark));
         row.SetPadding(ui.Unit(16), ui.Unit(10), ui.Unit(16), ui.Unit(8));
         var header = ui.Stack(true);
         header.SetGravity(GravityFlags.CenterVertical);
-        header.AddView(ui.Icon(video ? "preview" : "waveform", ui.Foreground, 17), ui.Unit(20), ui.Unit(22));
-        header.AddView(ui.Label(ui.L(video ? "视频压制" : "音频分析"), 16, true), new LinearLayout.LayoutParams(0, -2, 1));
+        var (symbol, label) = kind switch
+        {
+            "video" => ("preview", "视频压制"),
+            "koumori" => ("wand.and.stars", "Koumori 自动打轴"),
+            _ => ("waveform", "音频分析")
+        };
+        header.AddView(ui.Icon(symbol, ui.Foreground, 17), ui.Unit(20), ui.Unit(22));
+        header.AddView(ui.Label(ui.L(label), 16, true), new LinearLayout.LayoutParams(0, -2, 1));
         badge = ui.Label("", 12, true);
         badge.SetPadding(ui.Unit(8), ui.Unit(3), ui.Unit(8), ui.Unit(3));
         header.AddView(badge);

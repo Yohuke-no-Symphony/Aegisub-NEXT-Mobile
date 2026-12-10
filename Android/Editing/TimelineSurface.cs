@@ -827,7 +827,7 @@ internal sealed partial class TimelineSurface : View
         {
             Host.Perform("setSetting", new() { ["key"] = "TimelineAudioSnapEnabled", ["value"] = !AudioSnap });
         }, "waveform.path", AudioSnap, Host.State.Flag("canAuditionSubtitle"));
-        var koumori = Host.Settings.At("Koumori.SnapEnabled")?.GetValue<bool>() == true;
+        var koumori = AndroidWorkspacePreferences.IsKoumoriSnapEnabled(Host.Settings);
         Add("Koumori 智能吸附", () =>
         {
             Host.Perform("setSetting", new()
@@ -835,10 +835,6 @@ internal sealed partial class TimelineSurface : View
                 ["key"] = "Koumori.SnapEnabled",
                 ["value"] = !koumori
             });
-            if (!koumori)
-            {
-                Host.Perform("analyzeTiming");
-            }
         }, "wand.and.stars", koumori, Host.State.Flag("canAuditionSubtitle"));
         Toggle("显示语谱能量图", "TimelineSpectrumVisible", false, "chart.bar.xaxis");
         Toggle("显示波形", "TimelineWaveformVisible", true, "waveformBars");
@@ -1253,7 +1249,7 @@ internal sealed partial class TimelineSurface : View
         var nearest = Show("TimelineSnapEnabled", true)
             ? Closest(dragging ? dragBoundaries : clipBoundaries, time, tolerance, point => point.Seconds)
             : null;
-        if (kind != null && Host.Settings.At("Koumori.SnapEnabled")?.GetValue<bool>() == true)
+        if (kind != null && AndroidWorkspacePreferences.IsKoumoriSnapEnabled(Host.Settings))
         {
             var configured = Math.Clamp(Host.Settings["Koumori"].Number("MaximumSnapMilliseconds", 250), 1, 1000);
             var maximum = Math.Min(configured / 1000, 8 / zoom);

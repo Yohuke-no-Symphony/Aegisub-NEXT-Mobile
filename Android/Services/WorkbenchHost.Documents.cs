@@ -191,10 +191,9 @@ internal sealed partial class WorkbenchHost
     {
         imageOperation?.Cancel();
         documentGeneration++;
-        mediaGeneration++;
         CancelMediaSelection();
         audioWork.Cancel();
-        timingWork?.Cancel();
+        ResetTimingAnalysis();
         PersistWorkspacePosition(PositionSeconds);
         media.Load(null, 0, 0);
         ResetProjectWorkspace();
@@ -217,8 +216,6 @@ internal sealed partial class WorkbenchHost
         projectAccessNeedsRenewal = false;
         projectRecovered = false;
         visible = null;
-        candidates = [];
-        snapBoundaries = new();
         welcome = false;
         dirty = unsaved;
         projectDirectory = directory;

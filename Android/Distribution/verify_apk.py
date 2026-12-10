@@ -33,7 +33,7 @@ def verify_library(archive, name):
             raise ValueError(f"原生库缺少可加载段：{name}")
 
 
-def verify_apk(path, expected_manifest, expected_avc, expected_license):
+def verify_apk(path, expected_manifest, expected_avc, expected_license, expected_ort):
     with zipfile.ZipFile(path) as archive:
         names = set(archive.namelist())
         native = {name for name in names if name.startswith("lib/") and name.endswith(".so")}
@@ -42,6 +42,9 @@ def verify_apk(path, expected_manifest, expected_avc, expected_license):
             raise ValueError("APK 必须仅含 arm64-v8a，且包含 Skia、HarfBuzz、ONNX Runtime 和备用 AVC 编码器。")
         for name in native:
             verify_library(archive, name)
+        with archive.open("lib/arm64-v8a/libonnxruntime.so") as stream:
+            if digest_stream(stream) != expected_ort:
+                raise ValueError("APK 中的 ONNX Runtime 与 Android AAR 中的 ARM64 库不一致。")
         with archive.open("lib/arm64-v8a/libaeginext_avc.so") as stream:
             if digest_stream(stream) != expected_avc:
                 raise ValueError("APK 中的备用 AVC 编码器与本次本地构建不一致。")

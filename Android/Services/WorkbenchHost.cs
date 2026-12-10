@@ -24,7 +24,8 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     private JsonObject session;
     private JsonObject preferences;
     private JsonArray recent;
-    private JsonArray timingTasks = [];
+    private readonly JsonArray timingTasks = [];
+    private JsonObject? currentTimingTask;
     private JsonArray candidates = [];
     private JsonObject snapBoundaries = new();
     private JsonArray? visible;
@@ -49,7 +50,6 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     private string? authorizingVideoJob;
     private CancellationTokenSource audioWork = new();
     private CancellationTokenSource? timingWork;
-    private int mediaGeneration;
     private int documentGeneration;
     private bool welcome;
     private bool dirty;
@@ -271,6 +271,10 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
 
     public JsonObject Query(JsonObject request)
     {
+        if ((string?)request["kind"] == "timingAnalysis")
+        {
+            return currentTimingTask?.DeepClone().AsObject() ?? new();
+        }
         if ((string?)request["kind"] == "assetOperation")
         {
             return AssetOperationState();

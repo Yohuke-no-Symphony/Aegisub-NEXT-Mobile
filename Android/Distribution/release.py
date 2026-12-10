@@ -197,7 +197,9 @@ def main():
         model_hash = hashlib.sha256((inputs / "Koumori/manifest.json").read_bytes()).hexdigest()
         avc = json.loads((ANDROID / "build/openh264/build-info.json").read_text())
         license_text = (ANDROID / "Media/Native/Notices/OpenH264-LICENSE.txt").read_bytes()
-        verify_apk(apk, model_hash, avc["librarySHA256"], license_text)
+        provenance = (inputs / "build-info.txt").read_text().rstrip()
+        input_hashes = dict(line.split("=", 1) for line in provenance.splitlines())
+        verify_apk(apk, model_hash, avc["librarySHA256"], license_text, input_hashes["ONNXRuntimeAndroidSHA256"])
         delivery = stage / "delivery"
         delivery.mkdir()
         artifact = delivery / "AegiNextMobile.apk"
@@ -205,7 +207,6 @@ def main():
         with artifact.open("rb") as stream:
             checksum = digest_stream(stream)
         (delivery / "SHA256SUMS").write_text(f"{checksum}  {artifact.name}\n")
-        provenance = (inputs / "build-info.txt").read_text().rstrip()
         mobile_commit = output(["git", "rev-parse", "HEAD"], cwd=ROOT)
         modified = output(["git", "status", "--porcelain", "--", "Android", "Shared", "release-android.sh", "global.json"], cwd=ROOT)
         (delivery / "build-info.txt").write_text(

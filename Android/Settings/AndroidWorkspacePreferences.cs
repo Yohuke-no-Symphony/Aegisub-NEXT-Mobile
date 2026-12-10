@@ -18,6 +18,9 @@ internal sealed record AndroidWorkspacePreferences
 
     internal static bool IsWorkspaceSetting(string key) => workspaceSettings.Contains(key, StringComparer.Ordinal);
 
+    internal static bool IsKoumoriSnapEnabled(JsonObject settings) =>
+        settings.At("Koumori.Enabled")?.GetValue<bool>() == true && settings.At("Koumori.SnapEnabled")?.GetValue<bool>() == true;
+
     internal static AndroidWorkspacePreferences FromLegacy(JsonObject settings, string? styleSection, string? effectSection)
     {
         var values = ImmutableDictionary.CreateBuilder<string, bool>();

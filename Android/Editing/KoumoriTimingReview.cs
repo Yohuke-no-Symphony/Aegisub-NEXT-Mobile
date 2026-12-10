@@ -31,10 +31,11 @@ internal sealed class KoumoriTimingReview(WorkbenchScreen screen, Action<JsonObj
                 form.Dismiss();
                 return;
             }
-            var job = Host.Tasks.OfType<JsonObject>().FirstOrDefault(item => item.Text("kind") == "koumori");
+            var job = Host.Query(new() { ["kind"] = "timingAnalysis" });
             var state = job.Text("state");
             var jobId = job.Text("id");
-            var key = state + "/" + jobId;
+            var hasAudio = Host.State.Flag("canAuditionSubtitle");
+            var key = $"{state}/{jobId}/{hasAudio}";
             if (key == viewState)
             {
                 if (progress != null)
@@ -61,12 +62,12 @@ internal sealed class KoumoriTimingReview(WorkbenchScreen screen, Action<JsonObj
             }
             else if (state != "completed")
             {
-                if (job?["message"] != null)
+                if (job["message"] != null)
                 {
                     form.AddRow(body, Ui.Label(job.Text("message")));
                 }
                 var button = form.ActionRow("分析所选音轨", () => Host.Perform("analyzeTiming"));
-                button.Enabled = Host.State.Flag("canAuditionSubtitle");
+                button.Enabled = hasAudio;
                 button.Alpha = button.Enabled ? 1 : .45f;
                 form.AddRow(body, button);
             }
@@ -121,7 +122,7 @@ internal sealed class KoumoriTimingReview(WorkbenchScreen screen, Action<JsonObj
                 {
                     form.AddRow(body, Ui.Label(Ui.L("这条音轨没有可用的字幕区间。")));
                     var retry = form.ActionRow("分析所选音轨", () => Host.Perform("analyzeTiming"));
-                    retry.Enabled = Host.State.Flag("canAuditionSubtitle");
+                    retry.Enabled = hasAudio;
                     form.AddRow(body, retry);
                 }
                 else
@@ -152,7 +153,7 @@ internal sealed class KoumoriTimingReview(WorkbenchScreen screen, Action<JsonObj
 
         void Apply()
         {
-            var latest = Host.Tasks.OfType<JsonObject>().FirstOrDefault(item => item.Text("kind") == "koumori");
+            var latest = Host.Query(new() { ["kind"] = "timingAnalysis" });
             if (reviewedState == null || !ReferenceEquals(reviewedState, Host.State) || latest.Text("id") != reviewedJob)
             {
                 throw new InvalidOperationException("工程或音轨已变化，请重新打开打轴预览。");

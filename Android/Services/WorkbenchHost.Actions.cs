@@ -70,10 +70,11 @@ internal sealed partial class WorkbenchHost
                     break;
                 case "setSetting":
                     var key = (string)args["key"]!;
+                    var enableKoumori = key == "Koumori.SnapEnabled" && (bool?)args["value"] == true;
                     if (AndroidWorkspacePreferences.IsWorkspaceSetting(key) && workspacePreferencesStore is { } store)
                     {
                         var enabled = (bool?)args["value"] == true;
-                        if (key == "Koumori.SnapEnabled" && enabled)
+                        if (enableKoumori)
                         {
                             SetSetting("Koumori.Enabled", true);
                         }
@@ -82,6 +83,10 @@ internal sealed partial class WorkbenchHost
                     else
                     {
                         SetSetting(key, args["value"]);
+                    }
+                    if (enableKoumori)
+                    {
+                        BeginTimingIfNeeded();
                     }
                     break;
                 case "setVideoPresets": SetSetting("exportPresets", args["value"], args["savedIds"]?.AsArray()); break;

@@ -213,10 +213,7 @@ internal sealed partial class WorkbenchHost
             var oldSource = mediaFile;
             if (oldSource != source || audioIndex != audio || target is not null)
             {
-                mediaGeneration++;
-                timingWork?.Cancel();
-                candidates = [];
-                snapBoundaries = new();
+                ResetTimingAnalysis();
             }
             mediaFile = source;
             selectedFile = selection;
@@ -235,6 +232,10 @@ internal sealed partial class WorkbenchHost
             mediaIssue = null;
             SaveDraft();
             Refresh();
+            if (AndroidWorkspacePreferences.IsKoumoriSnapEnabled(preferences))
+            {
+                BeginTimingIfNeeded();
+            }
             BeginWaveform(source, audio);
         }
         finally
@@ -332,26 +333,48 @@ internal sealed partial class WorkbenchHost
         });
     }
 
+    private void ResetTimingAnalysis()
+    {
+        timingWork?.Cancel();
+        timingWork = null;
+        currentTimingTask = null;
+        candidates = [];
+        snapBoundaries = new();
+    }
+
+    private void BeginTimingIfNeeded()
+    {
+        if (mediaFile is not null && audioIndex.HasValue && snapBoundaries.Count == 0)
+        {
+            Guard(AnalyzeTiming);
+        }
+    }
+
     private async Task AnalyzeTiming()
     {
-        if (mediaFile is null || audioIndex is null)
+        if (disposed || timingWork is not null)
+        {
+            return;
+        }
+        if (mediaFile is not { } source || audioIndex is not { } audio)
         {
             throw new IOException("请先选择含音频的媒体。");
         }
-        timingWork?.Cancel();
         var cancellation = new CancellationTokenSource();
         timingWork = cancellation;
         var id = Guid.NewGuid().ToString("N");
-        var job = new JsonObject { ["id"] = id, ["kind"] = "koumori", ["title"] = "Koumori 自动打轴", ["state"] = "running", ["progress"] = 0d };
+        var job = new JsonObject
+        {
+            ["id"] = id, ["kind"] = "koumori", ["title"] = Path.GetFileName(source), ["state"] = "running",
+            ["progress"] = 0d, ["started"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        };
+        currentTimingTask = job;
         timingTasks.Insert(0, job);
-        Refresh();
-        var generation = mediaGeneration;
         var token = cancellation.Token;
         var temp = Path.Combine(activity.CacheDir!.AbsolutePath, id + ".f32");
         try
         {
-            var source = mediaFile;
-            var audio = audioIndex.Value;
+            Refresh();
             var last = -1d;
             var progress = new Progress<double>(v =>
             {
@@ -362,24 +385,19 @@ internal sealed partial class WorkbenchHost
                     Changed?.Invoke();
                 }
             });
-            var pcm = temp;
-            await Task.Run(() => AudioAnalysis.Decode(source, audio, pcm, v => ((IProgress<double>)progress).Report(v * .12), token), token);
+            await Task.Run(() => AudioAnalysis.Decode(source, audio, temp, v => ((IProgress<double>)progress).Report(v * .12), token), token);
             var model = await Task.Run(() => OfflineModel.InstallAsync(activity, token), token);
-            var predicted = await MobileKoumori.AnalyzeAsync(model, pcm, new FileInfo(pcm).Length / 4,
+            var predicted = await MobileKoumori.AnalyzeAsync(model, temp, new FileInfo(temp).Length / sizeof(float),
                 new Progress<double>(v => ((IProgress<double>)progress).Report(.12 + .88 * v)), token);
             token.ThrowIfCancellationRequested();
-            if (generation != mediaGeneration)
-            {
-                throw new OperationCanceledException();
-            }
             var results = EngineJson.Object(predicted);
             var rate = (int?)results["sampleRate"] ?? AudioAnalysis.SAMPLE_RATE;
-            snapBoundaries = new();
+            var boundaries = new JsonObject();
             foreach (var kind in new[] { "start", "end" })
             {
                 var times = (results["boundaries"]?.AsArray() ?? []).Where(node => (string?)node?["kind"] == kind)
                     .Select(node => (double)node!["sample"]! / rate - Origin).Order();
-                snapBoundaries[kind] = new JsonArray(times.Select(time => (JsonNode?)JsonValue.Create(time)).ToArray());
+                boundaries[kind] = new JsonArray(times.Select(time => (JsonNode?)JsonValue.Create(time)).ToArray());
             }
             candidates = new JsonArray((results["segments"]?.AsArray() ?? []).Select(node => (JsonNode?)new JsonObject
             {
@@ -387,6 +405,7 @@ internal sealed partial class WorkbenchHost
                 ["end"] = (double)node["endSample"]! / rate - Origin,
                 ["score"] = node["score"]?.DeepClone()
             }).ToArray());
+            snapBoundaries = boundaries;
             job["state"] = "completed";
             job["progress"] = 1;
         }
@@ -397,21 +416,20 @@ internal sealed partial class WorkbenchHost
         catch (Exception error)
         {
             job["state"] = "failed";
-            job["message"] = error.Message;
-            throw;
+            job["message"] = error.GetBaseException().Message;
         }
         finally
         {
-            File.Delete(temp);
-            if (!disposed)
-            {
-                Refresh();
-            }
             if (ReferenceEquals(cancellation, timingWork))
             {
                 timingWork = null;
             }
             cancellation.Dispose();
+            File.Delete(temp);
+            if (!disposed)
+            {
+                Refresh();
+            }
         }
     }
 
@@ -508,7 +526,10 @@ internal sealed partial class WorkbenchHost
         {
             if (action == "taskCancel")
             {
-                timingWork?.Cancel();
+                if (ReferenceEquals(timing, currentTimingTask))
+                {
+                    timingWork?.Cancel();
+                }
             }
             else if (action == "taskDelete")
             {

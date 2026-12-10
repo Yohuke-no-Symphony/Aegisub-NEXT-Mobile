@@ -48,7 +48,7 @@ internal sealed class TaskCenterPanel(WorkbenchUi ui)
                 var id = task.Text("id");
                 if (!rows.TryGetValue(id, out var row))
                 {
-                    row = new(ui, id, task.Text("kind") == "video");
+                    row = new(ui, id, task.Text("kind"));
                     rows.Add(id, row);
                     section.AddView(row.View, index, new LinearLayout.LayoutParams(-1, -2));
                 }

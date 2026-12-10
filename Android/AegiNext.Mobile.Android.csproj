@@ -36,4 +36,10 @@
   <Target Name="VerifyOfflineInputs" BeforeTargets="PrepareForBuild">
     <Exec Condition="!Exists('$(AegiNextAndroidInputs)/build-info.txt')" Command="bash &quot;$(MSBuildThisFileDirectory)../Shared/Distribution/prepare-android-inputs.sh&quot; --output &quot;$(AegiNextAndroidInputs)&quot;" />
   </Target>
+  <!-- ONNX Runtime's Android AAR supplies the native library. The Linux RID fallback supplies a conflicting .so. -->
+  <Target Name="ExcludeLinuxOnnxRuntime" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="$(NuGetPackageRoot)microsoft.ml.onnxruntime/*/runtimes/linux-*/native/*.so" />
+    </ItemGroup>
+  </Target>
 </Project>
