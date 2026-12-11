@@ -59,6 +59,30 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         karaoke.Refresh();
     }
 
+    private void EditTiming()
+    {
+        var cue = Cue;
+        var start = EditingTimestamp.From(cue["start"]);
+        var end = EditingTimestamp.From(cue["end"]);
+        Ui.Fields("起止时间", [("开始", start.Display()), ("结束", end.Display())], values =>
+        {
+            var nextStart = start.ParseEdit(values[0]);
+            var nextEnd = end.ParseEdit(values[1]);
+            SaveDraft();
+            if (nextStart.CompareTo(start) == 0 && nextEnd.CompareTo(end) == 0)
+            {
+                return;
+            }
+            Ui.Command("updateTiming", new()
+            {
+                ["id"] = id,
+                ["start"] = nextStart.Write(),
+                ["end"] = nextEnd.Write()
+            });
+            karaoke.Refresh();
+        });
+    }
+
     internal void Show()
     {
         WorkbenchForm? form = null;
@@ -107,18 +131,7 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         selection.AddView(save);
         body.AddView(selection, -1, Ui.Unit(44));
         var timing = Ui.Stack(true);
-        timing.AddView(Ui.Button("起止时间", () => Ui.Fields("起止时间",
-            [("开始", EditingTimestamp.From(Cue["start"]).Display()), ("结束", EditingTimestamp.From(Cue["end"]).Display())], v =>
-            {
-                SaveDraft();
-                Ui.Command("updateTiming", new()
-                {
-                    ["id"] = id,
-                    ["start"] = EditingTimestamp.Parse(v[0]).Write(),
-                    ["end"] = EditingTimestamp.Parse(v[1]).Write()
-                });
-                karaoke.Refresh();
-            })));
+        timing.AddView(Ui.Button("起止时间", EditTiming));
         timing.AddView(Ui.Button("在播放头拆分字幕", () => Apply("splitSubtitle", new() { ["time"] = EditingTimestamp.FromSeconds(screen.Host.PositionSeconds).Write() })));
         timing.AddView(Ui.Button("试听", () => screen.Host.Perform("audition", new() { ["start"] = Cue["start"].Seconds(), ["end"] = Cue["end"].Seconds() })));
         body.AddView(Ui.Strip(timing));

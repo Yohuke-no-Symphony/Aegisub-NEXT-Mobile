@@ -57,24 +57,8 @@ internal readonly record struct EditingTimestamp(long Numerator, long Denominato
 
     internal string Display()
     {
-        var scaled = (Int128)Numerator * 1_000;
-        var milliseconds = Int128.Abs(scaled / Denominator);
-        if (scaled % Denominator != 0 || milliseconds > long.MaxValue)
-        {
-            return FormattableString.Invariant($"{Numerator}/{Denominator}");
-        }
-        return FormatMilliseconds(milliseconds);
-    }
-
-    internal string DisplayRounded()
-    {
         var scaled = Int128.Abs((Int128)Numerator) * 1_000;
         var milliseconds = (scaled + Denominator / 2) / Denominator;
-        return FormatMilliseconds(milliseconds);
-    }
-
-    private string FormatMilliseconds(Int128 milliseconds)
-    {
         var sign = Numerator < 0 ? "-" : "";
         var hours = milliseconds / 3_600_000;
         var minutes = milliseconds / 60_000 % 60;
@@ -82,6 +66,12 @@ internal readonly record struct EditingTimestamp(long Numerator, long Denominato
         var fraction = milliseconds % 1_000;
         return hours > 0 ? FormattableString.Invariant($"{sign}{hours:00}:{minutes:00}:{seconds:00}.{fraction:000}")
             : FormattableString.Invariant($"{sign}{minutes:00}:{seconds:00}.{fraction:000}");
+    }
+
+    internal EditingTimestamp ParseEdit(string? input)
+    {
+        var text = input?.Trim() ?? "";
+        return text == Display() ? this : Parse(text);
     }
 
     internal static EditingTimestamp Parse(string input)

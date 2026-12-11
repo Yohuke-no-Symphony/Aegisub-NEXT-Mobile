@@ -29,7 +29,8 @@ internal sealed class KaraokeTimingInspector(WorkbenchUi ui, JsonObject cue, Kar
             ("整段高亮", "STEP"), ("渐进高亮", "SWEEP"), ("描边高亮", "OUTLINE_STEP")
         };
         body.AddView(highlight);
-        var delay = Field(body, "句前留白", (words.MinBy(item => item.Start)!.Start - offset).Display());
+        var delayTime = words.MinBy(item => item.Start)!.Start - offset;
+        var delay = Field(body, "句前留白", delayTime.Display());
         var dialog = new AlertDialog.Builder(ui.Activity).SetTitle(ui.L("编辑计时组"))!.SetView(ui.Scroll(body))!
             .SetNegativeButton(ui.L("关闭"), (_, _) => { })!.SetPositiveButton(ui.L("应用计时"), (_, _) => { })!.Show()!;
         var currentKind = options.FirstOrDefault(option => option.Kind == word.HighlightKind).Label ?? "高亮方式";
@@ -42,7 +43,7 @@ internal sealed class KaraokeTimingInspector(WorkbenchUi ui, JsonObject cue, Kar
         highlight.AddView(choice);
         body.AddView(ui.Button("设置句前留白", () =>
         {
-            var time = EditingTimestamp.Parse(delay.Text ?? "");
+            var time = delayTime.ParseEdit(delay.Text);
             if ((time + offset).Numerator < 0)
             {
                 throw new InvalidOperationException("请输入有效的句前留白时间。");
@@ -58,7 +59,7 @@ internal sealed class KaraokeTimingInspector(WorkbenchUi ui, JsonObject cue, Kar
         var button = dialog.GetButton((int)Android.Content.DialogButtonType.Positive)!;
         button.Click += (_, _) => ui.Run(() =>
         {
-            var nextStart = EditingTimestamp.Parse(start.Text ?? "");
+            var nextStart = startTime.ParseEdit(start.Text);
             if ((nextStart + offset).Numerator < 0)
             {
                 throw new InvalidOperationException("计时起点不能早于内容原点。");
@@ -70,7 +71,7 @@ internal sealed class KaraokeTimingInspector(WorkbenchUi ui, JsonObject cue, Kar
             }
             if (editsDuration)
             {
-                var nextDuration = EditingTimestamp.Parse(duration.Text ?? "");
+                var nextDuration = length.ParseEdit(duration.Text);
                 if (nextDuration.Numerator <= 0)
                 {
                     throw new InvalidOperationException("计时结束须晚于开始。");
@@ -82,7 +83,7 @@ internal sealed class KaraokeTimingInspector(WorkbenchUi ui, JsonObject cue, Kar
             }
             else
             {
-                var nextEnd = EditingTimestamp.Parse(end.Text ?? "");
+                var nextEnd = endTime.ParseEdit(end.Text);
                 if (nextEnd.CompareTo(nextStart) <= 0)
                 {
                     throw new InvalidOperationException("计时结束须晚于开始。");

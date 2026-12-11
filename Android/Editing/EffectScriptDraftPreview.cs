@@ -3,6 +3,7 @@ using Android.OS;
 using Android.Text;
 using Android.Views;
 using Android.Widget;
+using AegiNext.Core.Effects;
 using AegiNext.Mobile.Engine;
 using System.Globalization;
 using System.Text.Json;
@@ -318,7 +319,7 @@ internal sealed class EffectScriptDraftPreview : IDisposable
                 control!.Text = option.Text("label");
                 SetOverride(option.Text("value"));
             })))));
-            control.Text = options.FirstOrDefault(option => option.Text("value") == value).Text("label", value);
+            control.Text = options.FirstOrDefault(option => option.Text("value") == value).Text("label", DisplayParameter(kind, value));
             control.Gravity = GravityFlags.Start | GravityFlags.CenterVertical;
             parameterList.AddView(control, -1, -2);
         }
@@ -331,17 +332,31 @@ internal sealed class EffectScriptDraftPreview : IDisposable
         }
         else
         {
-            var field = Field(title, kind == "string" ? ReadString(value) : value, InputTypes.ClassText | InputTypes.TextFlagNoSuggestions);
-            field.TextChanged += (_, _) =>
-            {
-                var text = field.Text ?? "";
-                SetOverride(kind == "string" ? JsonSerializer.Serialize(text) : text);
-            };
+            var display = DisplayParameter(kind, value);
+            var field = Field(title, display, InputTypes.ClassText | InputTypes.TextFlagNoSuggestions);
+            field.TextChanged += ParameterChanged;
             parameterList.AddView(field, -1, ui.Unit(44));
             if (suggestions.Length > 0)
             {
-                parameterList.AddView(ui.Button("建议值", () => ui.Choose(title, suggestions.Select(option => (option.Text("label"),
-                    (Action)(() => field.Text = kind == "string" ? ReadString(option.Text("value")) : option.Text("value")))))), -1, -2);
+                parameterList.AddView(ui.Button("建议值", () => ui.Choose(title, suggestions.Select(option =>
+                    (option.Text("label"), (Action)(() => SelectSuggestion(option)))))), -1, -2);
+            }
+
+            void ParameterChanged(object? sender, TextChangedEventArgs args)
+            {
+                var text = field.Text ?? "";
+                var literal = kind == "string" ? JsonSerializer.Serialize(text) : text;
+                SetOverride(text == display ? value : literal);
+            }
+
+            void SelectSuggestion(JsonObject option)
+            {
+                value = option.Text("value");
+                display = DisplayParameter(kind, value);
+                field.TextChanged -= ParameterChanged;
+                field.Text = display;
+                field.TextChanged += ParameterChanged;
+                SetOverride(value);
             }
         }
 
@@ -350,6 +365,33 @@ internal sealed class EffectScriptDraftPreview : IDisposable
             overrides[name] = literal;
             Update();
         }
+    }
+
+    private static string DisplayParameter(string kind, string literal)
+    {
+        if (kind == "string")
+        {
+            return ReadString(literal);
+        }
+        if (kind != "duration" || !literal.Contains('/'))
+        {
+            return literal;
+        }
+        try
+        {
+            var parameter = EffectScriptParameterValue.Parse(literal);
+            if (parameter.Kind == EffectScriptParameterKind.DURATION)
+            {
+                var time = parameter.Duration;
+                var seconds = (decimal)time.Numerator / time.Denominator;
+                return seconds.ToString("0.##################", CultureInfo.InvariantCulture) + "s";
+            }
+        }
+        catch (EffectScriptException)
+        {
+            return literal;
+        }
+        return literal;
     }
 
     private static string ReadString(string literal)

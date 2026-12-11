@@ -311,7 +311,7 @@ internal sealed class SubtitleRowsAdapter(WorkbenchUi ui, JsonObject[] cues, Fun
 
     private void AddTiming(LinearLayout metadata, JsonObject cue, string key, string title)
     {
-        var time = EditingTimestamp.From(cue[key]).DisplayRounded();
+        var time = EditingTimestamp.From(cue[key]).Display();
         var field = new EditText(ui.Activity)
         {
             Id = key == "start" ? Resource.Id.subtitles_start : Resource.Id.subtitles_end,

@@ -387,11 +387,12 @@ internal sealed class KaraokeTimingEditor(WorkbenchUi ui, Func<JsonObject> cue, 
         var current = CurrentCue;
         var cueDuration = current["end"].Seconds() - current["start"].Seconds();
         var cursor = Math.Clamp(ui.Host.PositionSeconds - current["start"].Seconds(), 0, cueDuration);
-        ui.Fields("添加选区计时", [("相对起点", EditingTimestamp.FromSeconds(cursor).Display()),
-            ("相对终点", EditingTimestamp.FromSeconds(Math.Max(cursor + .08, cueDuration)).Display())], result =>
+        var initialStart = EditingTimestamp.FromSeconds(cursor);
+        var initialEnd = EditingTimestamp.FromSeconds(Math.Max(cursor + .08, cueDuration));
+        ui.Fields("添加选区计时", [("相对起点", initialStart.Display()), ("相对终点", initialEnd.Display())], result =>
         {
-            var start = EditingTimestamp.Parse(result[0]);
-            var end = EditingTimestamp.Parse(result[1]);
+            var start = initialStart.ParseEdit(result[0]);
+            var end = initialEnd.ParseEdit(result[1]);
             if (!CanCreate(range) || selection() != range || Draft.Substring(range.Start, range.Length) != text || start.CompareTo(end) >= 0)
             {
                 throw new InvalidOperationException("请输入有效且递增的计时范围，并选择完整字符。");

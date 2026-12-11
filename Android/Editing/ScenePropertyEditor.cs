@@ -208,7 +208,7 @@ internal sealed class ScenePropertyEditor(WorkbenchScreen screen, JsonObject cli
         timing.AddView(target, WorkbenchUi.Grow(true));
         timing.AddView(Ui.Button("移动", () =>
         {
-            var destination = EditingTimestamp.Parse(target.Text ?? "");
+            var destination = original.ParseEdit(target.Text);
             if (destination.CompareTo(original) == 0)
             {
                 return;

@@ -143,13 +143,19 @@ internal sealed class SceneEditor(WorkbenchScreen screen)
         }
         foreach (var key in p.Rows("keys"))
         {
-            var originalTime = EditingTimestamp.From(key["time"]).Display();
-            choices.Add((originalTime, () => Ui.Choose("关键帧", [
-                ("移动", () => Ui.Prompt("时间", originalTime, v =>
+            var originalTime = EditingTimestamp.From(key["time"]);
+            var display = originalTime.Display();
+            choices.Add((display, () => Ui.Choose("关键帧", [
+                ("移动", () => Ui.Prompt("时间", display, v =>
                 {
+                    var destination = originalTime.ParseEdit(v);
+                    if (destination.CompareTo(originalTime) == 0)
+                    {
+                        return;
+                    }
                     var req = Target(p);
                     req["time"] = key["time"]!.DeepClone();
-                    req["newTime"] = EditingTimestamp.Parse(v).Write();
+                    req["newTime"] = destination.Write();
                     Ui.Command("sceneMoveKey", req);
                 })),
                 ("插值", () => Ui.Choose("插值", new[] { "HOLD","LINEAR","EASE_IN","EASE_OUT","EASE_IN_OUT","POWER" }.Select(mode =>
