@@ -6,6 +6,18 @@ namespace AegiNext.Mobile.KoumoriSession.Tests;
 public sealed class KoumoriSessionTests
 {
     [KoumoriSessionFixtureFact]
+    public async Task AutoWithoutAnApprovalProducesTheOriginalCpuPrediction()
+    {
+        using var fixture = new KoumoriSessionFixture();
+        await using var session = new MobileKoumoriSession(new MobileKoumoriOptions { DeviceIdentity = "unapproved-test-device" });
+        using var result = JsonDocument.Parse(await session.AnalyzeAsync(fixture.ModelDirectory, fixture.PcmPath, fixture.SampleCount));
+        using var reference = JsonDocument.Parse(await MobileKoumori.AnalyzeAsync(fixture.ModelDirectory, fixture.PcmPath, fixture.SampleCount));
+        Assert.Equal("cpu", result.RootElement.GetProperty("backend").GetString());
+        Assert.Equal(reference.RootElement.GetProperty("segments").GetRawText(), result.RootElement.GetProperty("segments").GetRawText());
+        Assert.Equal(reference.RootElement.GetProperty("boundaries").GetRawText(), result.RootElement.GetProperty("boundaries").GetRawText());
+    }
+
+    [KoumoriSessionFixtureFact]
     public async Task ReusesVerifiedModelAndReloadsWhenSourceChanges()
     {
         using var fixture = new KoumoriSessionFixture();

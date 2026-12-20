@@ -53,10 +53,11 @@ int32_t aegnext_koumori_analyze(const char *model_directory, const char *pcm_pat
 /* Analysis sessions reuse a verified model independently of the media.
  * Backend: 0 automatic, 1 CPU, 2 Core ML (CPU+ANE), 3 QNN, 4 NNAPI, 5 Core ML (CPU+GPU).
  * Optional paths configure compiled-model and encoder-variant directories.
+ * Device identity describes the hardware model and operating system build.
  * The analysis result may also contain backend, fallbackReason and timing diagnostics.
  */
 int32_t aegnext_koumori_session_create(int32_t backend, const char *cache_directory, const char *variant_directory,
-    int32_t diagnostics, int32_t require_full_offload, uint64_t *session);
+    const char *device_identity, int32_t diagnostics, int32_t require_full_offload, uint64_t *session);
 void aegnext_koumori_session_release(uint64_t session);
 void aegnext_koumori_session_release_idle(uint64_t session);
 int32_t aegnext_koumori_session_analyze(uint64_t session, const char *model_directory, const char *pcm_path, int64_t sample_count,

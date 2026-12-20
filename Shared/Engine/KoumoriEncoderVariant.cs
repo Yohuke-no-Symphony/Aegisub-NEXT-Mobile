@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace AegiNext.Mobile.Engine;
 
-internal sealed record KoumoriEncoderVariant(string Path, string Sha256, string Precision, string Stamp)
+internal sealed record KoumoriEncoderVariant(string Path, string Sha256, string Precision, string? ValidationStatus, string Stamp)
 {
     internal static async Task<KoumoriEncoderVariant?> ReadAsync(string? root, string backend, KoumoriModelIdentity model, CancellationToken token)
     {
@@ -56,7 +56,9 @@ internal sealed record KoumoriEncoderVariant(string Path, string Sha256, string 
 
         var stamp = new StringBuilder(Convert.ToHexStringLower(SHA256.HashData(bytes)));
         KoumoriModelIdentity.AppendFileStamp(stamp, path);
-        return new(path, hash.ToLowerInvariant(), precision, stamp.ToString());
+        var validationStatus = manifest.TryGetProperty("validationStatus", out var status) && status.ValueKind == JsonValueKind.String
+            ? status.GetString() : null;
+        return new(path, hash.ToLowerInvariant(), precision, validationStatus, stamp.ToString());
     }
 
     internal async Task VerifyAsync(CancellationToken token)

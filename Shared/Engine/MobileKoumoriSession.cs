@@ -125,12 +125,6 @@ public sealed class MobileKoumoriSession : IDisposable, IAsyncDisposable
                 unavailable = error.Message;
             }
         }
-        if (requested == MobileKoumoriBackend.CoreMl && options.Backend == MobileKoumoriBackend.Auto && !options.Diagnostics &&
-            variant?.Precision is not ("fp16" or "mixed-fp16"))
-        {
-            unavailable ??= "No compatible Core ML half-precision encoder variant is installed.";
-        }
-
         var stamp = $"{model.Stamp}|{requested}|{variant?.Stamp}|{unavailable}";
         if (analyzer is not null && stamp == loadedStamp)
         {
@@ -144,7 +138,12 @@ public sealed class MobileKoumoriSession : IDisposable, IAsyncDisposable
         encoderVariant = null;
         KoumoriRuntimeEnvironment.DisableTelemetry();
         OrtEnv.Instance().DisableTelemetryEvents();
-        if (requested != MobileKoumoriBackend.Cpu && unavailable is null)
+        if (options.Backend == MobileKoumoriBackend.Auto && requested != MobileKoumoriBackend.Cpu && fallbackReason is null)
+        {
+            token.ThrowIfCancellationRequested();
+            fallbackReason = KoumoriAutoQualification.RejectionReason(options, requested, model, variant);
+        }
+        if (requested != MobileKoumoriBackend.Cpu && fallbackReason is null)
         {
             try
             {

@@ -10,7 +10,8 @@ internal static unsafe class KoumoriNativeExports
     private static long lastSession;
 
     [UnmanagedCallersOnly(EntryPoint = "aegnext_koumori_session_create")]
-    internal static int CreateSession(int backend, byte* cacheDirectory, byte* variantDirectory, int diagnostics, int requireFullOffload, ulong* handle)
+    internal static int CreateSession(int backend, byte* cacheDirectory, byte* variantDirectory, byte* deviceIdentity,
+        int diagnostics, int requireFullOffload, ulong* handle)
     {
         if (handle is null)
         {
@@ -31,6 +32,7 @@ internal static unsafe class KoumoriNativeExports
                 Backend = preference,
                 CacheDirectory = Marshal.PtrToStringUTF8((nint)cacheDirectory),
                 EncoderVariantDirectory = Marshal.PtrToStringUTF8((nint)variantDirectory),
+                DeviceIdentity = Marshal.PtrToStringUTF8((nint)deviceIdentity),
                 Diagnostics = diagnostics != 0,
                 RequireFullEncoderOffload = requireFullOffload != 0
             };
