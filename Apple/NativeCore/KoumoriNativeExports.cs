@@ -11,7 +11,10 @@ internal static unsafe class KoumoriNativeExports
 
     [UnmanagedCallersOnly(EntryPoint = "aegnext_koumori_session_create")]
     internal static int CreateSession(int backend, byte* cacheDirectory, byte* variantDirectory, byte* deviceIdentity,
-        int diagnostics, int requireFullOffload, ulong* handle)
+        int diagnostics, int requireFullOffload,
+        delegate* unmanaged<byte*, int, void**, byte*, nuint, int> createEncoder,
+        delegate* unmanaged<void*, float*, nuint, float*, nuint, byte*, nuint, int> encode,
+        delegate* unmanaged<void*, void> releaseEncoder, ulong* handle)
     {
         if (handle is null)
         {
@@ -34,7 +37,10 @@ internal static unsafe class KoumoriNativeExports
                 EncoderVariantDirectory = Marshal.PtrToStringUTF8((nint)variantDirectory),
                 DeviceIdentity = Marshal.PtrToStringUTF8((nint)deviceIdentity),
                 Diagnostics = diagnostics != 0,
-                RequireFullEncoderOffload = requireFullOffload != 0
+                RequireFullEncoderOffload = requireFullOffload != 0,
+                ExternalEncoderFactory = createEncoder != null && encode != null && releaseEncoder != null
+                    ? path => new NativeKoumoriExternalEncoder(path, diagnostics != 0, createEncoder, encode, releaseEncoder)
+                    : null
             };
             var id = checked((ulong)Interlocked.Increment(ref lastSession));
             var session = new MobileKoumoriSession(options);

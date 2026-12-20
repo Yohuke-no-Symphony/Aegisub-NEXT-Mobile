@@ -11,6 +11,7 @@ final class KoumoriAnalysisSession: Sendable {
         case "cpu": 1
         case "coreml": 2
         case "coreml-gpu": 5
+        case "coreml-native": 6
         default: 0
         }
         let cache = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
@@ -20,7 +21,8 @@ final class KoumoriAnalysisSession: Sendable {
         let strict: Int32 = environment["AEGINEXT_KOUMORI_STRICT_OFFLOAD"] == "1" ? 1 : 0
         var created: UInt64 = 0
         let status = aegnext_koumori_session_create(backend, cache.path, variants?.path, Self.deviceIdentity,
-                                                   diagnostics, strict, &created)
+                                                   diagnostics, strict, KoumoriNativeCoreMLEncoder.create,
+                                                   KoumoriNativeCoreMLEncoder.encode, KoumoriNativeCoreMLEncoder.release, &created)
         guard status == 0, created != 0 else {
             throw EngineError(message: "无法建立 Koumori 分析会话。")
         }

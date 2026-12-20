@@ -42,11 +42,17 @@ public sealed class MobileKoumoriSession : IDisposable, IAsyncDisposable
             {
                 token.ThrowIfCancellationRequested();
                 using var audio = new KoumoriPcmFile(pcmPath, sampleCount);
-                var requested = KoumoriEncoderRuntime.SelectBackend(options);
                 var model = await KoumoriModelIdentity.ReadAsync(modelDirectory, token).ConfigureAwait(false);
+                var variantRoot = encoderVariantDirectory ?? options.EncoderVariantDirectory ?? Path.Combine(model.Directory, "Variants");
+                var requested = KoumoriEncoderRuntime.SelectBackend(options);
+                if (options.Backend == MobileKoumoriBackend.Auto && requested == MobileKoumoriBackend.CoreMl
+                    && options.ExternalEncoderFactory is not null && HasNativeVariant(variantRoot))
+                {
+                    requested = MobileKoumoriBackend.CoreMlNative;
+                }
                 var loaded = Stopwatch.GetTimestamp();
                 await AcquireResidentModelAsync().ConfigureAwait(false);
-                var reused = await PrepareAnalyzerAsync(model, requested, encoderVariantDirectory, token).ConfigureAwait(false);
+                var reused = await PrepareAnalyzerAsync(model, requested, variantRoot, token).ConfigureAwait(false);
                 var modelLoad = Stopwatch.GetElapsedTime(loaded).TotalMilliseconds;
                 KoumoriAnalysisResult prediction;
                 try
@@ -90,6 +96,12 @@ public sealed class MobileKoumoriSession : IDisposable, IAsyncDisposable
         }
     }
 
+    private static bool HasNativeVariant(string root)
+    {
+        return !string.IsNullOrWhiteSpace(root) && (File.Exists(Path.Combine(root, "coreml-native", "variant.json"))
+            || (Path.GetFileName(Path.TrimEndingDirectorySeparator(root)) == "coreml-native" && File.Exists(Path.Combine(root, "variant.json"))));
+    }
+
     private async ValueTask AcquireResidentModelAsync()
     {
         if (ReferenceEquals(residentOwner, this))
@@ -108,22 +120,25 @@ public sealed class MobileKoumoriSession : IDisposable, IAsyncDisposable
         residentOwner = this;
     }
 
-    private async Task<bool> PrepareAnalyzerAsync(KoumoriModelIdentity model, MobileKoumoriBackend requested, string? variantDirectory, CancellationToken token)
+    private async Task<bool> PrepareAnalyzerAsync(KoumoriModelIdentity model, MobileKoumoriBackend requested, string variantDirectory, CancellationToken token)
     {
-        var variantBackend = KoumoriEncoderRuntime.VariantBackend(requested);
+        var variantBackend = requested == MobileKoumoriBackend.CoreMlNative ? "coreml-native" : KoumoriEncoderRuntime.VariantBackend(requested);
         KoumoriEncoderVariant? variant = null;
         string? unavailable = null;
         if (variantBackend.Length != 0)
         {
             try
             {
-                variant = await KoumoriEncoderVariant.ReadAsync(variantDirectory ?? options.EncoderVariantDirectory ?? Path.Combine(model.Directory, "Variants"),
-                    variantBackend, model, token).ConfigureAwait(false);
+                variant = await KoumoriEncoderVariant.ReadAsync(variantDirectory, variantBackend, model, token).ConfigureAwait(false);
             }
             catch (Exception error) when (!token.IsCancellationRequested && KoumoriEncoderRuntime.CanFallback(error))
             {
                 unavailable = error.Message;
             }
+        }
+        if (requested == MobileKoumoriBackend.CoreMlNative && (variant?.Files is null || options.ExternalEncoderFactory is null))
+        {
+            unavailable ??= "The native Koumori encoder or its platform loader is unavailable.";
         }
         var stamp = $"{model.Stamp}|{requested}|{variant?.Stamp}|{unavailable}";
         if (analyzer is not null && stamp == loadedStamp)
@@ -147,11 +162,21 @@ public sealed class MobileKoumoriSession : IDisposable, IAsyncDisposable
         {
             try
             {
-                var runtime = new KoumoriEncoderRuntime(options, requested, model, variant);
-                analyzer = await runtime.LoadAsync(model, variant, token).ConfigureAwait(false);
+                if (requested == MobileKoumoriBackend.CoreMlNative)
+                {
+                    var compiled = variant!;
+                    await compiled.VerifyAsync(token).ConfigureAwait(false);
+                    analyzer = await KoumoriAnalyzer.LoadExternalEncoderAsync(model.Directory,
+                        () => options.ExternalEncoderFactory!(compiled.Path), token).ConfigureAwait(false);
+                }
+                else
+                {
+                    var runtime = new KoumoriEncoderRuntime(options, requested, model, variant);
+                    analyzer = await runtime.LoadAsync(model, variant, token).ConfigureAwait(false);
+                }
                 backend = requested;
                 encoderVariant = variant?.Precision ?? "fp32";
-                profilePending = options.Diagnostics;
+                profilePending = options.Diagnostics && requested != MobileKoumoriBackend.CoreMlNative;
             }
             catch (Exception error) when (!token.IsCancellationRequested && KoumoriEncoderRuntime.CanFallback(error))
             {

@@ -3,6 +3,7 @@ using AegiNext.Mobile.Engine;
 
 namespace AegiNext.Mobile.KoumoriSession.Tests;
 
+[Collection("Koumori resident model")]
 public sealed class KoumoriSessionTests
 {
     [KoumoriSessionFixtureFact]

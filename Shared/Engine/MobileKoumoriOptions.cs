@@ -1,3 +1,5 @@
+using AegiNext.Koumori;
+
 namespace AegiNext.Mobile.Engine;
 
 public sealed class MobileKoumoriOptions
@@ -9,6 +11,7 @@ public sealed class MobileKoumoriOptions
     public string? QnnBackendLibraryPath { get; init; }
     public string? QnnSkeletonDirectory { get; init; }
     public string? EncoderVariantDirectory { get; init; }
+    public Func<string, IKoumoriExternalEncoder>? ExternalEncoderFactory { get; init; }
     public bool Diagnostics { get; init; }
     public bool RequireFullEncoderOffload { get; init; }
 }

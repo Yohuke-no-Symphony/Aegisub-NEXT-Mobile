@@ -82,6 +82,7 @@ public static class MobileKoumori
     {
         MobileKoumoriBackend.CoreMl => "coreml",
         MobileKoumoriBackend.CoreMlGpu => "coreml-gpu",
+        MobileKoumoriBackend.CoreMlNative => "coreml-native",
         MobileKoumoriBackend.Qnn => "qnn",
         MobileKoumoriBackend.Nnapi => "nnapi",
         _ => "cpu"

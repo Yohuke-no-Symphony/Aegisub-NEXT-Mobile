@@ -7,5 +7,6 @@ public enum MobileKoumoriBackend
     CoreMl,
     Qnn,
     Nnapi,
-    CoreMlGpu
+    CoreMlGpu,
+    CoreMlNative = 6
 }

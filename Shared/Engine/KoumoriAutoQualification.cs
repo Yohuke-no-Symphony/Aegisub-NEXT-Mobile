@@ -12,6 +12,7 @@ internal static class KoumoriAutoQualification
     // Revise these identifiers when provider options affecting numerical results or graph placement change.
     private const string QNN_CONFIGURATION = "qnn-htp-fp16-embedded-context-v1";
     private const string COREML_CONFIGURATION = "coreml-mlprogram-ane-static-v1";
+    private const string COREML_NATIVE_CONFIGURATION = "coreml-native-ane-precompiled-v1";
 
     internal static string? RejectionReason(MobileKoumoriOptions options, MobileKoumoriBackend backend,
         KoumoriModelIdentity model, KoumoriEncoderVariant? variant)
@@ -51,6 +52,13 @@ internal static class KoumoriAutoQualification
                 platform = "ios";
                 backendName = "coreml";
                 configuration = COREML_CONFIGURATION;
+                runtimeIdentity = "coreml-system";
+            }
+            else if (backend == MobileKoumoriBackend.CoreMlNative && OperatingSystem.IsIOS())
+            {
+                platform = "ios";
+                backendName = "coreml-native";
+                configuration = COREML_NATIVE_CONFIGURATION;
                 runtimeIdentity = "coreml-system";
             }
             else
