@@ -2,6 +2,7 @@
 set -euo pipefail
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/koumori-assets.sh"
 
 build_info="$AEGINEXT_NATIVE_DIR/build-info.txt"
 if [[ ! -f $build_info || $(sed -n 's/^MobileBridgeSHA256=//p' "$build_info") != "$(mobile_bridge_sha256)" ]]; then
@@ -14,13 +15,29 @@ fi
 
 resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
 mkdir -p -- "$resources/Models" "$resources/Licenses"
-[[ -f "$AEGINEXT_NATIVE_DIR/Koumori/manifest.json" ]] || { printf 'Missing Koumori model. Run Distribution/build-core.sh.\n' >&2; exit 1; }
-rm -rf -- "$resources/Models/Koumori/Variants"
-/usr/bin/ditto "$AEGINEXT_NATIVE_DIR/Koumori" "$resources/Models/Koumori"
-variant="$resources/Models/Koumori/Variants/coreml/variant.json"
-if [[ -f $variant && $(jq -er '.validationStatus' "$variant") != passed && ${AEGINEXT_KOUMORI_TEST_VARIANTS:-0} != 1 ]]; then
-    rm -rf -- "$resources/Models/Koumori/Variants"
-fi
+model="$AEGINEXT_NATIVE_DIR/Koumori"
+destination_model="$resources/Models/Koumori"
+[[ -f "$model/manifest.json" ]] || fail 'Missing Koumori model. Run Distribution/build-core.sh.'
+verify_apple_koumori_variants "$model" "$build_info" 1
+mkdir -p -- "$destination_model"
+rm -rf -- "$destination_model/Variants"
+for item in "$model/"*; do
+    [[ ${item##*/} != Variants ]] || continue
+    /usr/bin/ditto "$item" "$destination_model/${item##*/}"
+done
+for backend in "${apple_koumori_backends[@]}"; do
+    variant="$model/Variants/$backend"
+    [[ -f "$variant/variant.json" ]] || continue
+    if [[ $(jq -er '.validationStatus' "$variant/variant.json") != passed && ${AEGINEXT_KOUMORI_TEST_VARIANTS:-0} != 1 ]]; then
+        continue
+    fi
+    encoder=$(jq -er '.encoderFile' "$variant/variant.json")
+    target="$destination_model/Variants/$backend"
+    mkdir -p -- "$target"
+    /usr/bin/ditto "$variant/variant.json" "$target/variant.json"
+    /usr/bin/ditto "$variant/$encoder" "$target/$encoder"
+    verify_koumori_variant "$backend" "$destination_model" "$target"
+done
 /usr/bin/ditto "$AEGINEXT_NATIVE_DIR/KoumoriNotices" "$resources/Licenses/Koumori"
 [[ ${AEGINEXT_SHARED_RENDERER:-NO} == YES ]] || exit 0
 case "$PLATFORM_NAME" in

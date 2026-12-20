@@ -2,6 +2,7 @@
 
 koumori_version=2026.10.25.14
 koumori_manifest_sha=4f458195635707879f5151a03e837d22ef25a38c6acac14cbff7ce7799b6c7b0
+koumori_distribution=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
 verify_koumori_model() {
     local model_dir=$1 expected_manifest=$2 component file hash
@@ -19,10 +20,21 @@ verify_koumori_model() {
 
 verify_koumori_variant() {
     local backend=$1 model_dir=$2 source=$3
+    local allow_candidate=${4:-${AEGINEXT_KOUMORI_TEST_VARIANTS:-0}}
     local manifest="$source/variant.json" file digest status
     [[ -f $manifest && ! -L $source && ! -L $manifest ]] || fail 'Koumori variant paths must be regular files/directories.'
+    if [[ $backend == coreml-native ]]; then
+        if [[ $allow_candidate == 1 ]]; then
+            python3 -B "$koumori_distribution/verify_koumori_native.py" "$model_dir" "$source" --allow-candidate ||
+                fail 'Native Core ML variant verification failed.'
+        else
+            python3 -B "$koumori_distribution/verify_koumori_native.py" "$model_dir" "$source" ||
+                fail 'Native Core ML variant verification failed.'
+        fi
+        return 0
+    fi
     status=$(jq -er '.validationStatus' "$manifest")
-    [[ $status == passed || ( $status == candidate && ${AEGINEXT_KOUMORI_TEST_VARIANTS:-0} == 1 ) ]] ||
+    [[ $status == passed || ( $status == candidate && $allow_candidate == 1 ) ]] ||
         fail 'The Koumori variant has not passed validation. Test builds can set AEGINEXT_KOUMORI_TEST_VARIANTS=1.'
     [[ $(jq -er '.schemaVersion' "$manifest") == 1 && $(jq -er '.backend' "$manifest") == "$backend" ]] ||
         fail 'Koumori variant schema or backend mismatch.'
@@ -40,20 +52,30 @@ verify_koumori_variant() {
 prepare_koumori_variant() {
     local backend=$1 model_dir=$2
     local variants=${AEGINEXT_KOUMORI_VARIANTS_DIR:-"$mobile_root/../aegi-next-koumori/artifacts/models/mobile-acceleration-$koumori_version"}
-    local source="$variants/$backend" file
-    [[ -f "$source/variant.json" ]] || return 0
-    if [[ -z ${AEGINEXT_KOUMORI_VARIANTS_DIR:-} && ${AEGINEXT_KOUMORI_TEST_VARIANTS:-0} != 1 &&
-          $(jq -er '.validationStatus' "$source/variant.json") != passed ]]; then
+    local source="$variants/$backend" destination="$model_dir/Variants/$backend" file status
+    [[ -e $source || -L $source ]] || return 0
+    [[ -d $source && ! -L $source ]] || fail "Invalid Koumori variant directory for $backend."
+    [[ -e "$source/variant.json" || -L "$source/variant.json" ]] || return 0
+    [[ -f "$source/variant.json" && ! -L "$source/variant.json" ]] ||
+        fail "Invalid Koumori variant directory for $backend."
+    status=$(jq -er '.validationStatus' "$source/variant.json")
+    if [[ $status == candidate && ${AEGINEXT_KOUMORI_TEST_VARIANTS:-0} != 1 ]]; then
         return 0
     fi
     verify_koumori_variant "$backend" "$model_dir" "$source"
     file=$(jq -er '.encoderFile' "$source/variant.json")
-    mkdir -p -- "$model_dir/Variants/$backend"
-    cp -P -- "$source/variant.json" "$source/$file" "$model_dir/Variants/$backend/"
+    mkdir -p -- "$destination"
+    cp -P -- "$source/variant.json" "$destination/"
+    if [[ $backend == coreml-native ]]; then
+        cp -RP -- "$source/$file" "$destination/"
+    else
+        cp -P -- "$source/$file" "$destination/"
+    fi
+    verify_koumori_variant "$backend" "$model_dir" "$destination"
 }
 
 prepare_koumori_model() {
-    local backend=${1:-}
+    local backend
     local source_model=${AEGINEXT_KOUMORI_MODEL_DIR:-"$source_repository/Models/koumori"}
     if [[ ! -f "$source_model/manifest.json" && -z ${AEGINEXT_KOUMORI_MODEL_DIR:-} ]]; then
         source_model="$mobile_root/../aegi-next-koumori/artifacts/model"
@@ -62,9 +84,9 @@ prepare_koumori_model() {
     mkdir -p -- "$staging/Koumori" "$staging/KoumoriNotices" "$staging/ort"
     cp -P -- "$source_model"/{manifest.json,frontend.json,decoder.json,model.onnx,snap-model.onnx,encoder.onnx,encoder-frontend.json,WHISPER-LICENSE.txt} "$staging/Koumori/"
     verify_koumori_model "$staging/Koumori" "$koumori_manifest_sha"
-    if [[ -n $backend ]]; then
-        prepare_koumori_variant "$backend" "$staging/Koumori"
-    fi
+    for backend in "$@"; do
+        if [[ -n $backend ]]; then prepare_koumori_variant "$backend" "$staging/Koumori"; fi
+    done
 
     local ort_project="$staging/ort/RuntimeAssets.csproj" cache
     ort_version=$(xmllint --xpath 'string(//PackageVersion[@Include="Microsoft.ML.OnnxRuntime"]/@Version)' "$source_root/Directory.Packages.props")

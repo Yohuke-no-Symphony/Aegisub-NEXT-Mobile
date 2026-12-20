@@ -182,10 +182,13 @@ printf 'CoreCommit=%s\nCoreStatus=%s\nCorePatchSHA256=%s\nMobileBridgeSHA256=%s\
 
 printf 'Koumori=%s\nKoumoriManifestSHA256=%s\nKoumoriPatchSHA256=%s\nONNXRuntime=%s\n' \
     "$koumori_version" "$koumori_manifest_sha" "$(shasum -a 256 "$koumori_patch" | awk '{print $1}')" "$ort_version" >> "$staging/build-info.txt"
-if [[ -f "$staging/Koumori/Variants/coreml/variant.json" ]]; then
-    printf 'KoumoriVariantManifestSHA256=%s\n' \
-        "$(shasum -a 256 "$staging/Koumori/Variants/coreml/variant.json" | awk '{print $1}')" >> "$staging/build-info.txt"
-fi
+for backend in "${apple_koumori_backends[@]}"; do
+    variant="$staging/Koumori/Variants/$backend/variant.json"
+    if [[ -f $variant ]]; then
+        printf '%s=%s\n' "$(apple_koumori_variant_key "$backend")" \
+            "$(shasum -a 256 "$variant" | awk '{print $1}')" >> "$staging/build-info.txt"
+    fi
+done
 deliverables=("$engine_name.xcframework" build-info.txt Koumori KoumoriNotices)
 if $shared_renderer; then
     printf 'SkiaSharp=%s\nHarfBuzzSharp=%s\nPreviewPatchSHA256=%s\nPreviewSourceSHA256=%s\n' \
