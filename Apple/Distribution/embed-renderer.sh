@@ -17,6 +17,10 @@ mkdir -p -- "$resources/Models" "$resources/Licenses"
 [[ -f "$AEGINEXT_NATIVE_DIR/Koumori/manifest.json" ]] || { printf 'Missing Koumori model. Run Distribution/build-core.sh.\n' >&2; exit 1; }
 rm -rf -- "$resources/Models/Koumori/Variants"
 /usr/bin/ditto "$AEGINEXT_NATIVE_DIR/Koumori" "$resources/Models/Koumori"
+variant="$resources/Models/Koumori/Variants/coreml/variant.json"
+if [[ -f $variant && $(jq -er '.validationStatus' "$variant") != passed && ${AEGINEXT_KOUMORI_TEST_VARIANTS:-0} != 1 ]]; then
+    rm -rf -- "$resources/Models/Koumori/Variants"
+fi
 /usr/bin/ditto "$AEGINEXT_NATIVE_DIR/KoumoriNotices" "$resources/Licenses/Koumori"
 [[ ${AEGINEXT_SHARED_RENDERER:-NO} == YES ]] || exit 0
 case "$PLATFORM_NAME" in
