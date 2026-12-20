@@ -184,7 +184,12 @@ internal sealed class KoumoriTimingReview(WorkbenchScreen screen, Action<JsonObj
             }
         });
         Host.Changed += Schedule;
-        form.Closed += () => Host.Changed -= Schedule;
+        Host.TasksChanged += Schedule;
+        form.Closed += () =>
+        {
+            Host.Changed -= Schedule;
+            Host.TasksChanged -= Schedule;
+        };
         Update();
         form.Show();
     }

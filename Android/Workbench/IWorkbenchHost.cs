@@ -39,7 +39,10 @@ internal interface IWorkbenchHost
         get;
     }
     event Action? Changed;
+    event Action? TasksChanged;
+    event Action? AudioAnalysisChanged;
     event Action? PausedPositionChanged;
+    AudioAnalysisSnapshot? AudioSnapshot { get; }
     PlaybackSpan? TimelineSelection { get; }
     bool LoopPlayback { get; }
     ProjectWorkspaceState ProjectWorkspace { get; }

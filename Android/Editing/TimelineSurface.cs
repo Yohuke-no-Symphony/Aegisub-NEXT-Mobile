@@ -16,16 +16,7 @@ internal sealed partial class TimelineSurface : View
     private EditingTimestamp[] dragBoundaries = [];
     private double[] modelStarts = [];
     private double[] modelEnds = [];
-    private EditingTimestamp[] energyBoundaries = [];
-    private double energyPeakSeconds;
-    private JsonArray? peaks;
-    private Bitmap? audioBitmap;
-    private Bitmap? spectrumBitmap;
     private readonly RectF audioBounds = new();
-    private double graphStart;
-    private double graphEnd;
-    private bool graphRunning;
-    private bool graphDisposed;
     private Color selectedColor;
     private Color inactiveColor;
     private Color startColor;
@@ -71,7 +62,6 @@ internal sealed partial class TimelineSurface : View
     private string edge = "";
     private EditingTimestamp? trimBoundary;
     private EditingTimestamp? classicStart;
-    private long graphVersion;
     private WorkbenchUi Ui => screen.Ui;
     private IWorkbenchHost Host => screen.Host;
     private float Header => Math.Min(Ui.Unit(112), Math.Max(Ui.Unit(60), Width * .16f));
@@ -92,6 +82,7 @@ internal sealed partial class TimelineSurface : View
         this.screen = screen;
         accessibility = new(this);
         screen.AudioTrackHeights.Changed += OnAudioTrackHeightsChanged;
+        Host.AudioAnalysisChanged += RefreshGraph;
         AndroidX.Core.View.ViewCompat.SetAccessibilityDelegate(this, accessibility);
         Focusable = true;
         Clickable = true;
@@ -159,6 +150,7 @@ internal sealed partial class TimelineSurface : View
     {
         base.OnSizeChanged(width, height, oldWidth, oldHeight);
         viewportNeedsLayout = true;
+        RefreshGraph();
     }
 
     private void LayoutViewport()
@@ -211,137 +203,6 @@ internal sealed partial class TimelineSurface : View
     private Color SettingColor(string key, string fallback)
     {
         return WorkbenchUi.FromCss(Host.Settings.At(key)?.ToString() ?? fallback, fallback);
-    }
-
-    private void RefreshGraph()
-    {
-        var version = ++graphVersion;
-        PostDelayed(() =>
-        {
-            if (version == graphVersion && !graphRunning && !graphDisposed && IsAttachedToWindow && Width > Header)
-            {
-                LoadGraph(version);
-            }
-        }, 70);
-    }
-
-    private async void LoadGraph(long version)
-    {
-        graphRunning = true;
-        try
-        {
-            var start = origin;
-            var end = ProjectTime(Width);
-            var shift = EditingTimestamp.From(Host.State["media"]?["playbackOrigin"]);
-            var request = new JsonObject
-            {
-                ["kind"] = "audioGraph",
-                ["start"] = start + shift.Seconds,
-                ["end"] = end + shift.Seconds,
-                ["width"] = Math.Min(768, Math.Max(1, Width - (int)Header)),
-                ["includeEnergyBoundaries"] = AudioSnap
-            };
-            var graph = await Task.Run(() => Host.Query(request));
-            if (version != graphVersion || graphDisposed || !IsAttachedToWindow)
-            {
-                return;
-            }
-            peaks = graph["peaks"] as JsonArray;
-            energyPeakSeconds = graph.Number("energySampleStride") / AudioAnalysis.GRAPH_SAMPLE_RATE;
-            energyBoundaries = (graph["energyBoundarySamples"] as JsonArray ?? [])
-                .Select(sample => new EditingTimestamp(sample!.GetValue<long>(), AudioAnalysis.GRAPH_SAMPLE_RATE) - shift).ToArray();
-            var (wave, spectrum) = CreateAudioBitmaps(graph);
-            audioBitmap?.Dispose();
-            audioBitmap = wave;
-            spectrumBitmap?.Dispose();
-            spectrumBitmap = spectrum;
-            graphStart = start;
-            graphEnd = end;
-            Invalidate();
-        }
-        catch (IOException)
-        {
-            peaks = null;
-            energyBoundaries = [];
-        }
-        catch (ObjectDisposedException)
-        {
-            peaks = null;
-            energyBoundaries = [];
-        }
-        catch (OperationCanceledException)
-        {
-            energyBoundaries = [];
-        }
-        finally
-        {
-            graphRunning = false;
-            if (!graphDisposed && IsAttachedToWindow && version != graphVersion)
-            {
-                RefreshGraph();
-            }
-        }
-    }
-
-    private (Bitmap? Wave, Bitmap? Spectrum) CreateAudioBitmaps(JsonObject graph)
-    {
-        if (graph["peaks"] is not JsonArray bins || bins.Count == 0)
-        {
-            return (null, null);
-        }
-        var width = bins.Count;
-        const int height = 96;
-        var wavePixels = new int[width * height];
-        var spectrumPixels = new int[width * height];
-        var spectrum = graph["spectrum"] as JsonArray;
-        var waveColor = SettingColor("AudioGraph.Waveform", "#79D5DBB0").ToArgb();
-        var low = SettingColor("AudioGraph.Low", "#161A22");
-        var mid = SettingColor("AudioGraph.Mid", "#2F53AC");
-        var high = SettingColor("AudioGraph.High", "#FFF816");
-        var display = Host.Settings["AudioAnalysis"]?["Display"];
-        var gain = display.Number("WaveformGain", 1);
-        var brightness = display.Number("SpectrumBrightness", 1);
-        var contrast = display.Number("SpectrumContrast", 1);
-        var showWave = Show("TimelineWaveformVisible", true);
-        var showSpectrum = Show("TimelineSpectrumVisible", false);
-        var palette = new int[256];
-        for (var i = 0; i < palette.Length; i++)
-        {
-            var fraction = Math.Clamp((i / 255d - 0.5) * contrast + 0.5, 0, 1) * brightness;
-            var from = fraction <= 0.5 ? low : mid;
-            var to = fraction <= 0.5 ? mid : high;
-            var mix = Math.Clamp(fraction <= 0.5 ? fraction * 2 : (fraction - 0.5) * 2, 0, 1);
-            int Blend(byte a, byte b) => (int)(a + (b - a) * mix);
-            palette[i] = Color.Rgb(Blend(from.R, to.R), Blend(from.G, to.G), Blend(from.B, to.B)).ToArgb();
-        }
-        for (var x = 0; x < width; x++)
-        {
-            if (showSpectrum && spectrum != null && x < spectrum.Count && spectrum[x] is JsonArray bands && bands.Count != 0)
-            {
-                for (var bin = 0; bin < bands.Count; bin++)
-                {
-                    var value = Math.Clamp(bands[bin]?.GetValue<double>() ?? 0, 0, 1);
-                    var argb = palette[(int)(255 * value)];
-                    var first = height - (bin + 1) * height / bands.Count;
-                    var last = height - bin * height / bands.Count;
-                    for (var y = first; y < last; y++)
-                    {
-                        spectrumPixels[y * width + x] = argb;
-                    }
-                }
-            }
-            if (showWave)
-            {
-                var top = Math.Clamp((int)((1 - bins[x].Number("max") * gain) * (height - 1) / 2), 0, height - 1);
-                var bottom = Math.Clamp((int)((1 - bins[x].Number("min") * gain) * (height - 1) / 2), 0, height - 1);
-                for (var y = top; y <= bottom; y++)
-                {
-                    wavePixels[y * width + x] = waveColor;
-                }
-            }
-        }
-        return (showWave ? Bitmap.CreateBitmap(wavePixels, width, height, Bitmap.Config.Argb8888!) : null,
-            showSpectrum ? Bitmap.CreateBitmap(spectrumPixels, width, height, Bitmap.Config.Argb8888!) : null);
     }
 
     private float TimeX(double time) => Header + (float)((time - origin) * Scale);
@@ -734,10 +595,8 @@ internal sealed partial class TimelineSurface : View
         {
             ResetAudioTrackResize();
             screen.AudioTrackHeights.Changed -= OnAudioTrackHeightsChanged;
-            graphDisposed = true;
-            ++graphVersion;
-            audioBitmap?.Dispose();
-            spectrumBitmap?.Dispose();
+            Host.AudioAnalysisChanged -= RefreshGraph;
+            DisposeAudioGraph();
             paint.Dispose();
             audioBounds.Dispose();
         }
@@ -1259,12 +1118,19 @@ internal sealed partial class TimelineSurface : View
                 nearest = EditingTimestamp.FromSeconds(model.Value);
             }
         }
-        if (nearest != null || !AudioSnap || tolerance < energyPeakSeconds / 2)
+        if (nearest != null || !AudioSnap || Host.AudioSnapshot is not { } audio)
         {
             return nearest;
         }
-        var energy = Closest(energyBoundaries, time, tolerance, point => point.Seconds);
-        return energy is { } boundary && boundary.CompareTo(EditingTimestamp.Zero) >= 0 ? boundary : null;
+        var shift = EditingTimestamp.From(Host.State["media"]?["playbackOrigin"]);
+        var rate = AudioPcmFile.GRAPH_SAMPLE_RATE;
+        var energy = audio.Waveform.EnergyBoundary((time + shift.Seconds) * rate, tolerance * rate);
+        if (energy is { } boundary)
+        {
+            var projectTime = new EditingTimestamp(boundary, rate) - shift;
+            return projectTime.CompareTo(EditingTimestamp.Zero) >= 0 ? projectTime : null;
+        }
+        return null;
     }
 
     private (EditingTimestamp Time, EditingTimestamp? Target) Snapped(double time, string? kind = null, bool dragging = false)

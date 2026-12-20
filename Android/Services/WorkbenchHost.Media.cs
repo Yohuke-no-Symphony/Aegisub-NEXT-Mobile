@@ -211,9 +211,11 @@ internal sealed partial class WorkbenchHost
             }
             var previous = selectedFile;
             var oldSource = mediaFile;
-            if (oldSource != source || audioIndex != audio || target is not null)
+            if (oldSource != source || audioIndex != audio || target is not null ||
+                audio is { } streamIndex && audioPcm?.Matches(source, streamIndex, duration) != true)
             {
                 ResetTimingAnalysis();
+                ResetAudioAnalysis();
             }
             mediaFile = source;
             selectedFile = selection;
@@ -232,11 +234,16 @@ internal sealed partial class WorkbenchHost
             mediaIssue = null;
             SaveDraft();
             Refresh();
+            if (audio is { } selectedAudio)
+            {
+                audioPcm ??= new(source, selectedAudio, duration, activity.CacheDir!.AbsolutePath, AudioAnalysis.Decode,
+                    message => global::Android.Util.Log.Info("AegiNextPerf", message));
+                BeginAudioAnalysis();
+            }
             if (AndroidWorkspacePreferences.IsKoumoriSnapEnabled(preferences))
             {
                 BeginTimingIfNeeded();
             }
-            BeginWaveform(source, audio);
         }
         finally
         {
@@ -298,43 +305,12 @@ internal sealed partial class WorkbenchHost
         return Task.CompletedTask;
     }
 
-    private void BeginWaveform(string path, int? audio)
-    {
-        audioWork.Cancel();
-        audioWork = new();
-        pcmFile = null;
-        if (audio is null)
-        {
-            return;
-        }
-        var key = $"{path}|{new FileInfo(path).Length}|{File.GetLastWriteTimeUtc(path).Ticks}|{audio}";
-        var digest = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)));
-        var file = Path.Combine(activity.CacheDir!.AbsolutePath, digest + ".48k.f32");
-        var token = audioWork.Token;
-        Guard(async () =>
-        {
-            if (!File.Exists(file))
-            {
-                var stage = file + Guid.NewGuid().ToString("N");
-                try
-                {
-                    await Task.Run(() => AudioAnalysis.Decode(path, audio.Value, stage, _ => { }, token, AudioAnalysis.GRAPH_SAMPLE_RATE), token);
-                    token.ThrowIfCancellationRequested();
-                    File.Move(stage, file, true);
-                }
-                finally
-                {
-                    File.Delete(stage);
-                }
-            }
-            token.ThrowIfCancellationRequested();
-            pcmFile = file;
-            Refresh();
-        });
-    }
-
     private void ResetTimingAnalysis()
     {
+        if (timingWork is not null && currentTimingTask is { } job && job.Text("state") == "running")
+        {
+            job["state"] = "cancelling";
+        }
         timingWork?.Cancel();
         timingWork = null;
         currentTimingTask = null;
@@ -356,41 +332,43 @@ internal sealed partial class WorkbenchHost
         {
             return;
         }
-        if (mediaFile is not { } source || audioIndex is not { } audio)
+        if (mediaFile is not { } source || audioPcm is not { } pcm)
         {
             throw new IOException("请先选择含音频的媒体。");
         }
         var cancellation = new CancellationTokenSource();
         timingWork = cancellation;
-        var id = Guid.NewGuid().ToString("N");
-        var job = new JsonObject
-        {
-            ["id"] = id, ["kind"] = "koumori", ["title"] = Path.GetFileName(source), ["state"] = "running",
-            ["progress"] = 0d, ["started"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-        };
+        var job = NewAnalysisTask("koumori", source, pcm);
         currentTimingTask = job;
-        timingTasks.Insert(0, job);
         var token = cancellation.Token;
-        var temp = Path.Combine(activity.CacheDir!.AbsolutePath, id + ".f32");
+        var temp = Path.Combine(activity.CacheDir!.AbsolutePath, job.Text("id") + ".f32");
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var started = DateTime.UtcNow;
         try
         {
             Refresh();
-            var last = -1d;
-            var progress = new Progress<double>(v =>
-            {
-                if (!disposed && (string?)job["state"] == "running" && v - last >= 0.01)
-                {
-                    last = v;
-                    job["progress"] = v;
-                    Changed?.Invoke();
-                }
-            });
-            await Task.Run(() => AudioAnalysis.Decode(source, audio, temp, v => ((IProgress<double>)progress).Report(v * .12), token), token);
+            var progress = AnalysisProgress(job);
+            var decoded = await pcm.GetPcmAsync(value => progress.Report(value * .09), token);
+            await Task.Run(() => AudioPcmFile.WriteTimingInput(decoded, temp, AudioPcmFile.TimingSamples(pcm.Duration),
+                value => progress.Report(.09 + .03 * value), token), token);
+            global::Android.Util.Log.Info("AegiNextPerf", $"koumori_pcm_ready source={pcm.Id} elapsed_ms={elapsed.ElapsedMilliseconds}");
             var model = await Task.Run(() => OfflineModel.InstallAsync(activity, token), token);
-            var predicted = await MobileKoumori.AnalyzeAsync(model, temp, new FileInfo(temp).Length / sizeof(float),
-                new Progress<double>(v => ((IProgress<double>)progress).Report(.12 + .88 * v)), token);
+            global::Android.Util.Log.Info("AegiNextPerf", $"koumori_model_ready source={pcm.Id} elapsed_ms={elapsed.ElapsedMilliseconds}");
+            var predicted = await koumori.AnalyzeAsync(model.ModelDirectory, temp, new FileInfo(temp).Length / sizeof(float),
+                new KoumoriTaskProgress(progress), token, encoderVariantDirectory: model.EncoderVariantDirectory);
             token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(pcm, audioPcm) || !ReferenceEquals(cancellation, timingWork))
+            {
+                throw new OperationCanceledException();
+            }
             var results = EngineJson.Object(predicted);
+            job["backend"] = results["backend"]?.DeepClone();
+            job["requestedBackend"] = results["requestedBackend"]?.DeepClone();
+            job["fallbackReason"] = results["fallbackReason"]?.DeepClone();
+            job["encoderProfile"] = results["encoderProfile"]?.DeepClone();
+            job["timingsMilliseconds"] = results["timingsMilliseconds"]?.DeepClone();
+            job["encoderVariant"] = results["encoderVariant"]?.DeepClone();
+            job["reusedSession"] = results["reusedSession"]?.DeepClone();
             var rate = (int?)results["sampleRate"] ?? AudioAnalysis.SAMPLE_RATE;
             var boundaries = new JsonObject();
             foreach (var kind in new[] { "start", "end" })
@@ -408,6 +386,12 @@ internal sealed partial class WorkbenchHost
             snapBoundaries = boundaries;
             job["state"] = "completed";
             job["progress"] = 1;
+            global::Android.Util.Log.Info("AegiNextPerf", $"koumori_ready source={pcm.Id} elapsed_ms={elapsed.ElapsedMilliseconds}");
+            global::Android.Util.Log.Info("AegiNextPerf", $"koumori_backend backend={results.Text("backend", "cpu")} requested={results.Text("requestedBackend")} reused={results["reusedSession"]} variant={results["encoderVariant"]} timings={results["timingsMilliseconds"]} profile={results["encoderProfile"]} fallback={results["fallbackReason"]}");
+            if (koumoriDiagnostics)
+            {
+                await SaveKoumoriDiagnosticsAsync(job.Text("id"), temp, results, started, token);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -430,6 +414,38 @@ internal sealed partial class WorkbenchHost
             {
                 Refresh();
             }
+        }
+    }
+
+    private async Task SaveKoumoriDiagnosticsAsync(string id, string pcm, JsonObject result, DateTime started,
+        CancellationToken token)
+    {
+        try
+        {
+            var external = activity.GetExternalFilesDir("koumori-diagnostics")?.AbsolutePath;
+            if (external is null)
+            {
+                return;
+            }
+            var directory = Directory.CreateDirectory(Path.Combine(external, id)).FullName;
+            await using var stream = File.OpenRead(pcm);
+            var copy = result.DeepClone().AsObject();
+            copy["pcmSha256"] = Convert.ToHexString(await SHA256.HashDataAsync(stream, token));
+            await File.WriteAllBytesAsync(Path.Combine(directory, "prediction.json"), EngineJson.Bytes(copy), token);
+            if (result.Text("encoderProfile") is { Length: > 0 } profile && File.Exists(profile))
+            {
+                File.Copy(profile, Path.Combine(directory, "encoder-profile.json"));
+                var cache = Path.GetDirectoryName(profile)!;
+                foreach (var trace in Directory.EnumerateFiles(cache, "qnn-*.csv").Where(file => File.GetLastWriteTimeUtc(file) >= started))
+                {
+                    File.Copy(trace, Path.Combine(directory, Path.GetFileName(trace)));
+                }
+            }
+            global::Android.Util.Log.Info("AegiNextPerf", $"koumori_diagnostics={directory}");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            global::Android.Util.Log.Warn("AegiNextKoumori", $"Diagnostic export unavailable: {error.Message}");
         }
     }
 
@@ -522,22 +538,37 @@ internal sealed partial class WorkbenchHost
 
     private void HandleTask(string action, string id)
     {
-        if (timingTasks.FirstOrDefault(row => (string?)row?["id"] == id) is { } timing)
+        if (analysisTasks.OfType<JsonObject>().FirstOrDefault(row => row.Text("id") == id) is { } task)
         {
             if (action == "taskCancel")
             {
-                if (ReferenceEquals(timing, currentTimingTask))
+                if (ReferenceEquals(task, currentTimingTask) && timingWork is not null)
                 {
+                    task["state"] = "cancelling";
                     timingWork?.Cancel();
                 }
+                else if (ReferenceEquals(task, currentAudioTask) && audioWork is not null)
+                {
+                    task["state"] = "cancelling";
+                    audioWork.Cancel();
+                }
+                TasksChanged?.Invoke();
             }
             else if (action == "taskDelete")
             {
-                timingTasks.Remove(timing);
+                analysisTasks.Remove(task);
+                Changed?.Invoke();
             }
-            else
+            else if (task.Flag("retryable") && task.Text("resource") == audioPcm?.Id)
             {
-                Guard(AnalyzeTiming);
+                if (task.Text("kind") == "audio")
+                {
+                    BeginAudioAnalysis();
+                }
+                else
+                {
+                    Guard(AnalyzeTiming);
+                }
             }
         }
         else

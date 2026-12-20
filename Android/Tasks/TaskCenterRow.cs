@@ -116,7 +116,7 @@ internal sealed class TaskCenterRow
         progress.Indeterminate = state == "preparing" || checking;
         progress.Progress = (int)Math.Clamp(task.Number("progress") * 1000, 0, 1000);
         var canShare = video && task.Flag("outputAvailable");
-        var canRetry = video && task.Flag("retryable", true) && state is ("interrupted" or "cancelled" or "failed");
+        var canRetry = task.Flag("retryable", video) && state is ("interrupted" or "cancelled" or "failed");
         var needsMedia = video && state == "needsMedia";
         SetVisible(share, canShare);
         SetVisible(retry, canRetry);

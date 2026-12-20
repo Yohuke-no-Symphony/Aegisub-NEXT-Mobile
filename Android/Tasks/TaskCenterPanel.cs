@@ -62,8 +62,13 @@ internal sealed class TaskCenterPanel(WorkbenchUi ui)
         }
 
         empty.Visibility = ViewStates.Gone;
-        form.Closed += () => Host.Changed -= Update;
+        form.Closed += () =>
+        {
+            Host.Changed -= Update;
+            Host.TasksChanged -= Update;
+        };
         Host.Changed += Update;
+        Host.TasksChanged += Update;
         Update();
         form.Show();
     }

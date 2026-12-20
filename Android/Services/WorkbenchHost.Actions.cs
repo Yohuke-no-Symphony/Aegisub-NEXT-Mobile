@@ -228,6 +228,10 @@ internal sealed partial class WorkbenchHost
         DocumentStore.AtomicWrite(localPath, stream => stream.Write(EngineJson.Bytes(local)));
         preferences = DisplaySettings(InspectSettings(settingsFile));
         media.SetVolume((double?)preferences["Volume"] ?? 1);
+        if (key == "AudioAnalysis.Recipe")
+        {
+            BeginAudioAnalysis();
+        }
         Refresh();
     }
 
@@ -277,6 +281,7 @@ internal sealed partial class WorkbenchHost
         })));
         preferences = DisplaySettings(package);
         media.SetVolume((double?)preferences["Volume"] ?? 1);
+        BeginAudioAnalysis();
         var acknowledged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var dialog = new AlertDialog.Builder(activity).SetTitle(L("已导入设置"))!
             .SetMessage(L("移动端支持的设置已应用，桌面专属配置会随设置包导回 PC。"))!

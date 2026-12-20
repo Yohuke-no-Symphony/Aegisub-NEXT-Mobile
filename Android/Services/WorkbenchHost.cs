@@ -15,6 +15,8 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     private readonly Activity activity;
     private readonly DocumentStore documents;
     private readonly MediaPreview media;
+    private readonly MobileKoumoriSession koumori;
+    private readonly bool koumoriDiagnostics;
     private readonly string root;
     private readonly string window;
     private readonly string library;
@@ -24,7 +26,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     private JsonObject session;
     private JsonObject preferences;
     private JsonArray recent;
-    private readonly JsonArray timingTasks = [];
+    private readonly JsonArray analysisTasks = [];
     private JsonObject? currentTimingTask;
     private JsonArray candidates = [];
     private JsonObject snapBoundaries = new();
@@ -34,7 +36,6 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     private string projectDirectory;
     private string? mediaFile;
     private string? selectedFile;
-    private string? pcmFile;
     private int? videoIndex;
     private int? audioIndex;
     private int mediaStreamCount;
@@ -48,7 +49,6 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     private string? clipboardProject;
     private string? settingsTransferStatus;
     private string? authorizingVideoJob;
-    private CancellationTokenSource audioWork = new();
     private CancellationTokenSource? timingWork;
     private int documentGeneration;
     private bool welcome;
@@ -62,6 +62,23 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     internal WorkbenchHost(Activity activity, Bundle? savedInstanceState)
     {
         this.activity = activity;
+        koumoriDiagnostics = System.Environment.GetEnvironmentVariable("AEGINEXT_KOUMORI_DIAGNOSTICS") == "1";
+        var backendName = System.Environment.GetEnvironmentVariable("AEGINEXT_KOUMORI_BACKEND");
+        if (koumoriDiagnostics)
+        {
+            backendName = activity.Intent?.GetStringExtra("aeginext.koumori.backend") ?? backendName;
+        }
+        var koumoriBackend = backendName?.ToLowerInvariant() switch
+        {
+            "cpu" => MobileKoumoriBackend.Cpu,
+            "qnn" => MobileKoumoriBackend.Qnn,
+            "nnapi" => MobileKoumoriBackend.Nnapi,
+            _ => MobileKoumoriBackend.Auto
+        };
+        koumori = new(AndroidKoumoriRuntime.CreateOptions(activity,
+            diagnostics: koumoriDiagnostics,
+            backend: koumoriBackend,
+            requireFullEncoderOffload: System.Environment.GetEnvironmentVariable("AEGINEXT_KOUMORI_STRICT_OFFLOAD") == "1"));
         root = activity.FilesDir!.AbsolutePath;
         window = savedInstanceState?.GetString("workbench.window") ?? WindowForTask(activity.TaskId);
         library = Directory.CreateDirectory(Path.Combine(root, "personal", "library")).FullName;
@@ -131,7 +148,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
             {
                 checking["checkingMedia"] = true;
             }
-            return new(timingTasks.Concat(jobs).Select(row => row?.DeepClone()).ToArray());
+            return new(analysisTasks.Concat(jobs).Select(row => row?.DeepClone()).ToArray());
         }
     }
     public double PositionSeconds => mediaFile is null ? media.Position : media.Position - Origin;
@@ -143,6 +160,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     public bool CanPasteClips => !projectBusy && ReferenceEquals(clipboardCore, core) && clipboardProject == state.Text("id");
     public View Preview => media.View;
     public event Action? Changed;
+    public event Action? TasksChanged;
     public event Action? PausedPositionChanged
     {
         add => media.PausedPositionChanged += value;
@@ -292,12 +310,6 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
             var readable = path is not null && Path.IsPathFullyQualified(path) &&
                 Path.GetFullPath(path).StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal) && File.Exists(path);
             return new JsonObject { ["path"] = readable ? path : null };
-        }
-        if ((string?)request["kind"] == "audioGraph")
-        {
-            return AudioAnalysis.Graph(pcmFile, (double?)request["start"] ?? 0, (double?)request["end"] ?? DurationSeconds,
-                (int?)request["width"] ?? 320, Settings.At("AudioAnalysis.Recipe"), audioWork.Token,
-                request.Flag("includeEnergyBoundaries"));
         }
         Scope(request);
         return EngineJson.Object(core.Query(EngineJson.Bytes(request)));
@@ -464,8 +476,9 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         CancelMediaSelection();
         VideoJobStore.Changed -= OnJobChanged;
         main.RemoveCallbacksAndMessages(null);
-        audioWork.Cancel();
-        timingWork?.Cancel();
+        ResetAudioAnalysis();
+        ResetTimingAnalysis();
+        _ = ReleaseKoumoriAsync(dispose: true);
         imageOperation?.Cancel();
         media.Dispose();
         if (selectedFile is not null && selectedFile != mediaFile)
@@ -474,5 +487,26 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         }
         core.Dispose();
         main.Dispose();
+    }
+
+    internal void ReleaseIdleKoumori() => _ = ReleaseKoumoriAsync(dispose: false);
+
+    private async Task ReleaseKoumoriAsync(bool dispose)
+    {
+        try
+        {
+            if (dispose)
+            {
+                await koumori.DisposeAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                await koumori.ReleaseIdleAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception error)
+        {
+            global::Android.Util.Log.Warn("AegiNextKoumori", error.Message);
+        }
     }
 }

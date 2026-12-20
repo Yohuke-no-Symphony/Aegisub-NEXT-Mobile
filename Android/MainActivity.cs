@@ -99,6 +99,15 @@ public sealed class MainActivity : Activity
         VideoJobStore.ResumeQueued(this);
     }
 
+    public override void OnTrimMemory(TrimMemory level)
+    {
+        base.OnTrimMemory(level);
+        if (level >= TrimMemory.RunningLow)
+        {
+            host?.ReleaseIdleKoumori();
+        }
+    }
+
     protected override void OnSaveInstanceState(Bundle outState)
     {
         host?.OnSaveInstanceState(outState);

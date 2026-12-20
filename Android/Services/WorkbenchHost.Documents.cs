@@ -192,7 +192,7 @@ internal sealed partial class WorkbenchHost
         imageOperation?.Cancel();
         documentGeneration++;
         CancelMediaSelection();
-        audioWork.Cancel();
+        ResetAudioAnalysis();
         ResetTimingAnalysis();
         PersistWorkspacePosition(PositionSeconds);
         media.Load(null, 0, 0);
@@ -207,7 +207,6 @@ internal sealed partial class WorkbenchHost
         clipboardProject = null;
         mediaFile = null;
         selectedFile = null;
-        pcmFile = null;
         videoIndex = null;
         audioIndex = null;
         mediaStreamCount = 0;

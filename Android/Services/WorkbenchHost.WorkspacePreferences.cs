@@ -37,7 +37,12 @@ internal sealed partial class WorkbenchHost
             if (!disposed)
             {
                 workspacePreferences = next;
+                var wasSpectrumVisible = preferences.Flag("TimelineSpectrumVisible", false);
                 next.ApplyTo(preferences);
+                if (!wasSpectrumVisible && preferences.Flag("TimelineSpectrumVisible", false))
+                {
+                    BeginAudioAnalysis();
+                }
                 Refresh();
             }
         });
