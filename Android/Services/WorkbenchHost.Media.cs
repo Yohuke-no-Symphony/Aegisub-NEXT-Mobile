@@ -434,11 +434,11 @@ internal sealed partial class WorkbenchHost
             await File.WriteAllBytesAsync(Path.Combine(directory, "prediction.json"), EngineJson.Bytes(copy), token);
             if (result.Text("encoderProfile") is { Length: > 0 } profile && File.Exists(profile))
             {
-                File.Copy(profile, Path.Combine(directory, "encoder-profile.json"));
+                await CopyDiagnosticAsync(profile, Path.Combine(directory, "encoder-profile.json"), token);
                 var cache = Path.GetDirectoryName(profile)!;
                 foreach (var trace in Directory.EnumerateFiles(cache, "qnn-*.csv").Where(file => File.GetLastWriteTimeUtc(file) >= started))
                 {
-                    File.Copy(trace, Path.Combine(directory, Path.GetFileName(trace)));
+                    await CopyDiagnosticAsync(trace, Path.Combine(directory, Path.GetFileName(trace)), token);
                 }
             }
             global::Android.Util.Log.Info("AegiNextPerf", $"koumori_diagnostics={directory}");
@@ -447,6 +447,14 @@ internal sealed partial class WorkbenchHost
         {
             global::Android.Util.Log.Warn("AegiNextKoumori", $"Diagnostic export unavailable: {error.Message}");
         }
+    }
+
+    private static async Task CopyDiagnosticAsync(string source, string destination, CancellationToken token)
+    {
+        // Create external diagnostics with the destination's normal permissions instead of copying private cache permissions.
+        await using var input = File.OpenRead(source);
+        await using var output = File.Create(destination);
+        await input.CopyToAsync(output, token);
     }
 
     private void ApplyTiming(JsonObject options)

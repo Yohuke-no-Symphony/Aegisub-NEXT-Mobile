@@ -210,8 +210,8 @@ internal sealed class KoumoriEncoderRuntime
         if (options.Diagnostics)
         {
             var directory = cacheDirectory ?? Path.GetTempPath();
-            sessionOptions.EnableProfiling = true;
             sessionOptions.ProfileOutputPathPrefix = Path.Combine(directory, $"encoder-{Guid.NewGuid():N}");
+            sessionOptions.EnableProfiling = true;
             sessionOptions.LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_VERBOSE;
         }
 
