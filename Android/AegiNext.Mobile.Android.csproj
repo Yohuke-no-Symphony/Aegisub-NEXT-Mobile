@@ -34,7 +34,23 @@
     <Exec Command="python3 -B &quot;$(MSBuildThisFileDirectory)Distribution/build-avc.py&quot;" />
   </Target>
   <Target Name="VerifyOfflineInputs" BeforeTargets="PrepareForBuild">
-    <Exec Condition="!Exists('$(AegiNextAndroidInputs)/build-info.txt')" Command="bash &quot;$(MSBuildThisFileDirectory)../Shared/Distribution/prepare-android-inputs.sh&quot; --output &quot;$(AegiNextAndroidInputs)&quot;" />
+    <Exec Condition="!Exists('$(AegiNextAndroidInputs)/build-info.txt') Or '$(AEGINEXT_KOUMORI_VARIANTS_DIR)' != '' Or '$(AEGINEXT_KOUMORI_TEST_VARIANTS)' != '' Or Exists('$(AegiNextAndroidInputs)/Koumori/Variants/qnn/variant.json')" Command="bash &quot;$(MSBuildThisFileDirectory)../Shared/Distribution/prepare-android-inputs.sh&quot; --output &quot;$(AegiNextAndroidInputs)&quot;" />
+    <ItemGroup>
+      <_KoumoriVariant Include="$(AegiNextAndroidInputs)/Koumori/Variants/**/*" />
+      <AndroidAsset Include="@(_KoumoriVariant)" Link="Assets/Koumori/Variants/%(_KoumoriVariant.RecursiveDir)%(_KoumoriVariant.Filename)%(_KoumoriVariant.Extension)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="PrepareQnnInputs" BeforeTargets="PrepareForBuild" DependsOnTargets="VerifyOfflineInputs">
+    <Exec Command="python3 -B &quot;$(MSBuildThisFileDirectory)../Shared/Distribution/prepare_android_qnn.py&quot; --output &quot;$(AegiNextAndroidInputs)&quot;" />
+    <ItemGroup>
+      <_QnnNativeLibrary Include="$(AegiNextAndroidInputs)/Qnn/arm64-v8a/*.so" />
+      <AndroidNativeLibrary Include="@(_QnnNativeLibrary)" Abi="arm64-v8a" />
+      <!-- QNN includes optional FastRPC dependencies and DSP skeletons loaded by the HTP. -->
+      <AndroidNativeLibraryNoJniPreload Include="@(_QnnNativeLibrary->'%(Filename)%(Extension)')" />
+      <AndroidAsset Include="$(AegiNextAndroidInputs)/Qnn/manifest.json" Link="Assets/Qnn/manifest.json" />
+      <_QnnNotice Include="$(AegiNextAndroidInputs)/Qnn/Notices/*" />
+      <AndroidAsset Include="@(_QnnNotice)" Link="Assets/Qnn/Notices/%(_QnnNotice.Filename)%(_QnnNotice.Extension)" />
+    </ItemGroup>
   </Target>
   <!-- ONNX Runtime's Android AAR supplies the native library. The Linux RID fallback supplies a conflicting .so. -->
   <Target Name="ExcludeLinuxOnnxRuntime" AfterTargets="ComputeResolvedFilesToPublishList">

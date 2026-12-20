@@ -18,7 +18,9 @@ resolve_mobile_core
 source_root="$output/source"
 staging=$(mktemp -d "$output/.model.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
-prepare_koumori_model
+prepare_koumori_model qnn
+python3 -B "$mobile_distribution/prepare_android_qnn.py" --output "$output"
+qnn_manifest="$output/Qnn/manifest.json"
 ort_aar="$ort_package/runtimes/android/native/onnxruntime.aar"
 [[ -f "$ort_aar" ]] || fail 'The ONNX Runtime package is missing its Android AAR.'
 ort_android_sha=$(unzip -p "$ort_aar" jni/arm64-v8a/libonnxruntime.so | shasum -a 256 | awk '{print $1}') ||
@@ -27,6 +29,13 @@ printf 'CoreCommit=%s\nCoreBuildPatchSHA256=%s\nKoumori=%s\nKoumoriManifestSHA25
     "$source_commit" "$(shasum -a 256 "$build_patch" | awk '{print $1}')" "$koumori_version" "$koumori_manifest_sha" "$(shasum -a 256 "$koumori_patch" | awk '{print $1}')" \
     "$(shasum -a 256 "$preview_patch" | awk '{print $1}')" "$(shasum -a 256 "$preview_source" | awk '{print $1}')" \
     "$ort_version" "$ort_android_sha" > "$staging/build-info.txt"
+printf 'QNNProvider=%s\nQNNRuntime=%s\nQNNManifestSHA256=%s\n' \
+    "$(jq -er '.providerVersion' "$qnn_manifest")" "$(jq -er '.runtimeVersion' "$qnn_manifest")" \
+    "$(shasum -a 256 "$qnn_manifest" | awk '{print $1}')" >> "$staging/build-info.txt"
+if [[ -f "$staging/Koumori/Variants/qnn/variant.json" ]]; then
+    printf 'KoumoriVariantManifestSHA256=%s\n' \
+        "$(shasum -a 256 "$staging/Koumori/Variants/qnn/variant.json" | awk '{print $1}')" >> "$staging/build-info.txt"
+fi
 
 python3 - "$output" "$staging" <<'PY'
 import fcntl

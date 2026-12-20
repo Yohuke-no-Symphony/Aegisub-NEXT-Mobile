@@ -17,7 +17,43 @@ verify_koumori_model() {
     done
 }
 
+verify_koumori_variant() {
+    local backend=$1 model_dir=$2 source=$3
+    local manifest="$source/variant.json" file digest status
+    [[ -f $manifest && ! -L $source && ! -L $manifest ]] || fail 'Koumori variant paths must be regular files/directories.'
+    status=$(jq -er '.validationStatus' "$manifest")
+    [[ $status == passed || ( $status == candidate && ${AEGINEXT_KOUMORI_TEST_VARIANTS:-0} == 1 ) ]] ||
+        fail 'The Koumori variant has not passed validation. Test builds can set AEGINEXT_KOUMORI_TEST_VARIANTS=1.'
+    [[ $(jq -er '.schemaVersion' "$manifest") == 1 && $(jq -er '.backend' "$manifest") == "$backend" ]] ||
+        fail 'Koumori variant schema or backend mismatch.'
+    [[ $(jq -er '.baseModelId' "$manifest") == $(jq -er '.modelId' "$model_dir/manifest.json") &&
+       $(jq -er '.baseEncoderSha256' "$manifest") == $(jq -er '.encoderSha256' "$model_dir/manifest.json") ]] ||
+        fail 'Koumori variant was derived from a different base encoder.'
+    file=$(jq -er '.encoderFile' "$manifest")
+    digest=$(jq -er '.encoderSha256' "$manifest")
+    [[ $file =~ ^[A-Za-z0-9._-]+\.onnx$ && -f "$source/$file" && ! -L "$source/$file" ]] ||
+        fail 'Koumori variant encoder is missing or has an invalid file name.'
+    [[ $(shasum -a 256 "$source/$file" | awk '{print $1}') == "$digest" ]] ||
+        fail 'Koumori variant encoder checksum mismatch.'
+}
+
+prepare_koumori_variant() {
+    local backend=$1 model_dir=$2
+    local variants=${AEGINEXT_KOUMORI_VARIANTS_DIR:-"$mobile_root/../aegi-next-koumori/artifacts/models/mobile-acceleration-$koumori_version"}
+    local source="$variants/$backend" file
+    [[ -f "$source/variant.json" ]] || return 0
+    if [[ -z ${AEGINEXT_KOUMORI_VARIANTS_DIR:-} && ${AEGINEXT_KOUMORI_TEST_VARIANTS:-0} != 1 &&
+          $(jq -er '.validationStatus' "$source/variant.json") != passed ]]; then
+        return 0
+    fi
+    verify_koumori_variant "$backend" "$model_dir" "$source"
+    file=$(jq -er '.encoderFile' "$source/variant.json")
+    mkdir -p -- "$model_dir/Variants/$backend"
+    cp -P -- "$source/variant.json" "$source/$file" "$model_dir/Variants/$backend/"
+}
+
 prepare_koumori_model() {
+    local backend=${1:-}
     local source_model=${AEGINEXT_KOUMORI_MODEL_DIR:-"$source_repository/Models/koumori"}
     if [[ ! -f "$source_model/manifest.json" && -z ${AEGINEXT_KOUMORI_MODEL_DIR:-} ]]; then
         source_model="$mobile_root/../aegi-next-koumori/artifacts/model"
@@ -26,6 +62,9 @@ prepare_koumori_model() {
     mkdir -p -- "$staging/Koumori" "$staging/KoumoriNotices" "$staging/ort"
     cp -P -- "$source_model"/{manifest.json,frontend.json,decoder.json,model.onnx,snap-model.onnx,encoder.onnx,encoder-frontend.json,WHISPER-LICENSE.txt} "$staging/Koumori/"
     verify_koumori_model "$staging/Koumori" "$koumori_manifest_sha"
+    if [[ -n $backend ]]; then
+        prepare_koumori_variant "$backend" "$staging/Koumori"
+    fi
 
     local ort_project="$staging/ort/RuntimeAssets.csproj" cache
     ort_version=$(xmllint --xpath 'string(//PackageVersion[@Include="Microsoft.ML.OnnxRuntime"]/@Version)' "$source_root/Directory.Packages.props")

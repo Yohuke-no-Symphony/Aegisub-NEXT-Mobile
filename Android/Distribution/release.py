@@ -194,12 +194,24 @@ def main():
         flags = re.search(r":foregroundServiceType\([^)]*\)=0x([0-9a-fA-F]+)", export_service)
         if not flags or int(flags[1], 16) & 0x2001 != 0x2001:
             raise ReleaseError("APK 中的视频压制服务须同时声明 dataSync 和 mediaProcessing。")
+        native_libraries = re.findall(r"(?m)^\s*E: uses-native-library [^\n]*\n((?:[ \t]+A:[^\n]*\n)+)", tree)
+        cdsprpc = next((item for item in native_libraries if '"libcdsprpc.so"' in item), "")
+        if not re.search(r":extractNativeLibs\([^)]*\)=true\b", tree) or not re.search(r":required\([^)]*\)=false\b", cdsprpc):
+            raise ReleaseError("APK 须解包 QNN 原生库并将 FastRPC 系统库 libcdsprpc 声明为可选依赖。")
         model_hash = hashlib.sha256((inputs / "Koumori/manifest.json").read_bytes()).hexdigest()
         avc = json.loads((ANDROID / "build/openh264/build-info.json").read_text())
         license_text = (ANDROID / "Media/Native/Notices/OpenH264-LICENSE.txt").read_bytes()
         provenance = (inputs / "build-info.txt").read_text().rstrip()
         input_hashes = dict(line.split("=", 1) for line in provenance.splitlines())
-        verify_apk(apk, model_hash, avc["librarySHA256"], license_text, input_hashes["ONNXRuntimeAndroidSHA256"])
+        qnn_manifest = (inputs / "Qnn/manifest.json").read_bytes()
+        if hashlib.sha256(qnn_manifest).hexdigest() != input_hashes["QNNManifestSHA256"]:
+            raise ReleaseError("QNN 原生输入与本次构建记录不一致。")
+        variant_path = inputs / "Koumori/Variants/qnn/variant.json"
+        variant = variant_path.read_bytes() if variant_path.is_file() else None
+        variant_digest = hashlib.sha256(variant).hexdigest() if variant is not None else ""
+        if variant_digest != input_hashes.get("KoumoriVariantManifestSHA256", ""):
+            raise ReleaseError("QNN encoder 派生包清单与本次构建记录不一致。")
+        verify_apk(apk, model_hash, avc["librarySHA256"], license_text, input_hashes["ONNXRuntimeAndroidSHA256"], qnn_manifest, variant)
         delivery = stage / "delivery"
         delivery.mkdir()
         artifact = delivery / "AegiNextMobile.apk"

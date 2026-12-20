@@ -204,6 +204,15 @@ if $new_archive || { [[ -f $archive_info ]] && grep -q '^KoumoriManifestSHA256='
     if $new_archive; then expected_koumori_info="$publish/build-info.txt"; fi
     expected_koumori_hash=$(awk -F= '$1 == "KoumoriManifestSHA256" {print $2}' "$expected_koumori_info")
     verify_koumori_model "$app/Models/Koumori" "$expected_koumori_hash"
+    expected_variant_hash=$(awk -F= '$1 == "KoumoriVariantManifestSHA256" {print $2}' "$expected_koumori_info")
+    if [[ -n $expected_variant_hash ]]; then
+        variant="$app/Models/Koumori/Variants/coreml"
+        verify_koumori_variant coreml "$app/Models/Koumori" "$variant"
+        [[ $(shasum -a 256 "$variant/variant.json" | awk '{print $1}') == "$expected_variant_hash" ]] ||
+            fail '归档的 Koumori 加速模型清单校验失败。'
+    elif [[ -e "$app/Models/Koumori/Variants" ]]; then
+        fail '归档包含未记录的 Koumori 加速模型。'
+    fi
     [[ -s "$app/Licenses/Koumori/ONNXRuntime-LICENSE.txt" && -s "$app/Licenses/Koumori/ONNXRuntime-ThirdPartyNotices.txt" ]] ||
         fail '归档缺少 ONNX Runtime 的许可声明。'
 fi

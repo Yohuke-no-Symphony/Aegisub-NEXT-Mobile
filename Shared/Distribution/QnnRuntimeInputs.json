@@ -1,0 +1,147 @@
+{
+  "downloads": {
+    "QNN-EP-LICENSE.txt": {
+      "sha256": "f11e754f932564a0d8a9ad2c233bf671253dde137d3e2ef3082448bbe83e1764",
+      "url": "https://raw.githubusercontent.com/onnxruntime/onnxruntime-qnn/v2.9.0/LICENSE"
+    },
+    "onnxruntime-android-qnn-2.9.0.aar": {
+      "sha256": "a232f448629c0207532193d72d16640c6f46eb5712cc5cdcfb63681278b2133a",
+      "url": "https://repo.maven.apache.org/maven2/com/qualcomm/qti/onnxruntime-android-qnn/2.9.0/onnxruntime-android-qnn-2.9.0.aar"
+    },
+    "qnn-runtime-2.53.0.aar": {
+      "sha256": "19145be81c2a0d9d067a8b9570dbda29686946757f482337cff25fd8126bccb7",
+      "url": "https://repo.maven.apache.org/maven2/com/qualcomm/qti/qnn-runtime/2.53.0/qnn-runtime-2.53.0.aar"
+    }
+  },
+  "libraries": {
+    "libQnnDsp.so": {
+      "architecture": "arm64",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "d9e543ed039842cf36d5f68cbdf813339f6801e34eee43efd547b7a1c636520b"
+    },
+    "libQnnDspV66Skel.so": {
+      "architecture": "hexagon",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "4f456de91112626f049785020e004ba79a9daf78710ed0730d0bffe70aaf34fb"
+    },
+    "libQnnDspV66Stub.so": {
+      "architecture": "arm64",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "906d8059653faa7cc2d325db08d85d4ad1209f6e4f206f7af8ddb39ef7e98c5c"
+    },
+    "libQnnGpu.so": {
+      "architecture": "arm64",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "1e367d1908d5efe22916564ffcd106b60b8f960eb384a82fb60e84d1dca9602d"
+    },
+    "libQnnHtp.so": {
+      "architecture": "arm64",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "327c4d8d0fde344f179e01a45d5f1a87ceb8b2781dc832ee40a16b00ad6354a3"
+    },
+    "libQnnHtpPrepare.so": {
+      "architecture": "arm64",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "76c4c6aebd2a8b2d1b124c883204fec671eb3b8294a9efe95f47b60198a54757"
+    },
+    "libQnnHtpV68Skel.so": {
+      "architecture": "hexagon",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "fd12f7a850abaa3687de484739a2dfd41f790ec6197a331cfd309ea3bd2fcd9b"
+    },
+    "libQnnHtpV68Stub.so": {
+      "architecture": "arm64",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "b51e4917fc991409f9f71c923cacbea688c4820960dd36e5c67da5108ee6a4df"
+    },
+    "libQnnHtpV69Skel.so": {
+      "architecture": "hexagon",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "c3ac6e69319c59da763b5b6d72016d051f40c743e4134fd7ca98ed27ad97305b"
+    },
+    "libQnnHtpV69Stub.so": {
+      "architecture": "arm64",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "8da29c9ac8327c92d31e7d978918c4ea1f0cef073360de3d92d80860b8eb6fb1"
+    },
+    "libQnnHtpV73Skel.so": {
+      "architecture": "hexagon",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "ca2a2b232060b49d521db80ec76ab32bb8e3485975ae4e1858f6fc4bc3985e9c"
+    },
+    "libQnnHtpV73Stub.so": {
+      "architecture": "arm64",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "7398b503abec7f3d8b835cdb06787c8e253b7e6527ed1926d7a5bcd969ac27cb"
+    },
+    "libQnnHtpV75Skel.so": {
+      "architecture": "hexagon",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "5400214425fae9881fb1e482f9c237c2a354c228d72faf43331fd670b5decf6e"
+    },
+    "libQnnHtpV75Stub.so": {
+      "architecture": "arm64",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "843537f1c80c42beecc02df1102a80cd5e6be33cf72383d85035fd9127fbf771"
+    },
+    "libQnnHtpV79Skel.so": {
+      "architecture": "hexagon",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "d367934aa9342ac617e2b7d835be60fd24c5742d8a33dca4e5405260577600d4"
+    },
+    "libQnnHtpV79Stub.so": {
+      "architecture": "arm64",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "857c2ee1ffc341c92284a4247f0259b1a6179fd6cc62d680266368c49589ed7e"
+    },
+    "libQnnHtpV81Skel.so": {
+      "architecture": "hexagon",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "a1e4523c02da0b8eb8e7052d10e1fd9821d4ab9a91e841ff3ed35624e5c2f449"
+    },
+    "libQnnHtpV81Stub.so": {
+      "architecture": "arm64",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "867dc9c397f974fa7d1d52d055d47bc9aaf6cf81ba0d6ba685d230c94323bb9e"
+    },
+    "libQnnHtpV85Skel.so": {
+      "architecture": "hexagon",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "ca168e61f3ed23197c027c74e02ea2514fb7cc1f0a65dbc44341de3c5faa21ae"
+    },
+    "libQnnHtpV85Stub.so": {
+      "architecture": "arm64",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "8d9a454541062af84741c4e7091a7b85b0d0f9fda86bf6e5192350c421529190"
+    },
+    "libQnnSystem.so": {
+      "architecture": "arm64",
+      "archive": "qnn-runtime-2.53.0.aar",
+      "sha256": "edb7a38e50fb1351aa45a21150bf7b21f04ee9ff1276d4e420c23d5462141de3"
+    },
+    "libonnxruntime_providers_qnn.so": {
+      "architecture": "arm64",
+      "archive": "onnxruntime-android-qnn-2.9.0.aar",
+      "sha256": "d233b3c0953f5dd9a47749a215ebbe9718166d450144463c200158c10d379ed6"
+    }
+  },
+  "notices": {
+    "QNN-EP-LICENSE.txt": {
+      "download": "QNN-EP-LICENSE.txt",
+      "sha256": "f11e754f932564a0d8a9ad2c233bf671253dde137d3e2ef3082448bbe83e1764"
+    },
+    "QNN-Runtime-LICENSE.pdf": {
+      "archive": "qnn-runtime-2.53.0.aar",
+      "entry": "LICENSE.pdf",
+      "sha256": "ec1dccfdcba5c6e64126e84199b8362bf4999107bfa567ebe831dbb4c461692b"
+    },
+    "QNN-Runtime-NOTICE.txt": {
+      "archive": "qnn-runtime-2.53.0.aar",
+      "entry": "NOTICE.txt",
+      "sha256": "0c5e8aad3506d0ab881cabaf0dae8de64e1784dc1ee6c873caf24a78fbf01924"
+    }
+  },
+  "providerVersion": "2.9.0",
+  "runtimeVersion": "2.53.0",
+  "schemaVersion": 1
+}
