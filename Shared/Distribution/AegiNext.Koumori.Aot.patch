@@ -1,7 +1,7 @@
 --- a/src/AegiNext.Koumori/KoumoriModelPackage.cs
 +++ b/src/AegiNext.Koumori/KoumoriModelPackage.cs
 @@ -5,14 +5,8 @@
- 
+
  internal sealed class KoumoriModelPackage
  {
 -    private static readonly JsonSerializerOptions jsonOptions = new()
@@ -23,7 +23,7 @@
 -    public byte[]? EncoderModel { get; }
 +    public string? EncoderModel { get; }
      public byte[]? SnapModel { get; }
- 
+
      public static async Task<KoumoriModelPackage> LoadAsync(string directory, CancellationToken cancellationToken)
 @@ -113,7 +107,7 @@
          ValidateFrontend(frontend);
@@ -41,7 +41,7 @@
 -            encoderModel = await ReadVerifiedAsync(root, manifest.EncoderFile!, manifest.EncoderSha256!, cancellationToken).ConfigureAwait(false);
 +            encoderModel = await VerifyModelPathAsync(root, manifest.EncoderFile!, manifest.EncoderSha256!, cancellationToken).ConfigureAwait(false);
          }
- 
+
          var snapModel = manifest.SchemaVersion == 3
 @@ -138,7 +132,7 @@
      {
@@ -54,7 +54,7 @@
          {
 @@ -147,6 +141,31 @@
      }
- 
+
      private static async Task<byte[]> ReadVerifiedAsync(string root, string file, string expectedHash, CancellationToken cancellationToken)
 +    {
 +        var path = ValidatePath(root, file, expectedHash);
@@ -68,7 +68,7 @@
 +        return bytes;
 +    }
 +
-+    private static async Task<string> VerifyModelPathAsync(string root, string file, string expectedHash, CancellationToken cancellationToken)
++    internal static async Task<string> VerifyModelPathAsync(string root, string file, string expectedHash, CancellationToken cancellationToken)
 +    {
 +        var path = ValidatePath(root, file, expectedHash);
 +        await using var stream = File.OpenRead(path);
@@ -85,7 +85,7 @@
          if (string.IsNullOrWhiteSpace(file) || file != Path.GetFileName(file) || file.Contains('\\') || file.Contains('/')
              || file.Contains(':') || file.Contains('\0') || file is "." or ".." || string.IsNullOrWhiteSpace(expectedHash)
 @@ -157,15 +176,7 @@
- 
+
          var path = Path.Combine(root, file);
          RejectSymbolicLink(path);
 -
@@ -99,8 +99,302 @@
 -        return bytes;
 +        return path;
      }
- 
+
      private static void RejectSymbolicLink(string path)
+--- a/src/AegiNext.Koumori/KoumoriAnalyzer.cs
++++ b/src/AegiNext.Koumori/KoumoriAnalyzer.cs
+@@ -1,4 +1,5 @@
+ using Microsoft.ML.OnnxRuntime;
++using System.Diagnostics;
+ using System.Text.Json;
+
+ namespace AegiNext.Koumori;
+@@ -21,7 +22,7 @@
+     private readonly CancellationTokenSource lifetime = new();
+     private int disposed;
+
+-    private KoumoriAnalyzer(KoumoriModelPackage package)
++    private KoumoriAnalyzer(KoumoriModelPackage package, string? encoderModelPath, Action<SessionOptions>? configureEncoder)
+     {
+         this.package = package;
+         frontend = new(package.Frontend);
+@@ -29,48 +30,61 @@
+         {
+             encoderFrontend = new(encoderDefinition);
+         }
+-        using var options = new SessionOptions();
++        using var options = CreateSessionOptions();
++        try
++        {
++            session = new(package.Model, options);
++        }
++        catch
++        {
++            lifetime.Dispose();
++            throw;
++        }
++        try
++        {
++            var inputCount = package.Manifest.SchemaVersion is 2 or 3 ? 2 : 1;
++            ValidateTensor(session.InputMetadata, package.Manifest.InputName, [1, 82, 2048], inputCount);
++            ValidateTensor(session.OutputMetadata, package.Manifest.OutputName, [1, 1024, package.Manifest.Slots, 3]);
++            if (package.Manifest.SchemaVersion is 2 or 3)
++            {
++                ValidateTensor(session.InputMetadata, package.Manifest.ContextInputName!, [1, 768, 512], inputCount);
++                using var encoderOptions = CreateSessionOptions();
++                configureEncoder?.Invoke(encoderOptions);
++                encoderSession = new(encoderModelPath ?? package.EncoderModel!, encoderOptions);
++                ValidateTensor(encoderSession.InputMetadata, package.Manifest.EncoderInputName!, [1, 80, 3000]);
++                ValidateTensor(encoderSession.OutputMetadata, package.Manifest.EncoderOutputName!, [1, 1500, 768]);
++            }
++            if (package.Manifest.SchemaVersion == 3)
++            {
++                snapSession = new(package.SnapModel!, options);
++                ValidateTensor(snapSession.InputMetadata, package.Manifest.InputName, [1, 82, 2048], inputCount);
++                ValidateTensor(snapSession.InputMetadata, package.Manifest.ContextInputName!, [1, 768, 512], inputCount);
++                ValidateTensor(snapSession.OutputMetadata, package.Manifest.OutputName, [1, 1024, package.Manifest.Slots, 3]);
++            }
++        }
++        catch
++        {
++            DisposeSessions();
++            throw;
++        }
++    }
++
++    private static SessionOptions CreateSessionOptions()
++    {
++        var options = new SessionOptions();
+         options.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
+         options.ExecutionMode = ExecutionMode.ORT_SEQUENTIAL;
+         options.IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+         options.InterOpNumThreads = 1;
+         options.AddSessionConfigEntry("optimization.enable_gelu_approximation", "0");
+         options.AddSessionConfigEntry("mlas.enable_gemm_fastmath_arm64_bfloat16", "0");
+-        try
+-        {
+-            session = new(package.Model, options);
+-        }
+-        catch
+-        {
+-            lifetime.Dispose();
+-            throw;
+-        }
+-        try
+-        {
+-            var inputCount = package.Manifest.SchemaVersion is 2 or 3 ? 2 : 1;
+-            ValidateTensor(session.InputMetadata, package.Manifest.InputName, [1, 82, 2048], inputCount);
+-            ValidateTensor(session.OutputMetadata, package.Manifest.OutputName, [1, 1024, package.Manifest.Slots, 3]);
+-            if (package.Manifest.SchemaVersion is 2 or 3)
+-            {
+-                ValidateTensor(session.InputMetadata, package.Manifest.ContextInputName!, [1, 768, 512], inputCount);
+-                encoderSession = new(package.EncoderModel!, options);
+-                ValidateTensor(encoderSession.InputMetadata, package.Manifest.EncoderInputName!, [1, 80, 3000]);
+-                ValidateTensor(encoderSession.OutputMetadata, package.Manifest.EncoderOutputName!, [1, 1500, 768]);
+-            }
+-            if (package.Manifest.SchemaVersion == 3)
+-            {
+-                snapSession = new(package.SnapModel!, options);
+-                ValidateTensor(snapSession.InputMetadata, package.Manifest.InputName, [1, 82, 2048], inputCount);
+-                ValidateTensor(snapSession.InputMetadata, package.Manifest.ContextInputName!, [1, 768, 512], inputCount);
+-                ValidateTensor(snapSession.OutputMetadata, package.Manifest.OutputName, [1, 1024, package.Manifest.Slots, 3]);
+-            }
+-        }
+-        catch
+-        {
+-            DisposeSessions();
+-            throw;
+-        }
+-    }
++        return options;
++    }
++
++    public KoumoriAnalysisMetrics LastMetrics { get; private set; } = new();
++
++    /// <summary>Ends the encoder session profile when profiling was enabled.</summary>
++    public string? EndEncoderProfiling() => encoderSession?.EndProfiling();
+
+     public static string DefaultModelDirectory => Path.Combine(AppContext.BaseDirectory, "models", "koumori");
+
+@@ -88,13 +102,42 @@
+     /// <summary>
+     /// Validates a complete model package and creates its CPU session. Missing or invalid packages fail explicitly.
+     /// </summary>
+-    public static async Task<KoumoriAnalyzer> LoadAsync(string modelDirectory, CancellationToken cancellationToken = default)
++    public static Task<KoumoriAnalyzer> LoadAsync(string modelDirectory, CancellationToken cancellationToken = default)
++    {
++        return LoadCoreAsync(modelDirectory, null, null, null, cancellationToken);
++    }
++
++    /// <summary>
++    /// Configures only the encoder session. An alternative encoder must be a verified file
++    /// with the same Float32 input and output contract as the original encoder.
++    /// </summary>
++    public static Task<KoumoriAnalyzer> LoadEncoderAsync(string modelDirectory, string? encoderModelPath,
++        string? encoderModelSha256, Action<SessionOptions> configureEncoder, CancellationToken cancellationToken = default)
++    {
++        ArgumentNullException.ThrowIfNull(configureEncoder);
++        return LoadCoreAsync(modelDirectory, encoderModelPath, encoderModelSha256, configureEncoder, cancellationToken);
++    }
++
++    private static async Task<KoumoriAnalyzer> LoadCoreAsync(string modelDirectory, string? encoderModelPath,
++        string? encoderModelSha256, Action<SessionOptions>? configureEncoder, CancellationToken cancellationToken)
+     {
+         var package = await KoumoriModelPackage.LoadAsync(modelDirectory, cancellationToken).ConfigureAwait(false);
++        if (configureEncoder is not null && package.EncoderModel is null)
++        {
++            throw new InvalidDataException("This Koumori model has no encoder to accelerate.");
++        }
++
++        if (encoderModelPath is not null)
++        {
++            var fullPath = Path.GetFullPath(encoderModelPath);
++            encoderModelPath = await KoumoriModelPackage.VerifyModelPathAsync(Path.GetDirectoryName(fullPath)!,
++                Path.GetFileName(fullPath), encoderModelSha256 ?? string.Empty, cancellationToken).ConfigureAwait(false);
++        }
++
+         return await Task.Run(() =>
+         {
+             cancellationToken.ThrowIfCancellationRequested();
+-            var analyzer = new KoumoriAnalyzer(package);
++            var analyzer = new KoumoriAnalyzer(package, encoderModelPath, configureEncoder);
+             if (cancellationToken.IsCancellationRequested)
+             {
+                 analyzer.Dispose();
+@@ -137,7 +180,17 @@
+         try
+         {
+             ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
+-            return await Task.Run(() => AnalyzeCoreAsync(source, requested, profile, progress, token), token).ConfigureAwait(false);
++            var metrics = new KoumoriAnalysisMetrics();
++            LastMetrics = metrics;
++            var started = Stopwatch.GetTimestamp();
++            try
++            {
++                return await Task.Run(() => AnalyzeCoreAsync(source, requested, profile, progress, metrics, token), token).ConfigureAwait(false);
++            }
++            finally
++            {
++                metrics.TotalMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
++            }
+         }
+         finally
+         {
+@@ -186,7 +239,7 @@
+     }
+
+     private async Task<KoumoriAnalysisResult> AnalyzeCoreAsync(IKoumoriAudioSource source, KoumoriAnalysisRange requested,
+-        string profile, IProgress<KoumoriAnalysisProgress>? progress, CancellationToken cancellationToken)
++        string profile, IProgress<KoumoriAnalysisProgress>? progress, KoumoriAnalysisMetrics metrics, CancellationToken cancellationToken)
+     {
+         cancellationToken.ThrowIfCancellationRequested();
+         if (requested.StartSample == requested.EndSample)
+@@ -219,6 +272,7 @@
+                 readEnd = Math.Min(sampleCount, checked(pcmStart + pcmLength));
+             }
+
++            var started = Stopwatch.GetTimestamp();
+             var pcm = new float[pcmLength];
+             var readOffset = checked((int)(readStart - pcmStart));
+             var readLength = checked((int)Math.Max(0, readEnd - readStart));
+@@ -242,20 +296,27 @@
+                 read += count;
+             }
+
++            metrics.PcmMilliseconds += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+             if (centerFrame >= lastFrame)
+             {
+                 break;
+             }
+
++            started = Stopwatch.GetTimestamp();
+             var features = frontend.ExtractInput(pcm, pcmStart, centerFrame, totalFrames, cancellationToken);
++            metrics.FrontendMilliseconds += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+             var countFrames = (int)Math.Min(outputFrames, lastFrame - centerFrame);
+-            AnalyzeChunk(features, pcm, countFrames, decoder, cancellationToken);
++            AnalyzeChunk(features, pcm, countFrames, decoder, metrics, cancellationToken);
++            metrics.Chunks++;
+             progress?.Report(new(centerFrame + countFrames - firstFrame, lastFrame - firstFrame));
+         }
+
+         cancellationToken.ThrowIfCancellationRequested();
+         var actualRange = new KoumoriAnalysisRange(Math.Min(requested.StartSample, sampleCount), Math.Min(requested.EndSample, sampleCount));
+-        return decoder.Complete(ModelId, actualRange, sampleCount, cancellationToken);
++        var decodeStarted = Stopwatch.GetTimestamp();
++        var result = decoder.Complete(ModelId, actualRange, sampleCount, cancellationToken);
++        metrics.DecodeMilliseconds += Stopwatch.GetElapsedTime(decodeStarted).TotalMilliseconds;
++        return result;
+     }
+
+     private static long FrameCount(long sampleCount)
+@@ -264,7 +325,7 @@
+     }
+
+     private void AnalyzeChunk(float[] features, float[] pcm, int frameCount, KoumoriDecoder decoder,
+-        CancellationToken cancellationToken)
++        KoumoriAnalysisMetrics metrics, CancellationToken cancellationToken)
+     {
+         using var input = OrtValue.CreateTensorValueFromMemory(features, [1, 82, 2048]);
+         using var run = new RunOptions();
+@@ -273,27 +334,39 @@
+         {
+             if (encoderSession is null)
+             {
++                var started = Stopwatch.GetTimestamp();
+                 using var outputs = session.Run(run, [package.Manifest.InputName], [input], [package.Manifest.OutputName]);
++                metrics.HeadsMilliseconds += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
++                started = Stopwatch.GetTimestamp();
+                 AppendOutput(outputs[0], frameCount, decoder, cancellationToken);
++                metrics.DecodeMilliseconds += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+             }
+             else
+             {
+-                var context = ExtractContext(pcm, run, cancellationToken);
++                var context = ExtractContext(pcm, run, metrics, cancellationToken);
+                 using var contextInput = OrtValue.CreateTensorValueFromMemory(context, [1, 768, 512]);
++                var started = Stopwatch.GetTimestamp();
+                 using var outputs = session.Run(run, [package.Manifest.InputName, package.Manifest.ContextInputName!],
+                     [input, contextInput], [package.Manifest.OutputName]);
++                metrics.HeadsMilliseconds += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                 if (snapSession is null)
+                 {
++                    started = Stopwatch.GetTimestamp();
+                     AppendOutput(outputs[0], frameCount, decoder, cancellationToken);
++                    metrics.DecodeMilliseconds += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                 }
+                 else
+                 {
+                     cancellationToken.ThrowIfCancellationRequested();
++                    started = Stopwatch.GetTimestamp();
+                     using var snapOutputs = snapSession.Run(run, [package.Manifest.InputName, package.Manifest.ContextInputName!],
+                         [input, contextInput], [package.Manifest.OutputName]);
++                    metrics.HeadsMilliseconds += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
++                    started = Stopwatch.GetTimestamp();
+                     var generation = ReadProbabilities(outputs[0], cancellationToken);
+                     var snap = ReadProbabilities(snapOutputs[0], cancellationToken);
+                     decoder.Append(generation, snap, frameCount, cancellationToken);
++                    metrics.DecodeMilliseconds += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                 }
+             }
+         }
+@@ -303,12 +376,16 @@
+         }
+     }
+
+-    private float[] ExtractContext(float[] pcm, RunOptions run, CancellationToken cancellationToken)
++    private float[] ExtractContext(float[] pcm, RunOptions run, KoumoriAnalysisMetrics metrics, CancellationToken cancellationToken)
+     {
+         var definition = package.EncoderFrontend!;
++        var started = Stopwatch.GetTimestamp();
+         var mel = encoderFrontend!.ExtractInput(pcm, cancellationToken);
++        metrics.EncoderFrontendMilliseconds += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+         using var input = OrtValue.CreateTensorValueFromMemory(mel, [1, definition.MelBins, definition.InputFrames]);
++        started = Stopwatch.GetTimestamp();
+         using var outputs = encoderSession!.Run(run, [package.Manifest.EncoderInputName!], [input], [package.Manifest.EncoderOutputName!]);
++        metrics.EncoderMilliseconds += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+         cancellationToken.ThrowIfCancellationRequested();
+         var hidden = outputs[0].GetTensorDataAsSpan<float>();
+         if (hidden.Length != definition.HiddenFrames * definition.HiddenSize)
 --- /dev/null
 +++ b/src/AegiNext.Koumori/KoumoriJsonContext.cs
 @@ -0,0 +1,13 @@
@@ -116,4 +410,21 @@
 +[JsonSerializable(typeof(KoumoriDecoderDefinition))]
 +internal sealed partial class KoumoriJsonContext : JsonSerializerContext
 +{
++}
+--- /dev/null
++++ b/src/AegiNext.Koumori/KoumoriAnalysisMetrics.cs
+@@ -0,0 +1,14 @@
++namespace AegiNext.Koumori;
++
++/// <summary>Wall-clock timings for the most recent analysis request.</summary>
++public sealed class KoumoriAnalysisMetrics
++{
++    public int Chunks { get; internal set; }
++    public double TotalMilliseconds { get; internal set; }
++    public double PcmMilliseconds { get; internal set; }
++    public double FrontendMilliseconds { get; internal set; }
++    public double EncoderFrontendMilliseconds { get; internal set; }
++    public double EncoderMilliseconds { get; internal set; }
++    public double HeadsMilliseconds { get; internal set; }
++    public double DecodeMilliseconds { get; internal set; }
 +}

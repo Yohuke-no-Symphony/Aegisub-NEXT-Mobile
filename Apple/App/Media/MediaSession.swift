@@ -196,7 +196,7 @@ final class MediaSession {
     }
 
     func close() {
-        koumori.reset()
+        koumori.reset(releaseAnalyzer: true)
         opening = UUID()
         visit = UUID()
         cancelAnalysis()

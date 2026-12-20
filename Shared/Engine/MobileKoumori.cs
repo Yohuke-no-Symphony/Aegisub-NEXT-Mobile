@@ -1,47 +1,55 @@
 using System.Buffers;
 using System.Text.Json;
 using AegiNext.Koumori;
-using Microsoft.ML.OnnxRuntime;
 
 namespace AegiNext.Mobile.Engine;
 
 /// <summary>Runs offline timing analysis on a 16 kHz mono Float32 PCM file.</summary>
 public static class MobileKoumori
 {
-    private static readonly SemaphoreSlim analysisGate = new(1, 1);
-
     /// <summary>Loads a verified model and returns the mobile timing prediction as UTF-8 JSON.</summary>
     public static async Task<byte[]> AnalyzeAsync(string modelDirectory, string pcmPath, long sampleCount,
         IProgress<double>? progress = null, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(modelDirectory);
-        ArgumentException.ThrowIfNullOrEmpty(pcmPath);
-        await analysisGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            using var audio = new KoumoriPcmFile(pcmPath, sampleCount);
-            KoumoriRuntimeEnvironment.DisableTelemetry();
-            OrtEnv.Instance().DisableTelemetryEvents();
-            using var analyzer = await KoumoriAnalyzer.LoadAsync(modelDirectory, cancellationToken).ConfigureAwait(false);
-            var prediction = await analyzer.AnalyzeAsync(audio, progress: progress is null ? null : new KoumoriProgress(progress),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            return Serialize(prediction).WrittenSpan.ToArray();
-        }
-        finally
-        {
-            analysisGate.Release();
-        }
+        await using var session = new MobileKoumoriSession(new MobileKoumoriOptions { Backend = MobileKoumoriBackend.Cpu });
+        return await session.AnalyzeAsync(modelDirectory, pcmPath, sampleCount, progress, cancellationToken).ConfigureAwait(false);
     }
 
-    private static ArrayBufferWriter<byte> Serialize(KoumoriAnalysisResult prediction)
+    internal static ArrayBufferWriter<byte> Serialize(KoumoriAnalysisResult prediction, MobileKoumoriBackend backend,
+        MobileKoumoriBackend requestedBackend, string? fallbackReason, string? variant, string? profile,
+        double loadMilliseconds, bool reusedSession, KoumoriAnalysisMetrics metrics)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using var json = new Utf8JsonWriter(buffer);
         json.WriteStartObject();
         json.WriteString("modelId", prediction.ModelId);
         json.WriteNumber("sampleRate", KoumoriAnalyzer.SAMPLE_RATE);
+        json.WriteString("backend", BackendName(backend));
+        json.WriteString("requestedBackend", BackendName(requestedBackend));
+        if (fallbackReason is not null)
+        {
+            json.WriteString("fallbackReason", fallbackReason);
+        }
+        if (variant is not null)
+        {
+            json.WriteString("encoderVariant", variant);
+        }
+        if (profile is not null)
+        {
+            json.WriteString("encoderProfile", profile);
+        }
+        json.WriteBoolean("reusedSession", reusedSession);
+        json.WriteStartObject("timingsMilliseconds");
+        json.WriteNumber("modelLoad", loadMilliseconds);
+        json.WriteNumber("analysis", metrics.TotalMilliseconds);
+        json.WriteNumber("pcmRead", metrics.PcmMilliseconds);
+        json.WriteNumber("features", metrics.FrontendMilliseconds);
+        json.WriteNumber("encoderFeatures", metrics.EncoderFrontendMilliseconds);
+        json.WriteNumber("encoder", metrics.EncoderMilliseconds);
+        json.WriteNumber("heads", metrics.HeadsMilliseconds);
+        json.WriteNumber("decode", metrics.DecodeMilliseconds);
+        json.WriteNumber("chunks", metrics.Chunks);
+        json.WriteEndObject();
         json.WriteStartArray("segments");
         foreach (var segment in prediction.Segments)
         {
@@ -69,4 +77,13 @@ public static class MobileKoumori
         json.Flush();
         return buffer;
     }
+
+    private static string BackendName(MobileKoumoriBackend backend) => backend switch
+    {
+        MobileKoumoriBackend.CoreMl => "coreml",
+        MobileKoumoriBackend.CoreMlGpu => "coreml-gpu",
+        MobileKoumoriBackend.Qnn => "qnn",
+        MobileKoumoriBackend.Nnapi => "nnapi",
+        _ => "cpu"
+    };
 }

@@ -24,15 +24,17 @@ final class KoumoriWorkspace {
     private(set) var taskID: UUID?
     private(set) var prediction: KoumoriPrediction?
     private(set) var boundaries: KoumoriBoundaries?
+    @ObservationIgnored private var analysisSession: KoumoriAnalysisSession?
 
     var job: MobileTask? { taskID.flatMap(MobileTaskCenter.shared.entry) }
 
-    func reset() {
+    func reset(releaseAnalyzer: Bool = false) {
         if let taskID { MobileTaskCenter.shared.cancel(taskID) }
         generation = UUID()
         taskID = nil
         prediction = nil
         boundaries = nil
+        if releaseAnalyzer { analysisSession = nil }
     }
 
     func analyze(url: URL?, trackID: CMPersistentTrackID?) {
@@ -40,13 +42,25 @@ final class KoumoriWorkspace {
         let generation = generation
         taskID = MobileTaskCenter.shared.submit(kind: .koumoriAnalysis, resource: generation.uuidString,
                                                title: url.lastPathComponent) { [weak self] _, progress in
-            let value = try await KoumoriAnalysis.analyze(url: url, trackID: trackID, progress: progress)
+            guard let session = try self?.currentAnalysisSession() else { throw CancellationError() }
+            let value = try await KoumoriAnalysis.analyze(url: url, trackID: trackID, session: session, progress: progress)
             try Task.checkCancellation()
             guard let self, self.generation == generation else { throw CancellationError() }
             self.boundaries = KoumoriBoundaries(value)
             self.prediction = value
             return nil
         }
+    }
+
+    private func currentAnalysisSession() throws -> KoumoriAnalysisSession {
+        if let analysisSession { return analysisSession }
+        let session = try KoumoriAnalysisSession()
+        analysisSession = session
+        return session
+    }
+
+    func releaseCachedAnalyzer() {
+        analysisSession?.releaseIdle()
     }
 }
 
