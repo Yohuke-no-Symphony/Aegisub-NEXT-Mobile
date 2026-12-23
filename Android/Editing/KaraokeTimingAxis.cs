@@ -81,6 +81,12 @@ internal sealed class KaraokeTimingAxis : ViewGroup
         return tile;
     }
 
+    internal View? SelectedTile(string id)
+    {
+        var index = Array.FindIndex(words, word => word.Id == id);
+        return index >= 0 && tiles[index].IsShown ? tiles[index] : null;
+    }
+
     internal void UpdateSelection()
     {
         for (var index = 0; index < words.Length; index++)

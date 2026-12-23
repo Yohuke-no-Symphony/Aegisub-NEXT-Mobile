@@ -160,14 +160,14 @@ internal sealed class SceneMaskPanel
             return panel;
         }
         string ContourLabel(int index) => $"{Ui.L("轮廓")} {index + 1}";
-        var picker = Ui.Button(ContourLabel(contourIndex), () => Ui.Choose("轮廓", contours.Select((contour, index) =>
-            (ContourLabel(index), (Action)(() =>
+        var picker = Ui.Button(ContourLabel(contourIndex), anchor => Ui.Menu(anchor, contours.Select((contour, index) =>
+            new WorkbenchMenuItem(ContourLabel(index), () =>
             {
                 if (contour.Rows("nodes").FirstOrDefault() is { } node)
                 {
                     screen.SelectMaskNode(data, node.Text("id"));
                 }
-            })))));
+            }, index == contourIndex))));
         picker.Id = Resource.Id.scene_mask_contours;
         picker.SetTextColor(Ui.Accent);
         picker.Background = Ui.Background(Ui.Inset, 6, true);

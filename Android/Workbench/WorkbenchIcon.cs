@@ -396,6 +396,7 @@ internal sealed class WorkbenchIcon(Context context, string name, Color color, i
                 Line(canvas, 17.4f, 4.5f, 17.4f, 19.5f);
                 Line(canvas, 21, 9, 21, 15);
                 break;
+            case "speechAnalysis":
             case "waveform":
                 path.Reset();
                 path.MoveTo(3, 13);

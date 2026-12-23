@@ -358,17 +358,20 @@ internal sealed class WorkbenchForm
         }
         CloseButton.LayoutParameters = close;
         var englishClose = isCloseAction && !ui.IsChinese;
-        var closeWidth = landscapePhone
+        var closeWidth = landscapePhone && !isCloseAction
             ? englishClose ? "landscapePhoneSheetCloseEnglishMinimumWidth" : "landscapePhoneSheetCloseMinimumWidth"
             : englishClose ? "regularSheetCloseEnglishMinimumWidth" : "regularSheetCloseMinimumWidth";
-        CloseButton.SetMinimumWidth(backIcon is not null ? ui.Unit(44) : compact && !landscapePhone ? ui.Unit(42) : Metric(closeWidth));
+        CloseButton.SetMinimumWidth(backIcon is not null ? ui.Unit(44) :
+            compact && !landscapePhone && !isCloseAction ? ui.Unit(42) : Metric(closeWidth));
         window.SetGravity(compact ? GravityFlags.Bottom | GravityFlags.CenterHorizontal : GravityFlags.Center);
         var placement = window.Attributes!;
         placement.Y = compact ? 0 : -Metric("regularSheetCenterTopOffset");
         window.Attributes = placement;
         var margin = ui.Unit(36);
+        // Keep room above and below a regular sheet when the tablet window is short.
+        var verticalMargin = Math.Max(margin, 2 * Metric("regularSheetHeaderHeight"));
         window.SetLayout(compact ? size.Width : Math.Max(1, Math.Min(size.Width - margin, Metric("regularSheetWidth"))),
-            compact ? size.Height : Math.Max(1, Math.Min(size.Height - margin, Metric("regularSheetHeight"))));
+            compact ? size.Height : Math.Max(1, Math.Min(size.Height - verticalMargin, Metric("regularSheetHeight"))));
     }
 
     internal void Dismiss()

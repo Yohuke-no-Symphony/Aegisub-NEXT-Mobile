@@ -1,12 +1,11 @@
 using Android.Views;
 using Android.Widget;
 using System.Globalization;
-using System.Text;
 using System.Text.Json.Nodes;
 
 namespace AegiNext.Mobile.AndroidApp;
 
-internal sealed class SettingsPanel(WorkbenchScreen screen)
+internal sealed partial class SettingsPanel(WorkbenchScreen screen)
 {
     private WorkbenchUi Ui => screen.Ui;
     private IWorkbenchHost Host => screen.Host;
@@ -50,8 +49,8 @@ internal sealed class SettingsPanel(WorkbenchScreen screen)
             ("外观和语言", () => Appearance(form)),
             ("事件后续处理器", () => new TimingPostProcessorPanel(screen).Show(false, form)),
             ("音频分析", () => Audio(form)),
-            ("预览", () => Preview(form)),
-            ("压制预设", () => Presets(form))
+            ("语音分析", () => Speech(form)),
+            ("预览", () => Preview(form))
         ];
         foreach (var page in pages)
         {
@@ -59,6 +58,10 @@ internal sealed class SettingsPanel(WorkbenchScreen screen)
             if (page.Title == "外观和语言")
             {
                 Ui.Identify(row, "settings_appearance");
+            }
+            else if (page.Title == "语音分析")
+            {
+                Ui.Identify(row, "settings_speech_analysis");
             }
             else if (page.Title == "音频分析")
             {
@@ -256,7 +259,6 @@ internal sealed class SettingsPanel(WorkbenchScreen screen)
         AddSlider(form, display, "语谱对比度", Read(CONTRAST, 1), .25, 4, 375, Multiplier, value => Set(CONTRAST, value));
         form.AddRow(form.Section(), form.LabeledAction("分析参数", () => new AudioRecipePanel(Ui).Show(form),
             "chevronForward", navigation: true));
-        AddStepper(form, form.Section("Koumori"), "智能吸附最大距离", "Koumori.MaximumSnapMilliseconds", 250, 1, 1000, 1);
         form.Show(parent);
     }
 
@@ -569,102 +571,4 @@ internal sealed class SettingsPanel(WorkbenchScreen screen)
         }
         return compatible;
     }
-
-    private HashSet<string> SavedPresetIds() => (Host.Settings["savedVideoPresetIds"]?.AsArray() ?? [])
-        .Select(value => value?.ToString() ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-    private void Presets(WorkbenchForm parent)
-    {
-        var form = new WorkbenchForm(Ui, "压制预设", close: "返回");
-        void Render()
-        {
-            form.Rows.RemoveAllViews();
-            var presets = Host.Settings.Rows("exportPresets").ToArray();
-            var local = SavedPresetIds();
-            var saved = form.Section();
-            Add(form, saved, "新建压制预设", () => EditPreset(null));
-            foreach (var preset in presets.Where(row => local.Contains(row.Text("id"))))
-            {
-                var id = preset.Text("id");
-                var entry = form.ActionRow(preset.Text("name"), () => EditPreset(preset));
-                entry.SetBackgroundColor(Ui.Panel);
-                var remove = Ui.Button("删除", () =>
-                {
-                    local.Remove(id);
-                    var remaining = Host.Settings.Rows("exportPresets").Where(row => row.Text("id") != id);
-                    StorePresets(new(remaining.Select(row => row.DeepClone()).ToArray()), local);
-                });
-                form.AddRow(saved, new WorkbenchSwipeRow(Ui, entry, remove));
-            }
-            if (presets.Where(row => !local.Contains(row.Text("id"))).ToArray() is { Length: > 0 } imported)
-            {
-                var desktop = form.Section("PC 压制预设");
-                foreach (var preset in imported)
-                {
-                    form.AddRow(desktop, Ui.Label(preset.Text("name")));
-                }
-            }
-        }
-        form.Closed += () => Host.Changed -= Render;
-        Host.Changed += Render;
-        Render();
-        form.Show(parent);
-    }
-
-    private void EditPreset(JsonObject? preset)
-    {
-        var id = preset.Text("id", Guid.NewGuid().ToString());
-        var form = new WorkbenchForm(Ui, "压制预设", close: "取消");
-        var fields = form.Section();
-        var name = new EditText(Ui.Activity) { Text = preset.Text("name"), Hint = Ui.L("名称") };
-        name.SetTextColor(Ui.Foreground);
-        name.SetSingleLine();
-        form.AddRow(fields, name);
-        var options = new BurnInOptionsForm(Ui, form, fields);
-        options.Load(preset);
-        var mute = new Switch(Ui.Activity) { Text = Ui.L("移除音频"), Checked = preset.Flag("muteAudio") };
-        mute.SetTextColor(Ui.Foreground);
-        form.AddRow(fields, mute);
-        var save = Ui.Button("保存", () =>
-        {
-            if (options.Read() is not { } row)
-            {
-                return;
-            }
-            row["id"] = id;
-            row["name"] = CleanName();
-            row["muteAudio"] = mute.Checked;
-            var list = Host.Settings["exportPresets"]?.DeepClone().AsArray() ?? [];
-            var old = list.OfType<JsonObject>().FirstOrDefault(value => value.Text("id") == id);
-            if (old is null)
-            {
-                list.Add(row);
-            }
-            else
-            {
-                list[list.IndexOf(old)] = row;
-            }
-            var ids = SavedPresetIds();
-            ids.Add(id);
-            StorePresets(list, ids);
-            form.Dismiss();
-        });
-        string CleanName() => string.Concat((name.Text ?? "").Trim().Normalize().EnumerateRunes().Take(80));
-        void Update()
-        {
-            var label = CleanName();
-            save.Enabled = label.Length > 0 && options.Read() is not null && !Host.Settings.Rows("exportPresets")
-                .Any(row => row.Text("id") != id && string.Equals(row.Text("name"), label, StringComparison.OrdinalIgnoreCase));
-        }
-        name.TextChanged += (_, _) => Update();
-        options.Changed += Update;
-        form.Header.AddView(save, new FrameLayout.LayoutParams(-2, -1, GravityFlags.End));
-        Update();
-        form.Show();
-    }
-
-    private void StorePresets(JsonArray values, IEnumerable<string> saved) => Host.Perform("setVideoPresets", new()
-    {
-        ["value"] = values, ["savedIds"] = WorkbenchData.List(saved)
-    });
 }

@@ -91,6 +91,7 @@ patch_sha=none
 source_root="$staging/source"
 prepare_mobile_core_source "$source_root" "$source_override" "$shared_renderer"
 prepare_koumori_assets
+cp "$mobile_distribution"/Speech/Notices/*.txt "$staging/KoumoriNotices/"
 
 renderer_assets=''
 if $shared_renderer; then
@@ -111,6 +112,8 @@ build_slice() {
     local ort_slice=ios-arm64
     if [[ $platform == IOSSIMULATOR ]]; then ort_slice=ios-arm64_x86_64-simulator; fi
 
+    python3 "$mobile_distribution/Speech/build.py" "$runtime"
+    AegiNextSpeechRoot="$mobile_root/Shared/build/Speech/$runtime" \
     AegiNextBuildRoot="$slice_dir/dotnet" \
     CustomAfterDirectoryBuildProps="$mobile_distribution/IsolatedCoreArtifacts.props" \
     AegiNextSourceRoot="$source_root" AegiNextRepositoryRoot="$source_repository" \

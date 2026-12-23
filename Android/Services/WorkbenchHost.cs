@@ -15,7 +15,9 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     private readonly Activity activity;
     private readonly DocumentStore documents;
     private readonly MediaPreview media;
-    private readonly MobileKoumoriSession koumori;
+    private MobileKoumoriSession koumori;
+    private readonly MobileKoumoriBackend diagnosticBackend;
+    private MobileKoumoriBackend currentBackend;
     private readonly bool koumoriDiagnostics;
     private readonly string root;
     private readonly string window;
@@ -28,7 +30,6 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     private JsonArray recent;
     private readonly JsonArray analysisTasks = [];
     private JsonObject? currentTimingTask;
-    private JsonArray candidates = [];
     private JsonObject snapBoundaries = new();
     private JsonArray? visible;
     private string? projectUri;
@@ -68,17 +69,15 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         {
             backendName = activity.Intent?.GetStringExtra("aeginext.koumori.backend") ?? backendName;
         }
-        var koumoriBackend = backendName?.ToLowerInvariant() switch
+        diagnosticBackend = backendName?.ToLowerInvariant() switch
         {
             "cpu" => MobileKoumoriBackend.Cpu,
             "qnn" => MobileKoumoriBackend.Qnn,
             "nnapi" => MobileKoumoriBackend.Nnapi,
             _ => MobileKoumoriBackend.Auto
         };
-        koumori = new(AndroidKoumoriRuntime.CreateOptions(activity,
-            diagnostics: koumoriDiagnostics,
-            backend: koumoriBackend,
-            requireFullEncoderOffload: System.Environment.GetEnvironmentVariable("AEGINEXT_KOUMORI_STRICT_OFFLOAD") == "1"));
+        currentBackend = diagnosticBackend;
+        koumori = TimingSession(currentBackend);
         root = activity.FilesDir!.AbsolutePath;
         window = savedInstanceState?.GetString("workbench.window") ?? WindowForTask(activity.TaskId);
         library = Directory.CreateDirectory(Path.Combine(root, "personal", "library")).FullName;
@@ -137,6 +136,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     private double Origin => EngineJson.Seconds(state["media"]?["playbackOrigin"]);
     private double CanvasAspect => (double?)state["width"] / (double?)state["height"] ?? 16d / 9;
     private string L(string key) => WorkbenchUi.Translate(key, preferences);
+    public SpeechReviewStore SpeechReview { get; } = new();
     public JsonObject State => state;
     public JsonObject Settings => preferences;
     public JsonArray Tasks
@@ -148,8 +148,22 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
             {
                 checking["checkingMedia"] = true;
             }
-            return new(analysisTasks.Concat(jobs).Select(row => row?.DeepClone()).ToArray());
+            return new(analysisTasks.Concat(jobs).OfType<JsonObject>().Select(DisplayTask).Cast<JsonNode?>().ToArray());
         }
+    }
+
+    private static JsonObject DisplayTask(JsonObject task)
+    {
+        var summary = new JsonObject();
+        foreach (var (key, value) in task)
+        {
+            // Retry can carry the complete set of selected intervals. It belongs to the job, not its progress snapshot.
+            if (key != "speechOptions")
+            {
+                summary[key] = value?.DeepClone();
+            }
+        }
+        return summary;
     }
     public double PositionSeconds => mediaFile is null ? media.Position : media.Position - Origin;
     public double DurationSeconds => Math.Max(Math.Max(10, media.Duration - Origin), (state["sceneTracks"]?.AsArray() ?? [])
@@ -159,6 +173,8 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     public bool LoopPlayback => ProjectWorkspace.LoopPlayback;
     public bool CanPasteClips => !projectBusy && ReferenceEquals(clipboardCore, core) && clipboardProject == state.Text("id");
     public View Preview => media.View;
+    internal Action? CommitSubtitleDrafts { private get; set; }
+    internal Action? EnsureSpeechDraftsCommitted { private get; set; }
     public event Action? Changed;
     public event Action? TasksChanged;
     public event Action? PausedPositionChanged
@@ -198,6 +214,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
 
     public void TogglePlayback()
     {
+        StopIsolatedAudio();
         var wasPlaying = media.PlayRequested;
         media.Toggle(TimelineSelection.HasValue);
         if (wasPlaying)
@@ -246,7 +263,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
             ["kind"] = treeUri is null && projectUri is not null ? "projectFolder" : "relink"
         };
         state["visibleTrackIds"] = visible?.DeepClone();
-        state["timingCandidates"] = candidates.DeepClone();
+        SpeechReview.Bind(state);
         state["snapBoundaries"] = snapBoundaries.DeepClone();
     }
 
@@ -267,6 +284,14 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     {
         Scope(command);
         var kind = (string?)command["kind"];
+        if (kind is "undo" or "redo")
+        {
+            CommitSubtitleDrafts?.Invoke();
+        }
+        if (kind == "applySpeechReview")
+        {
+            return ApplyTiming(command);
+        }
         var value = EngineJson.Object(core.Command(EngineJson.Bytes(command)));
         if (kind == "copyClips" && value["projectId"] is not null)
         {
@@ -276,9 +301,13 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         }
         if (value["tracks"] is not null && !value.Flag("clipEditRejected"))
         {
-            state = value;
-            if (kind is not ("saveStyle" or "removeStyle" or "saveEffect" or "removeEffectPreset"))
+            if (kind is "saveStyle" or "removeStyle" or "saveEffect" or "removeEffectPreset" or "importStyles")
             {
+                state.RefreshLibraryPresets(value);
+            }
+            else
+            {
+                state = value;
                 dirty = true;
                 SaveDraft();
             }
@@ -291,7 +320,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     {
         if ((string?)request["kind"] == "timingAnalysis")
         {
-            return currentTimingTask?.DeepClone().AsObject() ?? new();
+            return currentTimingTask == null ? new() : DisplayTask(currentTimingTask);
         }
         if ((string?)request["kind"] == "assetOperation")
         {
@@ -391,6 +420,7 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     internal void OnPause()
     {
         effectLibrary?.PausePreview();
+        StopIsolatedAudio();
         media.Pause();
         PersistWorkspacePosition(PositionSeconds);
         SaveDraft();
@@ -425,6 +455,10 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     {
         Guard(() => RunProjectOperation(async () =>
         {
+            if (!welcome)
+            {
+                CommitSubtitleDrafts?.Invoke();
+            }
             if (!resume && (welcome ? session.Flag("dirty") && session["projectUri"] is null : dirty))
             {
                 var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -468,6 +502,8 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
     public void Dispose()
     {
         disposed = true;
+        CommitSubtitleDrafts = null;
+        EnsureSpeechDraftsCommitted = null;
         if (workspacePreferencesStore is { } store)
         {
             store.Changed -= WorkspacePreferencesChanged;
@@ -478,6 +514,8 @@ internal sealed partial class WorkbenchHost : IWorkbenchHost, IDisposable
         main.RemoveCallbacksAndMessages(null);
         ResetAudioAnalysis();
         ResetTimingAnalysis();
+        speechPicker?.TrySetCanceled();
+        ClearSpeechInput();
         _ = ReleaseKoumoriAsync(dispose: true);
         imageOperation?.Cancel();
         media.Dispose();

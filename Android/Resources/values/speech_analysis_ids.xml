@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <item type="id" name="subtitles_track" />
+  <item type="id" name="subtitles_track_manage" />
+  <item type="id" name="workbench_popup_back" />
+  <item type="id" name="subtitles_filter" />
+  <item type="id" name="subtitles_details" />
+  <item type="id" name="subtitles_speechAnalysis" />
+  <item type="id" name="workbench_more_speechAnalysis" />
+  <item type="id" name="dock_speechAnalysis" />
+  <item type="id" name="workbench_speechAnalysis" />
+  <item type="id" name="speechAnalysis_mode" />
+  <item type="id" name="speechAnalysis_settings" />
+  <item type="id" name="speechAnalysis_analyze" />
+  <item type="id" name="speechAnalysis_apply" />
+  <item type="id" name="speechAnalysis_fill" />
+  <item type="id" name="speechAnalysis_clear" />
+  <item type="id" name="speechAnalysis_candidates" />
+  <item type="id" name="speechAnalysis_timing" />
+  <item type="id" name="speechAnalysis_speakers" />
+  <item type="id" name="speechAnalysis_transcription" />
+  <item type="id" name="settings_speech_analysis" />
+  <item type="id" name="speech_models" />
+  <item type="id" name="speech_device_koumori" />
+  <item type="id" name="speech_device_speakers" />
+  <item type="id" name="speech_device_whisper" />
+</resources>

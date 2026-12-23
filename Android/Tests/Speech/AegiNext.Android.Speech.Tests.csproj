@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
+    <Compile Include="../../Editing/SpeechCandidate.cs;../../Editing/SpeechReviewStore.cs;../../Editing/EditingTimestamp.cs;../../Workbench/WorkbenchData.cs" Link="Production/%(Filename)%(Extension)" />
+    <ProjectReference Include="../../../Shared/Engine/AegiNext.Mobile.Engine.csproj" />
+  </ItemGroup>
+</Project>

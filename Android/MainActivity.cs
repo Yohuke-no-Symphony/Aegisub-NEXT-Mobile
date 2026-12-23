@@ -34,6 +34,8 @@ public sealed class MainActivity : Activity
         base.OnCreate(savedInstanceState);
         host = new(this, savedInstanceState);
         screen = new(this, host);
+        host.CommitSubtitleDrafts = screen.FlushSubtitleDrafts;
+        host.EnsureSpeechDraftsCommitted = screen.EnsureSpeechDraftsCommitted;
         SetContentView(screen.Root);
         UpdateAppearance();
         host.Changed += UpdateAppearance;

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct WorkbenchView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @SceneStorage("workbench.window-id") private var windowID = ""
     @SceneStorage("workbench.layout") private var storedLayout: Data?
     @SceneStorage("workbench.phone-tab") private var storedTab = WorkbenchPanel.timeline.rawValue
@@ -66,6 +67,9 @@ struct WorkbenchView: View {
                     DockSurface(node: layout, root: $layout) { panel($0) }
                         .padding(design.metric("dockOuterInset"))
                 }
+            }
+            .onChange(of: session.media.koumori.speech.presentationRequest) {
+                if compact { phoneTab = .speechAnalysis } else { layout = layout.revealingSpeechAnalysis() }
             }
         }
         .ignoresSafeArea(keyboardPresentation.isConnected ? .keyboard : [], edges: .bottom)
@@ -277,11 +281,11 @@ struct WorkbenchView: View {
             .accessibilityIdentifier("workbench.tasks.active")
             Button("撤销", systemImage: "arrow.uturn.backward", action: session.undo)
                 .labelStyle(.iconOnly)
-                .disabled(session.snapshot?.canUndo != true)
+                .disabled(session.snapshot?.canUndo != true && !session.hasSubtitleDrafts)
             if !compact {
                 Button("重做", systemImage: "arrow.uturn.forward", action: session.redo)
                     .labelStyle(.iconOnly)
-                    .disabled(session.snapshot?.canRedo != true)
+                    .disabled(session.snapshot?.canRedo != true || session.hasSubtitleDrafts)
                 Button("布局", systemImage: "rectangle.split.2x1") { sheet = .layouts }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("workbench.layouts")
@@ -328,8 +332,8 @@ struct WorkbenchView: View {
             commands += [.mergeProject, .importSubtitles, .openMedia, .saveProject, .saveProjectAs, .exportSubtitles, .exportVideo]
             commands += MobileShortcut.allCases.filter(\.isSubtitlePanelAction)
         }
-        if session.snapshot?.canUndo == true { commands.append(.undo) }
-        if session.snapshot?.canRedo == true { commands.append(.redo) }
+        if session.snapshot?.canUndo == true || session.hasSubtitleDrafts { commands.append(.undo) }
+        if session.snapshot?.canRedo == true && !session.hasSubtitleDrafts { commands.append(.redo) }
         if session.media.sourceURL != nil {
             commands += [.play, .previousFrame, .nextFrame, .seekBackward, .seekForward]
         }
@@ -368,9 +372,10 @@ struct WorkbenchView: View {
     }
 
     private var projectStatus: String {
-        if session.recoveryDate != nil { return "已恢复未保存的修改" }
-        if session.media.sourceURL != nil { return "AegiNext 工程 · \(SessionDuration.format(session.media.duration))" }
-        return "AegiNext 工程"
+        if session.recoveryDate != nil { return String(localized: "已恢复未保存的修改", locale: settings.locale) }
+        let title = String(localized: "AegiNext 工程", locale: settings.locale)
+        if session.media.sourceURL != nil { return "\(title) · \(SessionDuration.format(session.media.duration))" }
+        return title
     }
 
     private func phoneLayout(size: CGSize) -> some View {
@@ -378,17 +383,23 @@ struct WorkbenchView: View {
             size.width * design.metric("previewWidthRatio") + design.metric("previewWidthOffset"),
             size.height * design.metric("previewHeightRatio")
         ))
+        let sideBySide = verticalSizeClass == .compact && (phoneTab == .more || phoneTab == .speechAnalysis)
+        let contentLayout = sideBySide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         return VStack(spacing: 0) {
-            PreviewPanel(session: session, compact: true, showImport: showImport)
-                .frame(height: previewHeight)
-            Divider().overlay(WorkbenchTheme.separator)
-            panel(phoneTab, compact: true)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(design.metric("phonePanelInset"))
-                .background(WorkbenchTheme.panel)
+            contentLayout {
+                PreviewPanel(session: session, compact: true, showImport: showImport)
+                    .frame(width: sideBySide ? size.width * design.metric("phoneLandscapePreviewWidthRatio") : nil,
+                           height: sideBySide ? nil : previewHeight)
+                Divider().overlay(WorkbenchTheme.separator)
+                panel(phoneTab, compact: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(design.metric("phonePanelInset"))
+                    .background(WorkbenchTheme.panel)
+            }
             Divider().overlay(WorkbenchTheme.separator)
             HStack(spacing: design.metric("phoneTabSpacing")) {
                 ForEach(WorkbenchPanel.phonePanels) { entry in
+                    let selected = phoneTab == entry || (phoneTab == .speechAnalysis && entry == .more)
                     Button {
                         phoneTab = entry
                     } label: {
@@ -398,17 +409,17 @@ struct WorkbenchView: View {
                                 .frame(height: design.metric("phoneTabIconHeight"))
                             Text(entry.title).font(.caption2).lineLimit(1)
                         }
-                        .foregroundStyle(phoneTab == entry ? WorkbenchTheme.accent : Color.secondary)
+                        .foregroundStyle(selected ? WorkbenchTheme.accent : Color.secondary)
                         .frame(maxWidth: .infinity, minHeight: design.metric("phoneTabMinimumHeight"))
                         .background(
-                            phoneTab == entry ? WorkbenchTheme.accent.opacity(design.metric("phoneTabSelectedOpacity")) : Color.clear,
+                            selected ? WorkbenchTheme.accent.opacity(design.metric("phoneTabSelectedOpacity")) : Color.clear,
                             in: RoundedRectangle(cornerRadius: design.metric("phoneTabRadius"))
                         )
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("phone.\(entry.rawValue)")
-                    .accessibilityAddTraits(phoneTab == entry ? .isSelected : [])
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
             .padding(.horizontal, design.metric("phoneTabInset"))
@@ -429,7 +440,10 @@ struct WorkbenchView: View {
             AnyView(TimelinePanel(session: session, tabState: tabState)
                 .id(tabState.map { ObjectIdentifier($0) }))
         case .subtitles:
-            AnyView(SubtitlesPanel(session: session, keyboard: keyboard, onSelectCue: onSelectCue))
+            AnyView(SubtitlesPanel(session: session, keyboard: keyboard, onSelectCue: onSelectCue, openSpeech: {
+                if compact { phoneTab = .speechAnalysis } else { layout = layout.revealingSpeechAnalysis() }
+            }))
+        case .speechAnalysis: AnyView(SpeechAnalysisPanel(session: session))
         case .styles: AnyView(StylesPanel(session: session) { openResourceLibrary(.transfer) })
         case .effects:
             AnyView(EffectsPanel(session: session, importEffects: {
@@ -446,6 +460,10 @@ struct WorkbenchView: View {
                         .accessibilityIdentifier("workbench.assets")
                     Button("资源库", systemImage: "books.vertical") { openResourceLibrary() }
                         .accessibilityIdentifier("workbench.more.library")
+                    Button("语音分析", systemImage: WorkbenchPanel.speechAnalysis.icon) {
+                        if compact { phoneTab = .speechAnalysis } else { layout = layout.revealingSpeechAnalysis() }
+                    }
+                    .accessibilityIdentifier("workbench.more.speechAnalysis")
                     Button("导入字幕", systemImage: "captions.bubble") { showImport(.subtitles) }
                         .accessibilityIdentifier("workbench.import.subtitles")
                     Button("打开或重新连接媒体", systemImage: "link") { showImport(.media) }

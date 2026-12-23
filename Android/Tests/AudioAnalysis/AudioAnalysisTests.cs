@@ -149,6 +149,21 @@ public sealed class AudioAnalysisTests : IDisposable
     }
 
     [Fact]
+    public void VoiceSelectionUsesSameSampleGridAndFilterContextAsWholeTrack()
+    {
+        var samples = Enumerable.Range(0, 48000 * 6).Select(index => MathF.Sin(index * .17f)).ToArray();
+        var pcm = WritePcm(samples);
+        var all = Path.Combine(directory, "all.f32");
+        var selection = Path.Combine(directory, "selection.f32");
+        const int START = 12_861;
+        const int COUNT = 73_903;
+        AudioPcmFile.WriteTimingInput(pcm, all, 16000 * 6, _ => { }, default);
+        AudioPcmFile.WriteTimingInput(pcm, selection, COUNT, _ => { }, default, START);
+        var expected = File.ReadAllBytes(all).AsSpan(START * sizeof(float), COUNT * sizeof(float));
+        Assert.True(expected.SequenceEqual(File.ReadAllBytes(selection)));
+    }
+
+    [Fact]
     public void TimingResamplingAttenuatesFrequencyAboveNyquist()
     {
         var input = Path.Combine(directory, "source.f32");

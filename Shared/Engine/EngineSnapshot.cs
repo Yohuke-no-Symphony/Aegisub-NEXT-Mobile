@@ -139,12 +139,26 @@ internal static partial class EngineSnapshot
     {
         var subtitles = document.Subtitles.ToDictionary(cue => cue.Id);
         var layersByTrack = document.Layers.Where(layer => layer.SubtitleId.HasValue).ToLookup(layer => layer.TrackId);
+        writer.WriteStartArray("speakers");
+        foreach (var speaker in document.Speakers)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id", speaker.Id);
+            writer.WriteString("name", speaker.Name);
+            writer.WriteString("color", speaker.Color);
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
         writer.WriteStartArray("tracks");
         foreach (var track in document.Tracks)
         {
             writer.WriteStartObject();
             writer.WriteString("id", track.Id);
             writer.WriteString("name", track.Name);
+            if (track.SpeakerId is { } speakerId)
+            {
+                writer.WriteString("speakerId", speakerId);
+            }
             writer.WriteStartArray("cues");
             foreach (var layer in layersByTrack[track.Id].OrderBy(layer => layer.Start))
             {
@@ -170,12 +184,16 @@ internal static partial class EngineSnapshot
         writer.WriteEndArray();
     }
 
-    private static void WriteCue(Utf8JsonWriter writer, SubtitleLine cue, ProjectLayer layer, SubtitleStyle style, EvaluatedLayer? evaluated)
+    internal static void WriteCue(Utf8JsonWriter writer, SubtitleLine cue, ProjectLayer layer, SubtitleStyle style, EvaluatedLayer? evaluated)
     {
         writer.WriteStartObject();
         writer.WriteString("id", cue.Id);
         writer.WriteString("layerId", layer.Id);
         writer.WriteString("text", cue.Text);
+        if (cue.SpeakerId is { } speakerId)
+        {
+            writer.WriteString("speakerId", speakerId);
+        }
         writer.WriteString("styleName", cue.StyleName);
         if (evaluated is null)
         {
@@ -238,6 +256,9 @@ internal static partial class EngineSnapshot
         writer.WriteStartObject();
         writer.WriteString("revision", library.Revision);
         WritePresets(writer, library);
+        using var exports = JsonDocument.Parse(AegiNext.Export.Presets.VideoExportPresetStore.Serialize(library.ExportPresets));
+        writer.WritePropertyName("exportPresets");
+        exports.RootElement.GetProperty("presets").WriteTo(writer);
         writer.WriteStartArray("fontFamilies");
         foreach (var family in library.FontFamilies)
         {

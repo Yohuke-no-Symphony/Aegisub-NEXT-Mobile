@@ -38,7 +38,7 @@ struct SubtitleFormattingSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("应用") {
-                        if changes.shadowX != nil || changes.shadowY != nil, includeTypesetting {
+                        if changes.shadowX != nil || changes.shadowY != nil {
                             changes.shadowX = changes.shadowX ?? style.shadowX ?? 0
                             changes.shadowY = changes.shadowY ?? style.shadowY ?? 0
                         }

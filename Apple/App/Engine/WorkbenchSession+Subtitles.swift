@@ -41,8 +41,9 @@ extension WorkbenchSession {
         command.ids = cues.map(\.id)
         command.drafts = Dictionary(uniqueKeysWithValues: cues.compactMap { cue in
             let draft = draftText(for: cue)
-            return draft.utf16.elementsEqual(cue.text.utf16) ? nil : (cue.id, draft)
+            return richDrafts[cue.id] == nil && draft.utf16.elementsEqual(cue.text.utf16) ? nil : (cue.id, draft)
         })
+        command.richDrafts = richDrafts.filter { command.drafts?[$0.key] != nil }
         if perform(command) {
             for cue in cues { setDraftText(cue.text, for: cue) }
             cueID = cues.min(by: { $0.start.seconds < $1.start.seconds })?.id
@@ -89,9 +90,11 @@ extension WorkbenchSession {
     func applySubtitleEdit(_ command: EngineCommand, cue: SubtitleCue) -> Bool {
         let text = draftText(for: cue)
         var change = command
-        if !text.utf16.elementsEqual(cue.text.utf16) { change.draftText = text }
+        change.baseText = richDrafts[cue.id]?.baseText
+        change.textEdits = richDrafts[cue.id]?.textEdits
+        if change.textEdits != nil || !text.utf16.elementsEqual(cue.text.utf16) { change.draftText = text }
         guard perform(change) else { return false }
-        setDraftText(cue.text, for: cue)
+        clearSubtitleDraft(cue.id)
         return true
     }
 }

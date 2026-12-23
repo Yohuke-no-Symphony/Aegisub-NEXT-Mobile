@@ -24,7 +24,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
     private string? tagFilter;
     private string? subtitleProject;
     private string? subtitleFocus;
-    private readonly Dictionary<string, string> subtitleDrafts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RichSubtitleDraft> subtitleDrafts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsonObject> styleDrafts = new(StringComparer.Ordinal);
 
     internal View Subtitles()
@@ -48,31 +48,50 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
             });
             return button;
         }
-        AddTool("字幕轨道", "subtitles", () =>
+        WorkbenchToolbarButton AddMenu(string name, string icon, Func<IEnumerable<WorkbenchMenuItem>> entries,
+            bool selected = false, string? caption = null)
         {
-            var choices = Host.State.Rows("tracks").Select(item => (item.Text("name"), (Action)(() =>
+            var menu = Ui.ToolbarButton(name, icon, anchor => Ui.Menu(anchor, entries()), selected, caption: caption);
+            tools.AddView(menu, new LinearLayout.LayoutParams(caption == null ? buttonSize : -2, buttonSize)
             {
-                CommitSubtitleDrafts();
-                screen.SelectedTrack = item.Text("id");
-                screen.SelectedLayer = screen.SelectedCue = null;
-                screen.Selection.Clear();
-                subtitleFocus = null;
-                screen.RequestRender();
-            }))).ToList();
-            if (Host.State.Rows("sceneTracks").FirstOrDefault(item => item.Text("id") == track.Text("id")) is { } sceneTrack)
+                MarginStart = tools.ChildCount == 0 ? 0 : spacing
+            });
+            return menu;
+        }
+
+        IEnumerable<WorkbenchMenuItem> TrackOptions()
+        {
+            foreach (var item in Host.State.Rows("tracks"))
             {
-                choices.Add(("管理当前轨道", () => TrackMenu(sceneTrack)));
+                yield return new(item.Text("name"), () =>
+                {
+                    CommitSubtitleDrafts();
+                    screen.SelectedTrack = item.Text("id");
+                    screen.SelectedLayer = screen.SelectedCue = null;
+                    screen.Selection.Clear();
+                    subtitleFocus = null;
+                    screen.RequestRender();
+                }, item.Text("id") == track.Text("id"), "subtitles");
             }
-            choices.Add(("新建轨道", () => Ui.Prompt("轨道名称", "", name => Ui.Command("appendTrack", new() { ["name"] = name }))));
-            Ui.Choose("字幕轨道", choices);
-        }, caption: track?.Text("name") ?? Ui.L("字幕轨道"));
-        AddTool("颜色标签筛选", "filter", () =>
+            if (Host.State.Rows("sceneTracks").FirstOrDefault(item => item.Text("id") == track.Text("id")) is { } target)
+            {
+                yield return new("管理当前轨道", Icon: "settings", StartsSection: true,
+                    Children: () => TrackMenu(target, managementOnly: true), ResourceName: "subtitles_track_manage");
+            }
+            yield return new("新建轨道", () => Ui.Prompt("轨道名称", "", name => Ui.Command("appendTrack", new() { ["name"] = name })), Icon: "plus");
+        }
+
+        IEnumerable<WorkbenchMenuItem> FilterOptions()
         {
-            var options = Host.State.Rows("colorTags").Select(tag => (tag.Text("name"), (Action)(() => Filter(tag.Text("id"))))).ToList();
-            options.Insert(0, ("未标记", () => Filter("")));
-            options.Insert(0, ("所有字幕", () => Filter(null)));
-            Ui.Choose("颜色标签筛选", options);
-        }, tagFilter != null);
+            yield return new("所有字幕", () => Filter(null), tagFilter == null, "filter");
+            yield return new("未标记", () => Filter(""), tagFilter == "");
+            foreach (var tag in Host.State.Rows("colorTags"))
+            {
+                yield return new(tag.Text("name"), () => Filter(tag.Text("id")), tagFilter == tag.Text("id"));
+            }
+        }
+        Ui.Identify(AddMenu("字幕轨道", "subtitles", TrackOptions, caption: track?.Text("name") ?? Ui.L("字幕轨道")), "subtitles_track");
+        Ui.Identify(AddMenu("颜色标签筛选", "filter", FilterOptions, tagFilter != null), "subtitles_filter");
         AddTool("添加字幕", "plus", AddCue).Id = Resource.Id.subtitles_add;
         var selectedIds = SelectedIds();
         var delete = AddTool("删除字幕", "trash", () => DeleteSubtitles(SelectedIds()), enabled: selectedIds.Length > 0,
@@ -95,11 +114,13 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
                 EditCue(selected);
             }
         }, enabled: selectedIds.Length > 0);
+        Ui.Identify(details, "subtitles_details");
+        Ui.Identify(AddTool("语音分析", "speechAnalysis", screen.ShowSpeech), "subtitles_speechAnalysis");
         AddTool("显示时间", "clock", () => ToggleSubtitleDisplay("SubtitleListHideTimes"), !Host.Settings.Flag("SubtitleListHideTimes"),
             checkable: true).Id = Resource.Id.subtitles_show_time;
         AddTool("显示时长", "timer", () => ToggleSubtitleDisplay("SubtitleListHideDuration"), !Host.Settings.Flag("SubtitleListHideDuration"),
             checkable: true).Id = Resource.Id.subtitles_show_duration;
-        AddTool("字幕工具", "more", SubtitleTools).Id = Resource.Id.subtitles_tools;
+        AddMenu("字幕工具", "more", SubtitleTools, multi).Id = Resource.Id.subtitles_tools;
         var toolbar = new FrameLayout(Ui.Activity);
         toolbar.SetBackgroundColor(Ui.Inset);
         toolbar.AddView(Ui.Strip(tools), -1, -1);
@@ -140,7 +161,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
         var layersByCue = cues.ToDictionary(cue => cue.Text("id"), cue => cue.Text("layerId"));
         var adapter = new SubtitleRowsAdapter(Ui, cues, id => multi ? screen.Selection.Contains(layersByCue[id]) : screen.SelectedCue == id, multi,
             !Host.Settings.Flag("SubtitleListHideTimes"), !Host.Settings.Flag("SubtitleListHideDuration"),
-            id => subtitleDrafts.GetValueOrDefault(id), cue =>
+            id => subtitleDrafts.GetValueOrDefault(id)?.Text, cue =>
             {
                 PickSubtitle(cue);
                 var count = SelectedIds().Length;
@@ -149,7 +170,8 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
                 merge.SetState(false, count > 1);
                 details.SetState(false, count > 0);
             }, SubtitleRowMenu,
-            (cue, draft) => subtitleDrafts[cue.Text("id")] = draft, CommitSubtitleDraft, cue =>
+            (cue, value, start, length) => DraftFor(cue.Text("id")).Change(Host, cue, value, start, length, inline: true),
+            CommitSubtitleDraft, cue =>
             {
                 var next = Array.IndexOf(cues, cue) + 1;
                 if (next > 0 && next < cues.Length)
@@ -240,6 +262,16 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
         }
     }
 
+    private RichSubtitleDraft DraftFor(string id)
+    {
+        if (!subtitleDrafts.TryGetValue(id, out var draft))
+        {
+            draft = new();
+            subtitleDrafts.Add(id, draft);
+        }
+        return draft;
+    }
+
     private void CommitSubtitleDraft(JsonObject cue)
     {
         var id = cue.Text("id");
@@ -248,17 +280,19 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
             return;
         }
         var current = Host.State.Rows("tracks").SelectMany(track => track.Rows("cues")).FirstOrDefault(item => item.Text("id") == id);
-        if (current != null && current.Text("text") != draft)
+        if (current != null && draft.Text is { } value)
         {
-            Ui.Command("replaceText", new() { ["id"] = id, ["text"] = draft });
+            var command = new JsonObject { ["id"] = id, ["text"] = value };
+            draft.Attach(command);
+            Ui.Command("replaceText", command);
+            draft.Clear();
         }
-        subtitleDrafts.Remove(id);
     }
 
     private void CommitSubtitleDrafts()
     {
         var pending = Host.State.Rows("tracks").SelectMany(track => track.Rows("cues"))
-            .Where(cue => subtitleDrafts.ContainsKey(cue.Text("id"))).ToArray();
+            .Where(cue => subtitleDrafts.GetValueOrDefault(cue.Text("id"))?.Text != null).ToArray();
         foreach (var cue in pending)
         {
             CommitSubtitleDraft(cue);
@@ -267,6 +301,10 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
 
     internal void FlushSubtitleDrafts()
     {
+        if (screen.Root.FindFocus() is SubtitleSelectionEditText editor)
+        {
+            editor.FinishComposition();
+        }
         CommitSubtitleDrafts();
         subtitleFocus = null;
     }
@@ -318,21 +356,20 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
         screen.RequestRender();
     }
 
-    private void SubtitleRowMenu(JsonObject cue)
+    private IEnumerable<WorkbenchMenuItem> SubtitleRowMenu(JsonObject cue)
     {
-        CommitSubtitleDrafts();
         var selected = SelectedSubtitles().ToArray();
         var included = selected.Any(row => row.Text("id") == cue.Text("id"));
         var rows = included ? selected : [cue];
         var ids = rows.Select(row => row.Text("id")).ToArray();
-        EditingActionMenu.Show(Ui, "字幕工具", [
-            ("复制片段", () => CopySubtitleRows(rows)),
-            ("在播放头粘贴片段", CanPaste(screen.Track?.Text("id")) ? () => PasteClips(screen.Track?.Text("id")) : null),
-            ("字幕详情", () => EditCue(cue)),
-            ("平移字幕", () => ShiftSubtitles(ids)),
-            ("颜色标签", () => TagSubtitles(ids)),
-            ("删除字幕", () => DeleteSubtitles(ids))
-        ]);
+        return [
+            new("复制片段", () => CopySubtitleRows(rows), Icon: "document"),
+            new("在播放头粘贴片段", CanPaste(screen.Track?.Text("id")) ? () => PasteClips(screen.Track?.Text("id")) : null),
+            new("字幕详情", () => EditCue(cue), Icon: "textSelection"),
+            new("平移字幕", () => ShiftSubtitles(ids)),
+            new("颜色标签", Children: () => TagSubtitles(ids)),
+            new("删除字幕", () => DeleteSubtitles(ids), Icon: "trash", Destructive: true)
+        ];
     }
 
     private IEnumerable<JsonObject> VisibleSubtitles() =>
@@ -346,24 +383,19 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
     private JsonObject? PrimarySubtitle(IEnumerable<JsonObject> cues) =>
         cues.FirstOrDefault(cue => cue.Text("id") == screen.SelectedCue) ?? cues.FirstOrDefault();
 
-    private void SubtitleTools()
+    private IEnumerable<WorkbenchMenuItem> SubtitleTools()
     {
-        CommitSubtitleDrafts();
         var rows = SelectedSubtitles().ToArray();
         var ids = rows.Select(row => row.Text("id")).ToArray();
         var track = screen.Track?.Text("id");
-        var choices = new List<(string, Action?)>
-        {
-            (multi ? "结束多选" : "多选字幕", ToggleSubtitleSelection),
-            ("导入字幕", () => Host.Perform("importSubtitles")),
-            ("自动打轴", Timing),
-            ("全选可见字幕", VisibleSubtitles().Any() ? SelectVisibleSubtitles : null),
-            ("复制片段", ids.Length > 0 ? () => CopySubtitleRows(rows) : null),
-            ("在播放头粘贴片段", CanPaste(track) ? () => PasteClips(track) : null),
-            ("平移字幕", ids.Length > 0 ? () => ShiftSubtitles(ids) : null),
-            ("颜色标签", ids.Length > 0 ? () => TagSubtitles(ids) : null)
-        };
-        EditingActionMenu.Show(Ui, "字幕工具", choices);
+        return [
+            new(multi ? "结束多选" : "多选字幕", ToggleSubtitleSelection, multi),
+            new("全选可见字幕", VisibleSubtitles().Any() ? SelectVisibleSubtitles : null, Icon: "check"),
+            new("复制片段", ids.Length > 0 ? () => CopySubtitleRows(rows) : null, Icon: "document"),
+            new("在播放头粘贴片段", CanPaste(track) ? () => PasteClips(track) : null),
+            new("平移字幕", ids.Length > 0 ? () => ShiftSubtitles(ids) : null),
+            new("颜色标签", Children: ids.Length > 0 ? () => TagSubtitles(ids) : null)
+        ];
     }
 
     private void SelectVisibleSubtitles()
@@ -397,6 +429,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
             {
                 throw new FormatException("请输入整数毫秒。");
             }
+            CommitSubtitleDrafts();
             Ui.Command("shiftSubtitles", new()
             {
                 ["ids"] = WorkbenchData.List(ids),
@@ -405,11 +438,22 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
         });
     }
 
-    private void TagSubtitles(string[] ids)
+    private IEnumerable<WorkbenchMenuItem> TagSubtitles(string[] ids)
     {
-        Ui.Choose("颜色标签", Host.State.Rows("colorTags").Select(tag => (tag.Text("name"), (Action)(() =>
-            Ui.Command("tagSubtitles", new() { ["ids"] = WorkbenchData.List(ids), ["colorTagId"] = tag.Text("id") }))))
-            .Prepend(("清除标签", () => Ui.Command("tagSubtitles", new() { ["ids"] = WorkbenchData.List(ids) }))));
+        var tags = Host.State.Rows("tracks").SelectMany(track => track.Rows("cues"))
+            .Where(cue => ids.Contains(cue.Text("id"))).Select(cue => cue.Text("colorTagId")).Distinct().ToArray();
+        yield return new("清除标签", () => Apply(null), tags is [""]);
+        foreach (var tag in Host.State.Rows("colorTags"))
+        {
+            var id = tag.Text("id");
+            yield return new(tag.Text("name"), () => Apply(id), tags is [var current] && current == id);
+        }
+
+        void Apply(string? tag)
+        {
+            CommitSubtitleDrafts();
+            Ui.Command("tagSubtitles", new() { ["ids"] = WorkbenchData.List(ids), ["colorTagId"] = tag });
+        }
     }
 
     private void DeleteSubtitles(string[] ids)
@@ -436,20 +480,11 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
             PickSubtitle(cue);
         }
         var id = cue.Text("id");
-        new RichCueDialog(screen, cue, () => subtitleDrafts.GetValueOrDefault(id), value => subtitleDrafts[id] = value).Show();
+        new RichCueDialog(screen, cue, DraftFor(id)).Show();
     }
 
-    internal void Timing()
-    {
-        CommitSubtitleDrafts();
-        new KoumoriTimingReview(screen, cue =>
-        {
-            multi = false;
-            tagFilter = null;
-            PickSubtitle(cue);
-            screen.RequestRender();
-        }).Show();
-    }
+    internal bool HasSubtitleDrafts => subtitleProject == Host.State.Text("id") &&
+        subtitleDrafts.Values.Any(draft => draft.Text != null);
 
     internal void Shortcut(int cmd)
     {
@@ -497,6 +532,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
 
     private void CopyClips(IEnumerable<string> ids, string primary, string? track)
     {
+        CommitSubtitleDrafts();
         Ui.Command("copyClips", new()
         {
             ["id"] = primary,
@@ -567,27 +603,22 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
         screen.RequestRender();
     }
 
-    internal void ClipMenu(JsonObject clip)
+    internal IEnumerable<WorkbenchMenuItem> ClipMenu(JsonObject clip)
     {
-        CommitSubtitleDrafts();
         var id = clip.Text("id");
         var track = clip.Text("trackId");
         var included = screen.Selection.Contains(id);
         var group = included ? screen.Selection.ToArray() : [id];
         var primary = screen.SelectedLayer is { } current && group.Contains(current) ? current : id;
         var reference = included ? screen.SelectedTrack : track;
-        var choices = new List<(string, Action?)>
+        var choices = new List<WorkbenchMenuItem>
         {
-            ("复制片段", () => CopyClips(group, primary, reference)),
-            ("在播放头粘贴片段", CanPaste(track) ? () => PasteClips(track) : null),
-            (included ? "从片段选择中移除" : "加入片段选择",
+            new("复制片段", () => CopyClips(group, primary, reference)),
+            new("在播放头粘贴片段", CanPaste(track) ? () => PasteClips(track) : null),
+            new(included ? "从片段选择中移除" : "加入片段选择",
                 !included || group.Length > 1 ? () => ToggleClipSelection(clip) : null),
-            ("删除片段", () => DeleteClips(group)),
-            ("动画", () =>
-            {
-                screen.Select(clip);
-                Scene();
-            })
+            new("删除片段", () => DeleteClips(group), Icon: "trash", Destructive: true),
+            new("动画", Icon: "diamond", StartsSection: true, Children: new SceneEditor(screen, clip).Actions)
         };
         if (clip["subtitleId"] is { } subtitle)
         {
@@ -595,15 +626,15 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
                 .FirstOrDefault(row => row.Text("id") == subtitle.ToString());
             if (cue != null)
             {
-                choices.Add(("字幕详情", () =>
+                choices.Add(new("字幕详情", () =>
                 {
                     screen.Select(clip);
                     EditCue(cue);
                 }));
-                choices.Add(("在播放头拆分字幕", group.Length == 1 ? () => SplitSubtitle(cue.Text("id")) : null));
+                choices.Add(new("在播放头拆分字幕", group.Length == 1 ? () => SplitSubtitle(cue.Text("id")) : null));
             }
         }
-        EditingActionMenu.Show(Ui, clip.Text("name"), choices);
+        return choices;
     }
 
     private void ToggleClipSelection(JsonObject clip)
@@ -630,17 +661,17 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
         screen.RequestRender();
     }
 
-    internal void TrackMenu(JsonObject track, EditingTimestamp? creationTime = null)
+    internal IEnumerable<WorkbenchMenuItem> TrackMenu(JsonObject track, EditingTimestamp? creationTime = null, bool managementOnly = false)
     {
         var id = track.Text("id");
         var trackIds = Host.State.Rows("sceneTracks").Select(t => t.Text("id")).ToArray();
         var position = Array.IndexOf(trackIds, id);
         var visible = (Host.State["visibleTrackIds"] as JsonArray)?.Select(i => i!.ToString()).ToHashSet() ?? trackIds.ToHashSet();
-        List<(string Label, Action? Select)> choices = [
-            ("轨道改名", () => Ui.Prompt("轨道名称", track.Text("name"), name => Ui.Command("renameTrack", new() { ["trackId"] = id, ["name"] = name }))),
-            ("轨道上移", position > 0 ? () => Ui.Command("moveTrack", new() { ["trackId"] = id, ["index"] = position - 1 }) : null),
-            ("轨道下移", position >= 0 && position + 1 < trackIds.Length ? () => Ui.Command("moveTrack", new() { ["trackId"] = id, ["index"] = position + 1 }) : null),
-            (visible.Contains(id) ? "禁用轨道" : "启用轨道", () =>
+        List<WorkbenchMenuItem> choices = [
+            new("轨道改名", () => Ui.Prompt("轨道名称", track.Text("name"), name => Ui.Command("renameTrack", new() { ["trackId"] = id, ["name"] = name }))),
+            new("轨道上移", position > 0 ? () => Ui.Command("moveTrack", new() { ["trackId"] = id, ["index"] = position - 1 }) : null),
+            new("轨道下移", position >= 0 && position + 1 < trackIds.Length ? () => Ui.Command("moveTrack", new() { ["trackId"] = id, ["index"] = position + 1 }) : null),
+            new(visible.Contains(id) ? "禁用轨道" : "启用轨道", () =>
             {
                 if (!visible.Remove(id))
                 {
@@ -649,19 +680,20 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
 
                 Host.Perform("setVisibleTracks", new() { ["ids"] = WorkbenchData.List(visible) });
             }),
-            ("删除轨道", Delete),
-            ("在播放头粘贴片段", CanPaste(id) ? () => PasteClips(id) : null),
-            ("添加轨道", () => Ui.Prompt("轨道名称", "", name => Ui.Command("appendTrack", new() { ["name"] = name }))),
-            ("添加图形", () =>
-            {
-                screen.SelectedTrack = id;
-                SceneEditor.CreateShape(screen);
-            })
+            new("删除轨道", Delete, Icon: "trash", Destructive: true)
         ];
+        if (managementOnly)
+        {
+            return choices;
+        }
+        choices.Add(new("在播放头粘贴片段", CanPaste(id) ? () => PasteClips(id) : null));
+        choices.Add(new("添加轨道", () => Ui.Prompt("轨道名称", "", name => Ui.Command("appendTrack", new() { ["name"] = name })),
+            Icon: "plus", StartsSection: true));
+        choices.Add(new("添加图形", Children: () => SceneEditor.Shapes(screen, id)));
         if (creationTime is { } start)
         {
             var projectId = Host.State.Text("id");
-            choices.Insert(0, ("创建字幕片段", () =>
+            choices.Insert(0, new("创建字幕片段", () =>
             {
                 if (Host.State.Text("id") == projectId && Host.State.Rows("tracks").Any(item => item.Text("id") == id) &&
                     AppendCue(id, start) is { } added &&
@@ -673,7 +705,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
                 }
             }));
         }
-        EditingActionMenu.Show(Ui, track.Text("name"), choices);
+        return choices;
 
         void Delete()
         {
@@ -688,8 +720,6 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
             }
         }
     }
-
-    internal void Scene() => new SceneEditor(screen).Show();
 
     private string StyleSection
     {
@@ -799,7 +829,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
             var cueId = cue.Text("id");
             if (StyleSection == "富文本")
             {
-                var rich = new RichCueDialog(screen, cue, () => subtitleDrafts.GetValueOrDefault(cueId), value => subtitleDrafts[cueId] = value);
+                var rich = new RichCueDialog(screen, cue, DraftFor(cueId));
                 panel.AddView(Ui.Scroll(rich.Content()), WorkbenchUi.Grow());
                 return panel;
             }
@@ -888,9 +918,9 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
                     selectedPreset = id;
                     screen.RequestRender();
                 }, StyleSample(style));
-                card.LongClick += (_, _) => Ui.Choose(preset.Text("name"), id.StartsWith("project:") ?
-                    [("保存样式", () => Ui.Prompt("样式名称", preset.Text("name"), name => Ui.Command("saveStyle", new() { ["name"] = name, ["style"] = preset["style"]!.DeepClone() })))] :
-                    [("编辑样式", () => Host.Perform("effectLibrary", new()
+                Ui.ContextMenu(card, () => id.StartsWith("project:") ?
+                    [new("保存样式", () => Ui.Prompt("样式名称", preset.Text("name"), name => Ui.Command("saveStyle", new() { ["name"] = name, ["style"] = preset["style"]!.DeepClone() })))] :
+                    [new("编辑样式", () => Host.Perform("effectLibrary", new()
                     {
                         ["page"] = "styles", ["editor"] = "style", ["preset"] = preset.DeepClone()
                     }))]);
@@ -903,7 +933,7 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
 
     private View StyleSample(JsonNode? style)
     {
-        var sample = screen.SelectedCue is { } id ? subtitleDrafts.GetValueOrDefault(id) ?? screen.Cue.Text("text") : "";
+        var sample = screen.SelectedCue is { } id ? subtitleDrafts.GetValueOrDefault(id)?.Text ?? screen.Cue.Text("text") : "";
         var label = Ui.Label(string.IsNullOrEmpty(sample) ? Ui.L("字幕") : sample, 19);
         label.Gravity = GravityFlags.Center;
         label.SetSingleLine(true);
@@ -1021,8 +1051,9 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
                 picker.ContentDescription = $"{Ui.L("编辑对象")}, {Ui.L(selectedTitle)}";
                 picker.Click += (_, _) =>
                 {
-                    var items = effects.Select(effect => (effect.Text("name"), (Action)(() => SelectInstance(effect.Text("id")))))
-                        .Prepend(("片段属性", () => SelectInstance(null)));
+                    var items = effects.Select(effect => new WorkbenchMenuItem(effect.Text("name"),
+                        () => SelectInstance(effect.Text("id")), effect.Text("id") == selectedEffectInstance))
+                        .Prepend(new WorkbenchMenuItem("片段属性", () => SelectInstance(null), selected == null));
                     Ui.Menu(picker, items);
                 };
                 var caption = Ui.Label(Ui.L(selectedTitle));
@@ -1131,9 +1162,9 @@ internal sealed class WorkbenchEditors(WorkbenchScreen screen)
                     selectedEffect = id;
                     screen.RequestRender();
                 }, preview);
-                card.LongClick += (_, _) => Ui.Choose(preset.Text("name"), id.Contains(':') ?
-                    [("查看脚本", () => EffectScript(preset))] :
-                    [("查看脚本", () => EffectScript(preset)), ("编辑个人特效", () => EffectScript(preset, canUpdate: true))]);
+                Ui.ContextMenu(card, () => id.Contains(':') ?
+                    [new("查看脚本", () => EffectScript(preset))] :
+                    [new("查看脚本", () => EffectScript(preset)), new("编辑个人特效", () => EffectScript(preset, canUpdate: true))]);
                 grid.AddView(card);
             }
             body.AddView(grid);

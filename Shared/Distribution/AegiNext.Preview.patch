@@ -1,23 +1,6 @@
---- a/src/AegiNext.Rendering/Projects/ProjectSceneRenderer.cs
-+++ b/src/AegiNext.Rendering/Projects/ProjectSceneRenderer.cs
-@@ -373,5 +373,6 @@
-     private void ClearPreview()
-     {
-+        ClearMobilePreview();
-         previewScene?.Dispose();
-         previewTarget?.Dispose();
-         previewWhiteFilter?.Dispose();
-@@ -716,6 +716,6 @@
-             return SystemFontResolver.OpenProjectTypeface(assets, document.Assets.Single(value => value.Id == id));
-         }
--        return SKTypeface.FromFamilyName(style.FontFamily, FontStyle(style));
-+        return SystemFontResolver.ResolveFamily(style);
-     }
-
-     private static SKColorFilter CreatePreviewWhiteFilter(float scale)
 --- a/src/AegiNext.Rendering/Fonts/SystemFontResolver.cs
 +++ b/src/AegiNext.Rendering/Fonts/SystemFontResolver.cs
-@@ -25,8 +25,7 @@
+@@ -36,8 +36,7 @@
              {
                  return TryOpen(application)!.Value with { IsExactMatch = true };
              }
@@ -25,9 +8,9 @@
 -            return new(SKTypeface.FromFamilyName(style.FontFamily, fontStyle), null, false);
 +            return new(ResolveFamily(style), null, false);
          }
-         var exact = Match(style.FontFamily, variant);
-         if (exact is not null && TryOpen(exact) is { } resolved)
-@@ -49,9 +48,7 @@
+         if (allFamilies is not null && !catalog.Faces.Any(face => MatchesFamily(face, style.FontFamily)))
+         {
+@@ -69,9 +68,7 @@
              }
          }
          using var requestedStyle = FontStyle(style);
@@ -38,7 +21,7 @@
          return new(typeface, Describe(typeface), false);
      }
 
-@@ -117,6 +114,15 @@
+@@ -156,6 +153,15 @@
              .ThenBy(face => Math.Abs(face.Variant.Weight - (style.FontVariant?.Weight ?? (style.Bold ? 700 : 400))))
              .ThenBy(face => face.IsVariable).ThenBy(face => face.FamilyName, StringComparer.OrdinalIgnoreCase)
              .ThenBy(face => face.Variant.Name, StringComparer.OrdinalIgnoreCase);
@@ -56,73 +39,58 @@
      internal static SKFontStyle FontStyle(SubtitleStyle style)
 --- a/src/AegiNext.Rendering/LinearRenderSurface.cs
 +++ b/src/AegiNext.Rendering/LinearRenderSurface.cs
-@@ -84,42 +84,46 @@
-     /// <summary>复制紧密排列的预乘 sRGB BGRA 像素，保留透明度；调用方拥有返回的缓冲。</summary>
-     public byte[] CopySrgbBgra()
-     {
-+        var result = new byte[checked(Info.Width * Info.Height * 4)];
-+        CopySrgbBgra(result);
-+        return result;
+@@ -82,7 +82,14 @@
+     }
+
+     /// <summary>Copies the closely arranged pre-multiplied sRGB BGRA pixels, preserving the transparency; the caller retains the returned buffer.</summary>
+-    public unsafe byte[] CopySrgbBgra()
++    public byte[] CopySrgbBgra()
++    {
++        var pixels = new byte[checked(Info.Width * Info.Height * 4)];
++        CopySrgbBgra(pixels);
++        return pixels;
 +    }
 +
-+    internal unsafe void CopySrgbBgra(Span<byte> destination)
-+    {
++    internal unsafe void CopySrgbBgra(Span<byte> result)
+     {
          ObjectDisposedException.ThrowIf(isDisposed, this);
          using var srgb = SKColorSpace.CreateSrgb();
-+        var info = new SKImageInfo(Info.Width, Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul, srgb);
-+        if (destination.Length < info.BytesSize)
-+        {
-+            throw new ArgumentException("The sRGB destination cannot contain all pixels.", nameof(destination));
-+        }
-         if (graphicsContext is not null)
-         {
--            return CopyGpuSrgbBgra(srgb);
--        }
--        using var bitmap = new SKBitmap(new SKImageInfo(Info.Width, Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul, srgb));
--        if (!surface.ReadPixels(bitmap.Info, bitmap.GetPixels(), bitmap.RowBytes, 0, 0))
--        {
--            throw new InvalidOperationException("The sRGB preview pixels could not be read.");
--        }
--
+@@ -98,7 +105,10 @@
+             source = srgbReadback;
+         }
+
 -        var result = new byte[checked(Info.Width * Info.Height * 4)];
--        for (var row = 0; row < Info.Height; row++)
--        {
--            Marshal.Copy(bitmap.GetPixels() + row * bitmap.RowBytes, result, row * Info.Width * 4, Info.Width * 4);
--        }
--
--        return result;
--    }
--
--    private unsafe byte[] CopyGpuSrgbBgra(SKColorSpace srgb)
--    {
--        var imageInfo = new SKImageInfo(Info.Width, Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul, srgb);
-+            CopyGpuSrgbBgra(info, destination);
-+            return;
-+        }
-+        fixed (byte* pixels = destination)
++        if (result.Length < checked(imageInfo.RowBytes * imageInfo.Height))
 +        {
-+            if (!surface.ReadPixels(info, (nint)pixels, info.RowBytes, 0, 0))
-+            {
-+                throw new InvalidOperationException("The sRGB preview pixels could not be read.");
-+            }
++            throw new ArgumentException("The sRGB destination cannot contain all pixels.", nameof(result));
 +        }
-+    }
-+
-+    private unsafe void CopyGpuSrgbBgra(SKImageInfo imageInfo, Span<byte> destination)
-+    {
-         srgbReadback ??= SKSurface.Create(graphicsContext!, true, imageInfo)
-             ?? throw new InvalidOperationException("The GPU sRGB readback surface could not be created.");
-         using var image = surface.Snapshot();
-         using var paint = new SKPaint { BlendMode = SKBlendMode.Src };
-         srgbReadback.Canvas.DrawImage(image, 0, 0, paint);
--        var result = new byte[checked(Info.Width * Info.Height * 4)];
--        fixed (byte* pixels = result)
-+        fixed (byte* pixels = destination)
+         fixed (byte* pixels = result)
          {
-             if (!srgbReadback.ReadPixels(imageInfo, (nint)pixels, Info.Width * 4, 0, 0))
-             {
-                 throw new InvalidOperationException("The GPU sRGB preview pixels could not be read.");
+             if (!source.ReadPixels(imageInfo, (nint)pixels, imageInfo.RowBytes, 0, 0))
+@@ -108,7 +118,6 @@
+                     : "The GPU sRGB preview pixels could not be read.");
              }
          }
 -        return result;
      }
+
+     /// <summary>
+--- a/src/AegiNext.Rendering/Projects/ProjectSceneRenderer.cs
++++ b/src/AegiNext.Rendering/Projects/ProjectSceneRenderer.cs
+@@ -381,6 +381,7 @@
+
+     private void ClearPreview()
+     {
++        ClearMobilePreview();
+         previewScene?.Dispose();
+         previewTarget?.Dispose();
+         previewWhiteFilter?.Dispose();
+@@ -725,7 +726,7 @@
+         {
+             return SystemFontResolver.OpenProjectTypeface(assets, document.Assets.Single(value => value.Id == id));
+         }
+-        return SKTypeface.FromFamilyName(style.FontFamily, FontStyle(style));
++        return SystemFontResolver.ResolveFamily(style);
+     }
+
+     private static SKColorFilter CreatePreviewWhiteFilter(float scale)

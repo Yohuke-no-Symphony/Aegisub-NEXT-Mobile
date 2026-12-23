@@ -20,4 +20,5 @@ struct SubtitleCue: Decodable, Identifiable, Hashable {
     let karaokePresetId: String?
     let karaokePresetName: String?
     let animationOffset: MediaTimestamp?
+    let speakerId: UUID?
 }

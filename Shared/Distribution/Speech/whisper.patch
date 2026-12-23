@@ -1,0 +1,106 @@
+--- a/src/whisper.cpp
++++ b/src/whisper.cpp
+@@ -1318,6 +1318,7 @@
+     std::vector<ggml_backend_t> result;
+
+     ggml_backend_t backend_gpu = whisper_backend_init_gpu(params);
++    if (params.use_gpu && !backend_gpu) { return {}; }
+
+     if (backend_gpu) {
+         result.push_back(backend_gpu);
+@@ -2458,7 +2459,7 @@
+                 whisper_aneforge_encode(wstate.ctx_aneforge, mel->ne[0], mel->ne[1], (float *) mel->data, (float *) wstate.embd_enc->data);
+             } else {
+ #if defined(WHISPER_USE_COREML)
+-                whisper_coreml_encode(wstate.ctx_coreml, mel->ne[0], mel->ne[1], (float *) mel->data, (float *) wstate.embd_enc->data);
++                if (!whisper_coreml_encode(wstate.ctx_coreml, mel->ne[0], mel->ne[1], (float *) mel->data, (float *) wstate.embd_enc->data, ggml_nelements(wstate.embd_enc))) { return false; }
+ #elif defined(WHISPER_USE_VITISAI)
+                 if (whisper_vitisai_has_cross_proj(wstate.ctx_vitisai)) {
+                     const auto & hp = wctx.model.hparams;
+@@ -3524,6 +3525,7 @@
+     }
+
+ #ifdef WHISPER_USE_COREML
++    if (ctx->params.use_coreml) {
+     const auto path_coreml = whisper_get_coreml_path_encoder(ctx->path_model);
+
+     WHISPER_LOG_INFO("%s: loading Core ML model from '%s'\n", __func__, path_coreml.c_str());
+@@ -3538,6 +3540,7 @@
+ #endif
+     } else {
+         WHISPER_LOG_INFO("%s: Core ML model loaded\n", __func__);
++    }
+     }
+ #endif
+
+@@ -3718,6 +3721,7 @@
+
+ struct whisper_context_params whisper_context_default_params() {
+     struct whisper_context_params result = {
++        /*.use_coreml           =*/ false,
+         /*.use_gpu              =*/ true,
+         /*.flash_attn           =*/ true,
+         /*.gpu_device           =*/ 0,
+--- a/src/coreml/whisper-encoder.mm
++++ b/src/coreml/whisper-encoder.mm
+@@ -46,12 +46,12 @@
+     delete ctx;
+ }
+
+-void whisper_coreml_encode(
++int whisper_coreml_encode(
+         const whisper_coreml_context * ctx,
+                              int64_t   n_ctx,
+                              int64_t   n_mel,
+                                float * mel,
+-                               float * out) {
++                               float * out, size_t expected) {
+     MLMultiArray * inMultiArray = [
+         [MLMultiArray alloc] initWithDataPointer: mel
+                                            shape: @[@1, @(n_mel), @(n_ctx)]
+@@ -64,7 +64,9 @@
+     @autoreleasepool {
+         whisper_encoder_implOutput * outCoreML = [(__bridge id) ctx->data predictionFromLogmel_data:inMultiArray error:nil];
+
+-        memcpy(out, outCoreML.output.dataPointer, outCoreML.output.count * sizeof(float));
++        if (!outCoreML || outCoreML.output.count != expected || !outCoreML.output.dataPointer) return 0;
++        memcpy(out, outCoreML.output.dataPointer, expected * sizeof(float));
++        return 1;
+     }
+ }
+
+--- a/src/coreml/whisper-encoder.h
++++ b/src/coreml/whisper-encoder.h
+@@ -4,6 +4,7 @@
+ // ref: https://github.com/wangchou/callCoreMLFromCpp
+
+ #include <stdint.h>
++#include <stddef.h>
+
+ #if __cplusplus
+ extern "C" {
+@@ -14,12 +15,12 @@
+ struct whisper_coreml_context * whisper_coreml_init(const char * path_model);
+ void whisper_coreml_free(struct whisper_coreml_context * ctx);
+
+-void whisper_coreml_encode(
++int whisper_coreml_encode(
+         const whisper_coreml_context * ctx,
+                              int64_t   n_ctx,
+                              int64_t   n_mel,
+                                float * mel,
+-                               float * out);
++                               float * out, size_t expected);
+
+ #if __cplusplus
+ }
+--- a/include/whisper.h
++++ b/include/whisper.h
+@@ -114,6 +114,7 @@
+     } whisper_aheads;
+
+     struct whisper_context_params {
++        bool use_coreml;
+         bool  use_gpu;
+         bool  flash_attn;
+         int   gpu_device;  // CUDA device

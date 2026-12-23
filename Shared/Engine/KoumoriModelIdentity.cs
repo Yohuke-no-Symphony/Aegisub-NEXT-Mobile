@@ -6,6 +6,8 @@ namespace AegiNext.Mobile.Engine;
 
 internal sealed record KoumoriModelIdentity(string Directory, string ModelId, string? EncoderSha256, string ManifestSha256, string Stamp)
 {
+    internal IReadOnlyList<string> Files { get; private init; } = [];
+
     internal static async Task<KoumoriModelIdentity> ReadAsync(string directory, CancellationToken token)
     {
         var root = Path.GetFullPath(directory);
@@ -22,15 +24,18 @@ internal sealed record KoumoriModelIdentity(string Directory, string ModelId, st
         var modelId = manifest.GetProperty("modelId").GetString() ?? throw new InvalidDataException("Koumori model ID is missing.");
         var encoderSha256 = manifest.TryGetProperty("encoderSha256", out var encoder) ? encoder.GetString() : null;
         var stamp = new StringBuilder(root).Append('|').Append(digest);
+        var files = new HashSet<string>(StringComparer.Ordinal) { manifestPath };
         foreach (var key in new[] { "modelFile", "frontendFile", "decoderFile", "encoderFile", "encoderFrontendFile", "encoderLicenseFile", "snapModelFile" })
         {
             if (manifest.TryGetProperty(key, out var file) && file.ValueKind == JsonValueKind.String)
             {
-                AppendFileStamp(stamp, ResolveFile(root, file.GetString()));
+                var path = ResolveFile(root, file.GetString());
+                files.Add(path);
+                AppendFileStamp(stamp, path);
             }
         }
 
-        return new(root, modelId, encoderSha256, digest, stamp.ToString());
+        return new(root, modelId, encoderSha256, digest, stamp.ToString()) { Files = files.ToArray() };
     }
 
     internal static string ResolveFile(string root, string? filename)

@@ -17,7 +17,9 @@
     <ProjectReference Include="../../Shared/Engine/AegiNext.Mobile.Engine.csproj" />
   </ItemGroup>
   <ItemGroup Condition="'$(AegiNextOrtLibrary)' != ''">
-    <DirectPInvoke Include="onnxruntime" />
+    <DirectPInvoke Include="onnxruntime;aeginext_speech" />
+    <LinkerArg Include="&quot;$(AegiNextSpeechRoot)/speech.a&quot;;&quot;$(AegiNextSpeechRoot)/sherpa.a&quot;" />
+    <LinkerArg Include="-framework Metal;-framework MetalKit;-framework AVFoundation;-framework CoreAudio;-framework AudioToolbox" />
     <LinkerArg Include="&quot;$(AegiNextOrtLibrary)&quot;" />
     <LinkerArg Include="-lsqlite3;-framework Accelerate;-framework Foundation;-framework CoreML;-framework SystemConfiguration;-framework Security;-framework CFNetwork;-framework UIKit" />
   </ItemGroup>

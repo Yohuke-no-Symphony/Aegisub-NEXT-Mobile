@@ -5,7 +5,7 @@ import OSLog
 import Synchronization
 
 struct KoumoriPrediction: Decodable, Sendable {
-    struct Segment: Decodable, Sendable {
+    struct Segment: Codable, Sendable {
         let startSample: Int64
         let endSample: Int64
         let score: Double
@@ -31,7 +31,7 @@ struct KoumoriPrediction: Decodable, Sendable {
     let timingsMilliseconds: [String: Double]?
 }
 
-private final class KoumoriCallbacks: Sendable {
+final class KoumoriCallbacks: Sendable {
     let cancelled = Mutex(false)
     let report: @Sendable (Double) -> Void
 
@@ -45,22 +45,17 @@ enum KoumoriAnalysis {
     private static let logger = Logger(subsystem: "com.yosymph.aeginext.mobile", category: "Koumori")
 
     @concurrent
-    static func analyze(url: URL, trackID: CMPersistentTrackID, session: KoumoriAnalysisSession,
+    static func analyze(input: SpeechPCM, session: KoumoriAnalysisSession,
                         progress: @escaping @Sendable (Double) -> Void) async throws -> KoumoriPrediction {
-        guard let resources = Bundle.main.resourceURL else { throw CocoaError(.fileNoSuchFile) }
-        let model = resources.appending(path: "Models/Koumori")
-        let pcm = FileManager.default.temporaryDirectory.appending(path: "koumori-\(UUID()).f32")
-        defer { try? FileManager.default.removeItem(at: pcm) }
+        let model = session.model
+        let samples = input.samples
         let started = DispatchTime.now().uptimeNanoseconds
-        let samples = try await writePCM(url: url, trackID: trackID, to: pcm) { progress($0 * 0.12) }
         try Task.checkCancellation()
-        let decoded = DispatchTime.now().uptimeNanoseconds
-        let prediction = try await predict(model: model, pcm: pcm, sampleCount: samples, session: session) { progress(0.12 + 0.88 * $0) }
+        let prediction = try await predict(model: model, pcm: input.file, sampleCount: samples, session: session, progress: progress)
         let duration = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
-        let decodeTime = Double(decoded - started) / 1_000_000
         let metrics = (prediction.timingsMilliseconds ?? [:]).sorted { $0.key < $1.key }
             .map { "\($0.key)=\($0.value)" }.joined(separator: " ")
-        logger.info("Koumori model=\(prediction.modelId, privacy: .public) backend=\(prediction.backend ?? "cpu", privacy: .public) requested=\(prediction.requestedBackend ?? "cpu", privacy: .public) variant=\(prediction.encoderVariant ?? "original", privacy: .public) reused=\(prediction.reusedSession ?? false) samples=\(samples) decodeMs=\(decodeTime) totalMs=\(duration) \(metrics, privacy: .public)")
+        logger.info("Koumori model=\(prediction.modelId, privacy: .public) backend=\(prediction.backend ?? "cpu", privacy: .public) requested=\(prediction.requestedBackend ?? "cpu", privacy: .public) variant=\(prediction.encoderVariant ?? "original", privacy: .public) reused=\(prediction.reusedSession ?? false) samples=\(samples) inferenceMs=\(duration) \(metrics, privacy: .public)")
         if let reason = prediction.fallbackReason {
             logger.notice("Koumori CPU fallback: \(reason, privacy: .public)")
         }
@@ -133,11 +128,12 @@ enum KoumoriAnalysis {
             if status == 2 || Task.isCancelled { throw CancellationError() }
             let data = buffer.data.map { Data(bytes: $0, count: buffer.length) } ?? Data()
             guard status == 0 else {
-                throw EngineError(message: String(data: data, encoding: .utf8) ?? "Koumori 分析失败。")
+                let detail = String(data: data, encoding: .utf8)
+                throw EngineError(message: detail.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "Koumori 分析失败。"))
             }
             let prediction = try JSONDecoder().decode(KoumoriPrediction.self, from: data)
             guard prediction.sampleRate == sampleRate else {
-                throw EngineError(message: "Koumori 返回了不兼容的采样率。")
+                throw EngineError(message: String(localized: "Koumori 返回了不兼容的采样率。"))
             }
             return prediction
         } onCancel: {

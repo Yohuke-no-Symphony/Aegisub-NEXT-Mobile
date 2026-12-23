@@ -4,7 +4,30 @@ namespace AegiNext.Mobile.AndroidApp;
 
 internal static class PortableVideoPresets
 {
-    internal static JsonArray Read(JsonObject archive)
+    internal static void Migrate(JsonObject package, JsonObject local, Func<JsonObject, JsonObject> migrate)
+    {
+        var saved = (local["savedVideoPresetIds"] as JsonArray)?.Select(id => id?.ToString())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var rows = local.Rows("exportPresets").Where(row => saved == null || saved.Contains(row.Text("id"))).ToArray();
+        if (rows.Length > 0)
+        {
+            var batch = new JsonArray(rows.Select(row => Encode(row)["presets"]![0]!.DeepClone()).ToArray());
+            var migrated = migrate(new() { ["version"] = 3, ["presets"] = batch });
+            foreach (var row in rows)
+            {
+                SaveOverride(local, row, migrated);
+            }
+        }
+        if (package["exportPresets"] is JsonObject legacy && legacy.Rows("presets").Any())
+        {
+            migrate(legacy.DeepClone().AsObject());
+        }
+        local.Remove("savedVideoPresetIds");
+        local.Remove("exportPresets");
+        local["videoPresetsMigrated"] = true;
+    }
+
+    internal static JsonArray Read(JsonObject archive, JsonObject? local = null)
     {
         var presets = new JsonArray();
         foreach (var item in archive["presets"]!.AsArray().OfType<JsonObject>())
@@ -18,7 +41,7 @@ internal static class PortableVideoPresets
             }
             var quality = (int?)(settings["quality"] ?? settings["crf"]) ?? 20;
             var bitrateMode = ((string?)settings["rateControlMode"])?.ToLowerInvariant();
-            presets.Add(new JsonObject
+            var row = new JsonObject
             {
                 ["id"] = item["id"]?.DeepClone(),
                 ["name"] = item["name"]?.DeepClone(),
@@ -27,53 +50,75 @@ internal static class PortableVideoPresets
                 ["audioBitrate"] = settings["audioBitrate"]?.DeepClone(),
                 ["muteAudio"] = ((string?)settings["audioMode"])?.ToLowerInvariant() == "none",
                 ["encoder"] = ((string?)settings["encodingMode"])?.ToLowerInvariant() == "hardware" ? "hardware" : "automatic"
-            });
+            };
+            if (local?["videoOverrides"]?[row.Text("id").ToLowerInvariant()] is JsonObject overrides &&
+                (overrides["settings"] == null || JsonNode.DeepEquals(overrides["settings"], settings)))
+            {
+                row["height"] = overrides["height"]?.DeepClone();
+                if (overrides["quality"] is { } qualityChoice)
+                {
+                    row["quality"] = qualityChoice.DeepClone();
+                }
+                if (overrides.Flag("automaticBitrate"))
+                {
+                    row["videoBitrate"] = null;
+                }
+            }
+            presets.Add(row);
         }
         return presets;
     }
 
-    internal static JsonObject Merge(JsonObject original, JsonArray oldPortable, JsonArray newPortable)
+    internal static void SaveOverride(JsonObject local, JsonObject row, JsonObject? archive = null)
     {
-        var result = original.DeepClone().AsObject();
-        var rows = result["presets"]!.AsArray();
-        var edited = newPortable.OfType<JsonObject>().ToDictionary(r => (string)r["id"]!, StringComparer.OrdinalIgnoreCase);
-        foreach (var old in oldPortable.OfType<JsonObject>())
+        local["videoOverrides"] ??= new JsonObject();
+        var id = row.Text("id").ToLowerInvariant();
+        var source = archive.Rows("presets").FirstOrDefault(item => string.Equals(item.Text("id"), id, StringComparison.OrdinalIgnoreCase));
+        local["videoOverrides"]![id] = new JsonObject
         {
-            var id = (string)old["id"]!;
-            var row = rows.OfType<JsonObject>().FirstOrDefault(r => string.Equals((string?)r["id"], id, StringComparison.OrdinalIgnoreCase));
-            if (!edited.ContainsKey(id) && row is not null)
-            {
-                rows.Remove(row);
-            }
+            ["settings"] = source?["settings"]?.DeepClone(),
+            ["height"] = row["height"]?.DeepClone(),
+            ["quality"] = row["quality"]?.DeepClone(),
+            ["automaticBitrate"] = row["videoBitrate"] == null
+        };
+    }
+
+    internal static void RemoveOverride(JsonObject local, string id)
+        => (local["videoOverrides"] as JsonObject)?.Remove(id.ToLowerInvariant());
+
+    internal static JsonObject Encode(JsonObject mobile, JsonObject? existing = null, JsonObject? local = null)
+    {
+        var id = mobile.Text("id");
+        var original = existing.Rows("presets").FirstOrDefault(row => row.Text("id") == id);
+        var settings = original?["settings"]?.DeepClone().AsObject() ?? new JsonObject();
+        var previous = existing == null ? null : Read(existing, local).OfType<JsonObject>().FirstOrDefault(row => row.Text("id") == id);
+        var hardware = mobile.Text("encoder") == "hardware";
+        settings["codec"] ??= "H264";
+        settings["container"] ??= "MP4";
+        settings["preset"] ??= "medium";
+        if (previous == null || previous.Text("encoder") != mobile.Text("encoder"))
+        {
+            settings["encodingMode"] = hardware ? "HARDWARE" : "SOFTWARE";
         }
-        foreach (var (id, mobile) in edited)
+        if (previous == null || previous.Text("videoBitrate") != mobile.Text("videoBitrate") ||
+            previous.Text("quality") != mobile.Text("quality") || previous.Text("encoder") != mobile.Text("encoder"))
         {
-            var old = oldPortable.OfType<JsonObject>().FirstOrDefault(r => string.Equals((string?)r["id"], id, StringComparison.OrdinalIgnoreCase));
-            if (JsonNode.DeepEquals(mobile, old))
-            {
-                continue;
-            }
-            var row = rows.OfType<JsonObject>().FirstOrDefault(r => string.Equals((string?)r["id"], id, StringComparison.OrdinalIgnoreCase));
-            if (row is null)
-            {
-                row = new() { ["id"] = id, ["settings"] = new JsonObject() };
-                rows.Add(row);
-            }
-            row["name"] = mobile["name"]?.DeepClone();
-            var settings = row["settings"]!.AsObject();
-            settings["codec"] = "H264";
-            settings["encodingMode"] = (string?)mobile["encoder"] == "hardware" ? "HARDWARE" : "SOFTWARE";
             settings["rateControlMode"] = "VBR";
-            settings["preset"] ??= "medium";
-            settings["videoBitrate"] = (int?)mobile["videoBitrate"] ?? ((string?)mobile["quality"] switch { "high" => 14000000, "small" => 3000000, _ => 7000000 });
-            settings["audioMode"] = (bool?)mobile["muteAudio"] == true ? "None" : "Aac";
-            settings["audioBitrate"] = (int?)mobile["audioBitrate"] ?? 160000;
-            settings[(int?)result["version"] == 1 ? "crf" : "quality"] = (string?)mobile["quality"] switch { "high" => 18, "small" => 25, _ => 20 };
-            if ((int?)result["version"] >= 3)
+            settings["videoBitrate"] = (int?)mobile["videoBitrate"] ?? (mobile.Text("quality") switch
             {
-                settings["container"] = "MP4";
-            }
+                "high" => 14000000, "small" => 3000000, _ => 7000000
+            });
+            settings["quality"] = mobile.Text("quality") switch { "high" => 18, "small" => 25, _ => 20 };
         }
-        return result;
+        if (previous == null || previous.Flag("muteAudio") != mobile.Flag("muteAudio"))
+        {
+            settings["audioMode"] = mobile.Flag("muteAudio") ? "None" : "Aac";
+        }
+        settings["audioBitrate"] ??= (int?)mobile["audioBitrate"] ?? 160000;
+        return new()
+        {
+            ["version"] = 3,
+            ["presets"] = new JsonArray(new JsonObject { ["id"] = id, ["name"] = mobile.Text("name"), ["settings"] = settings })
+        };
     }
 }

@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Android.App;
 using Android.Views;
 using Android.Widget;
 
@@ -8,7 +7,7 @@ namespace AegiNext.Mobile.AndroidApp;
 internal sealed class KaraokeTimingInspector(WorkbenchUi ui, JsonObject cue, KaraokeTimingWord[] words,
     KaraokeTimingWord word, bool linked, Action<string, JsonObject?> apply)
 {
-    internal void Show()
+    internal void Show(View owner, View anchor)
     {
         var offset = EditingTimestamp.From(cue["animationOffset"]);
         var startTime = word.Start - offset;
@@ -16,6 +15,7 @@ internal sealed class KaraokeTimingInspector(WorkbenchUi ui, JsonObject cue, Kar
         var length = word.End - word.Start;
         var body = ui.Stack();
         body.SetPadding(ui.Unit(15), ui.Unit(6), ui.Unit(15), ui.Unit(10));
+        body.AddView(ui.Label(ui.L("编辑计时组"), 16, true));
         var start = Field(body, "相对起点", startTime.Display());
         var end = Field(body, "相对终点", endTime.Display());
         var duration = Field(body, "时长", length.Display());
@@ -31,15 +31,21 @@ internal sealed class KaraokeTimingInspector(WorkbenchUi ui, JsonObject cue, Kar
         body.AddView(highlight);
         var delayTime = words.MinBy(item => item.Start)!.Start - offset;
         var delay = Field(body, "句前留白", delayTime.Display());
-        var dialog = new AlertDialog.Builder(ui.Activity).SetTitle(ui.L("编辑计时组"))!.SetView(ui.Scroll(body))!
-            .SetNegativeButton(ui.L("关闭"), (_, _) => { })!.SetPositiveButton(ui.L("应用计时"), (_, _) => { })!.Show()!;
+        var target = new int[2];
+        var origin = new int[2];
+        anchor.GetLocationOnScreen(target);
+        owner.GetLocationOnScreen(origin);
+        var dialog = new WorkbenchPopup(ui, owner, ui.Scroll(body),
+            (target[0] - origin[0] + anchor.Width / 2f, target[1] - origin[1] + anchor.Height / 2f));
         var currentKind = options.FirstOrDefault(option => option.Kind == word.HighlightKind).Label ?? "高亮方式";
-        var choice = ui.Button(currentKind, () => ui.Choose("高亮方式", options.Select(option =>
-            (option.Label, (Action)(() =>
+        var kind = word.HighlightKind;
+        var choice = ui.Button(currentKind, anchor => ui.Menu(anchor, options.Select(option =>
+            new WorkbenchMenuItem(option.Label, () =>
             {
                 apply("karaokeHighlightKind", new() { ["karaokeClipId"] = word.Id, ["highlightKind"] = option.Kind });
-                ((TextView)highlight.GetChildAt(1)!).Text = ui.L(option.Label);
-            })))));
+                kind = option.Kind;
+                ((TextView)anchor).Text = ui.L(option.Label);
+            }, option.Kind == kind))));
         highlight.AddView(choice);
         body.AddView(ui.Button("设置句前留白", () =>
         {
@@ -56,8 +62,9 @@ internal sealed class KaraokeTimingInspector(WorkbenchUi ui, JsonObject cue, Kar
             apply("removeKaraokeClip", new() { ["karaokeClipId"] = word.Id });
             dialog.Dismiss();
         }));
-        var button = dialog.GetButton((int)Android.Content.DialogButtonType.Positive)!;
-        button.Click += (_, _) => ui.Run(() =>
+        var footer = ui.Stack(true);
+        footer.AddView(ui.Button("关闭", dialog.Dismiss), WorkbenchUi.Grow(true));
+        footer.AddView(ui.Button("应用计时", () =>
         {
             var nextStart = startTime.ParseEdit(start.Text);
             if ((nextStart + offset).Numerator < 0)
@@ -98,7 +105,9 @@ internal sealed class KaraokeTimingInspector(WorkbenchUi ui, JsonObject cue, Kar
                 apply("updateKaraokeClip", patch);
             }
             dialog.Dismiss();
-        });
+        }, true), WorkbenchUi.Grow(true));
+        body.AddView(footer, -1, ui.Unit(44));
+        dialog.Show(ui.Unit(335), ui.Unit(390), () => { }, editable: true);
     }
 
     private EditText Field(LinearLayout body, string label, string value)

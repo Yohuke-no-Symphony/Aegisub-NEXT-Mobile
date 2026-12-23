@@ -21,7 +21,8 @@ internal sealed partial class EngineSession
                 {
                     throw new ArgumentException("正文草稿须属于所选字幕。");
                 }
-                source = ApplySubtitleDraft(source, id, draft.Value.GetString() ?? string.Empty);
+                source = ApplySubtitleDraft(source, id, draft.Value.GetString() ?? string.Empty,
+                    request.Field("richDrafts") is { ValueKind: JsonValueKind.Object } rich ? rich.Field(draft.Name) : default);
             }
         }
         var captured = ProjectEditingOperations.CaptureClips(source, ids, request.RequiredId("id"),

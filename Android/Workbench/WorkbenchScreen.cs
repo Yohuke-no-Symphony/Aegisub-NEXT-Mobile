@@ -17,6 +17,7 @@ internal sealed class WorkbenchScreen : IDisposable
         ["styles"] = "样式",
         ["effects"] = "特效",
         ["assets"] = "工程素材",
+        ["speechAnalysis"] = "语音分析",
         ["more"] = "更多"
     };
     private readonly ISharedPreferences preferences;
@@ -93,7 +94,7 @@ internal sealed class WorkbenchScreen : IDisposable
         var legacyPrefix = "window." + activity.TaskId + ".";
         prefix = "window." + host.State.Text("windowId", activity.TaskId.ToString()) + ".";
         var savedTab = preferences.GetString(prefix + "tab", null) ?? preferences.GetString(legacyPrefix + "tab", null);
-        tab = savedTab is not null && WorkbenchDesign.PhonePanels.Contains(savedTab) ? savedTab : "timeline";
+        tab = savedTab is not null && (savedTab == "speechAnalysis" || WorkbenchDesign.PhonePanels.Contains(savedTab)) ? savedTab : "timeline";
         var savedDock = preferences.GetString(prefix + "dock", null) ?? preferences.GetString(legacyPrefix + "dock", null);
         dock = LoadDock(savedDock);
         if (prefix != legacyPrefix && (savedTab is not null || savedDock is not null))
@@ -370,19 +371,32 @@ internal sealed class WorkbenchScreen : IDisposable
         column.AddView(Ui.Separator(), -1, 1);
         if (compact)
         {
-            var previewHeight = Math.Max(WorkbenchDesign.Metric("previewMinimumHeight"),
-                Math.Min(width * WorkbenchDesign.Metric("previewWidthRatio") + WorkbenchDesign.Metric("previewWidthOffset"),
-                    height * WorkbenchDesign.Metric("previewHeightRatio")));
-            fullPreviewHeight = Ui.Unit(previewHeight);
-            compactPreview = toolbar.Preview(true);
-            column.AddView(compactPreview, -1, CompactPreviewHeight());
-            column.AddView(Ui.Separator(), -1, 1);
+            var preview = toolbar.Preview(true);
             var inset = Ui.Unit(WorkbenchDesign.Metric("phonePanelInset"));
             var panel = new FrameLayout(Ui.Activity);
             panel.SetPadding(inset, inset, inset, inset);
             panel.SetBackgroundColor(Ui.Panel);
             panel.AddView(Panel(tab), -1, -1);
-            column.AddView(panel, WorkbenchUi.Grow());
+            if (window.LandscapePhone && tab is "more" or "speechAnalysis")
+            {
+                var split = Ui.Stack(true);
+                var ratio = WorkbenchDesign.Metric("phoneLandscapePreviewWidthRatio");
+                split.AddView(preview, new LinearLayout.LayoutParams(0, -1, ratio));
+                split.AddView(Ui.Separator(), 1, -1);
+                split.AddView(panel, new LinearLayout.LayoutParams(0, -1, 1 - ratio));
+                column.AddView(split, WorkbenchUi.Grow());
+            }
+            else
+            {
+                var previewHeight = Math.Max(WorkbenchDesign.Metric("previewMinimumHeight"),
+                    Math.Min(width * WorkbenchDesign.Metric("previewWidthRatio") + WorkbenchDesign.Metric("previewWidthOffset"),
+                        height * WorkbenchDesign.Metric("previewHeightRatio")));
+                fullPreviewHeight = Ui.Unit(previewHeight);
+                compactPreview = preview;
+                column.AddView(preview, -1, CompactPreviewHeight());
+                column.AddView(Ui.Separator(), -1, 1);
+                column.AddView(panel, WorkbenchUi.Grow());
+            }
             column.AddView(Ui.Separator(), -1, 1);
             column.AddView(PhoneTabs(), -1, -2);
         }
@@ -410,7 +424,7 @@ internal sealed class WorkbenchScreen : IDisposable
         tabs.SetPadding(side, vertical, side, vertical);
         foreach (var item in WorkbenchDesign.PhonePanels)
         {
-            var isSelected = tab == item;
+            var isSelected = tab == item || tab == "speechAnalysis" && item == "more";
             var foreground = isSelected ? Ui.Accent : Ui.Secondary;
             var title = Ui.L(Names[item]);
             var button = Ui.Identify(Ui.Stack(), "phone_" + item);
@@ -510,11 +524,7 @@ internal sealed class WorkbenchScreen : IDisposable
                 area.AddView(Ui.Separator(), -1, 1);
             }
             var panelView = Panel(node.Active);
-            panelView.LongClick += (_, e) =>
-            {
-                e.Handled = true;
-                DockOptions(node.Active, node);
-            };
+            Ui.ContextMenu(panelView, () => DockOptions(node.Active, node));
             area.AddView(panelView, WorkbenchUi.Grow());
             area.Drag += (_, e) =>
             {
@@ -578,11 +588,7 @@ internal sealed class WorkbenchScreen : IDisposable
             SaveDock();
             Render();
         };
-        button.LongClick += (_, e) =>
-        {
-            e.Handled = true;
-            DockOptions(panel, node);
-        };
+        Ui.ContextMenu(button, () => DockOptions(panel, node));
         var startX = 0f;
         var startY = 0f;
         button.Touch += (_, e) =>
@@ -701,24 +707,21 @@ internal sealed class WorkbenchScreen : IDisposable
         return split;
     }
 
-    private void DockOptions(string panel, DockLayout source)
+    private IEnumerable<WorkbenchMenuItem> DockOptions(string panel, DockLayout source)
     {
-        var choices = new List<(string, Action)>();
         foreach (var group in dock.Groups().Where(group => group != source))
         {
-            choices.Add((Names[group.Active], () => Ui.Choose(Names[group.Active], Positions(panel, group))));
+            yield return new(Names[group.Active], Icon: group.Active, Children: () => Positions(panel, group));
         }
         if (dock.Groups().Sum(group => group.Panels.Count) > 1)
         {
-            choices.Add(("隐藏面板", () =>
+            yield return new("隐藏面板", () =>
             {
                 dock = dock.Remove(panel)!;
                 SaveDock();
                 Render();
-            }
-            ));
+            }, Destructive: true);
         }
-        Ui.Choose(Names[panel], choices);
     }
 
     internal void Layouts()
@@ -809,15 +812,11 @@ internal sealed class WorkbenchScreen : IDisposable
             var visible = dock.Groups().SelectMany(group => group.Panels).ToHashSet();
             foreach (var panel in Names.Keys.Where(panel => !visible.Contains(panel)))
             {
-                form.AddRow(hidden, toolbar.ActionRow(Names[panel], panel, () => SelectDestination(panel)));
+                var row = toolbar.ActionRow(Names[panel], panel, anchor =>
+                    Ui.Menu(anchor, dock.Groups().Select(target => new WorkbenchMenuItem(Names[target.Active],
+                        Icon: target.Active, Children: () => Positions(panel, target, UpdateHidden)))));
+                form.AddRow(hidden, row);
             }
-        }
-
-        void SelectDestination(string panel)
-        {
-            var destinations = dock.Groups().Select(target => (Names[target.Active],
-                (Action)(() => Ui.Choose(Names[target.Active], Positions(panel, target, UpdateHidden)))));
-            Ui.Choose(Names[panel], destinations);
         }
     }
 
@@ -840,16 +839,16 @@ internal sealed class WorkbenchScreen : IDisposable
         return order;
     }
 
-    private IEnumerable<(string Label, Action Select)> Positions(string panel, DockLayout target, Action? after = null)
+    private IEnumerable<WorkbenchMenuItem> Positions(string panel, DockLayout target, Action? after = null)
     {
         var positions = new[] { ("放入标签组", "tab"), ("停靠左侧", "left"), ("停靠右侧", "right"), ("停靠上方", "top"), ("停靠下方", "bottom") };
-        return positions.Select(position => (position.Item1, (Action)(() =>
+        return positions.Select(position => new WorkbenchMenuItem(position.Item1, () =>
         {
             dock = dock.Dock(panel, target, position.Item2);
             SaveDock();
             Render();
             after?.Invoke();
-        })));
+        }));
     }
 
     private void SaveDock() => preferences.Edit()!.PutString(prefix + "dock", dock.Save().ToJsonString())!.Apply();
@@ -890,6 +889,7 @@ internal sealed class WorkbenchScreen : IDisposable
             "styles" => editors.Styles(),
             "effects" => editors.Effects(),
             "assets" => editors.Assets(),
+            "speechAnalysis" => new SpeechAnalysisPanel(this).Build(),
             _ => toolbar.More()
         };
     }
@@ -903,9 +903,39 @@ internal sealed class WorkbenchScreen : IDisposable
     }
 
     internal bool HandleKey(KeyEvent key) => toolbar.Key(key);
-    internal void ClipMenu(JsonObject clip) => editors.ClipMenu(clip);
-    internal void TrackMenu(JsonObject track, EditingTimestamp? creationTime = null) => editors.TrackMenu(track, creationTime);
-    internal void Timing() => editors.Timing();
+    internal IEnumerable<WorkbenchMenuItem> ClipMenu(JsonObject clip) => editors.ClipMenu(clip);
+    internal IEnumerable<WorkbenchMenuItem> TrackMenu(JsonObject track, EditingTimestamp? creationTime = null) => editors.TrackMenu(track, creationTime);
+    internal void ShowSpeech()
+    {
+        FlushSubtitleDrafts();
+        if (compact)
+        {
+            SetTab("speechAnalysis");
+            return;
+        }
+        var group = dock.Groups().FirstOrDefault(value => value.Panels.Contains("speechAnalysis"))
+            ?? dock.Groups().FirstOrDefault(value => value.Panels.Contains("subtitles")) ?? dock.Groups().First();
+        dock = dock.Dock("speechAnalysis", group, "tab");
+        SaveDock();
+        Render();
+    }
+
+    internal void EnsureSpeechDraftsCommitted()
+    {
+        if (editors.HasSubtitleDrafts)
+        {
+            throw new InvalidOperationException("请先完成字幕编辑。");
+        }
+    }
+
+    internal void FocusSpeech(string candidate, double start, double end)
+    {
+        Host.SpeechReview.Focused = candidate;
+        Host.Seek(start);
+        timeline.FocusSpeech(start, end);
+    }
+
+    internal void RefreshSpeechTimeline() => timeline.RefreshSpeech();
     internal void ToggleSceneCanvas(string mode = "select")
     {
         SceneSurface.Activate(SceneSurface.Mode == mode ? "" : mode);
@@ -942,7 +972,7 @@ internal sealed class WorkbenchScreen : IDisposable
         }
     }
 
-    internal void InspectScene() => editors.Scene();
+    internal IEnumerable<WorkbenchMenuItem> SceneActions() => new SceneEditor(this, Clip).Actions();
     internal void EditCue(JsonObject cue) => editors.EditCue(cue);
     internal void EditingShortcut(int command) => editors.Shortcut(command);
 

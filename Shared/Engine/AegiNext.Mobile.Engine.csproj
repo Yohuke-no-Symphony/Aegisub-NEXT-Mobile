@@ -16,9 +16,11 @@
   <ItemGroup>
     <ProjectReference Include="$(AegiNextSourceRoot)/src/AegiNext.Application/AegiNext.Application.csproj" />
     <ProjectReference Include="$(AegiNextSourceRoot)/src/AegiNext.Koumori/AegiNext.Koumori.csproj" />
+    <ProjectReference Include="$(AegiNextSourceRoot)/src/AegiNext.Speech/AegiNext.Speech.csproj" />
     <EmbeddedResource Include="../Resources/effect-script-hints.json" LogicalName="AegiNext.Mobile.EffectScriptHints.json" />
     <EmbeddedResource Include="../Resources/koumori-acceleration-approvals.json" LogicalName="AegiNext.Mobile.KoumoriAccelerationApprovals.json" />
     <EmbeddedResource Include="../Distribution/QnnRuntimeInputs.json" LogicalName="AegiNext.Mobile.QnnRuntimeInputs.json" />
+    <InternalsVisibleTo Include="AegiNext.Mobile.Engine.Tests" />
     <InternalsVisibleTo Include="AegiNext.Mobile.KoumoriSession.Tests" />
   </ItemGroup>
   <PropertyGroup Condition="'$(AegiNextSharedRenderer)' == 'true'">

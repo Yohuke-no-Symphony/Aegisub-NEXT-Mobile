@@ -45,9 +45,17 @@ indirect enum DockNode: Codable, Equatable, Identifiable {
     }
 
     static var standard: Self {
-        let controls = Self.tabs(id: UUID(), panels: [.subtitles, .styles, .effects, .assets], active: .subtitles)
+        let controls = Self.tabs(id: UUID(), panels: [.subtitles, .styles, .effects, .assets, .speechAnalysis], active: .subtitles)
         let upper = Self.split(id: UUID(), axis: .horizontal, ratio: 0.59, first: .panel(.preview), second: controls)
         return .split(id: UUID(), axis: .vertical, ratio: 0.61, first: upper, second: .panel(.timeline))
+    }
+
+    func revealingSpeechAnalysis() -> Self {
+        if let existing = groups.first(where: { group($0)?.panels.contains(.speechAnalysis) == true }) {
+            return selecting(.speechAnalysis, group: existing)
+        }
+        guard let target = groups.first(where: { group($0)?.panels.contains(.subtitles) == true }) ?? groups.first else { return self }
+        return docking(.speechAnalysis, at: target, placement: .tab)
     }
 
     func selecting(_ panel: WorkbenchPanel, group: UUID) -> Self {

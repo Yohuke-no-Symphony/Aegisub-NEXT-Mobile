@@ -18,7 +18,7 @@ internal sealed class ExportPanel(WorkbenchUi ui)
         var tracks = sceneTracks.Length == 0 ? subtitleTracks : sceneTracks;
         var visible = (Host.State["visibleTrackIds"] as JsonArray)?.Select(value => value!.ToString()).ToHashSet();
         var burned = tracks.Select(track => track.Text("id")).Where(id => visible?.Contains(id) ?? true).ToHashSet();
-        var presets = Host.Settings.Rows("exportPresets").ToArray();
+        JsonObject[]? presets = null;
         var resource = Host.State.Text("exportResource");
         var recoveryResource = Host.State.Text("exportRecoveryResource");
         var project = Host.State.Text("id");
@@ -147,6 +147,7 @@ internal sealed class ExportPanel(WorkbenchUi ui)
 
         void Video()
         {
+            presets ??= Host.VideoPresets().OfType<JsonObject>().ToArray();
             var source = form.Section("媒体");
             AddMediaInfo(source, "源文件", Host.State.Text("mediaDisplayName", ui.L("未连接")));
             AddMediaInfo(source, "容器", "MP4");

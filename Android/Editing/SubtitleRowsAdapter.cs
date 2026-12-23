@@ -10,7 +10,7 @@ namespace AegiNext.Mobile.AndroidApp;
 
 internal sealed class SubtitleRowsAdapter(WorkbenchUi ui, JsonObject[] cues, Func<string, bool> selected,
     bool multi, bool showTimes, bool showDuration, Func<string, string?> draft,
-    Action<JsonObject> select, Action<JsonObject> menu, Action<JsonObject, string> change,
+    Action<JsonObject> select, Func<JsonObject, IEnumerable<WorkbenchMenuItem>> menu, Action<JsonObject, string, int, int> change,
     Action<JsonObject> commit, Action<JsonObject> advance, Func<string?> requestedFocus,
     Action<string, bool> focusChanged) : BaseAdapter<JsonObject>
 {
@@ -100,21 +100,9 @@ internal sealed class SubtitleRowsAdapter(WorkbenchUi ui, JsonObject[] cues, Fun
         editor.SetMaxLines(3);
         layout.AddView(editor, wide ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2));
         row.AddView(layout, new LinearLayout.LayoutParams(0, -2, 1));
-        row.LongClickable = true;
-        row.LongClick += (_, e) =>
-        {
-            ui.Run(() => menu(cue));
-            e.Handled = true;
-        };
-        editor.LongClick += (_, e) =>
-        {
-            if (editor.HasFocus)
-            {
-                return;
-            }
-            ui.Run(() => menu(cue));
-            e.Handled = true;
-        };
+        ui.ContextMenu(row, () => menu(cue));
+        ui.ContextMenu(editor, () => menu(cue), () => !editor.HasFocus);
+        ui.ContextMenu(indexLabel, () => menu(cue));
         editor.Click += (_, _) => ui.Run(() =>
         {
             if (multi)
@@ -127,7 +115,7 @@ internal sealed class SubtitleRowsAdapter(WorkbenchUi ui, JsonObject[] cues, Fun
                 editor.Post(() => Focus(cue, editor));
             }
         });
-        editor.TextChanged += (_, _) => change(cue, editor.Text ?? "");
+        editor.TrackEdits((value, start, length) => ui.Run(() => change(cue, value, start, length)));
         editor.EditorAction += (_, e) =>
         {
             if (e.ActionId == ImeAction.Next || e.Event is { KeyCode: Keycode.Enter, Action: KeyEventActions.Down } key && !key.IsShiftPressed)
@@ -135,6 +123,7 @@ internal sealed class SubtitleRowsAdapter(WorkbenchUi ui, JsonObject[] cues, Fun
                 e.Handled = true;
                 ui.Run(() =>
                 {
+                    editor.FinishComposition();
                     commit(cue);
                     advance(cue);
                 });
@@ -161,16 +150,12 @@ internal sealed class SubtitleRowsAdapter(WorkbenchUi ui, JsonObject[] cues, Fun
                         editor.SetBackgroundColor(Android.Graphics.Color.Transparent);
                         editor.FocusableInTouchMode = false;
                         editor.Focusable = false;
+                        editor.FinishComposition();
                         focusChanged(id, false);
                         ui.Run(() => commit(cue));
                     }
                 });
             }
-        };
-        indexLabel.LongClick += (_, e) =>
-        {
-            ui.Run(() => menu(cue));
-            e.Handled = true;
         };
         RefreshSelection();
         Action refresh = RefreshSelection;

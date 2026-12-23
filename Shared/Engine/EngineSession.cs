@@ -50,6 +50,7 @@ internal sealed partial class EngineSession : IDisposable
         var state = EngineSnapshot.State(loaded, ReadLibrary());
         DiscardResourceEdit();
         editor = loaded;
+        subtitleProjections.Clear();
         workspaceStateMigrated = false;
         preparedScene = null;
         return state;
@@ -136,10 +137,14 @@ internal sealed partial class EngineSession : IDisposable
         {
             "state" => State(request),
             "frame" => Frame(request),
+            "previewSubtitleDraft" => PreviewSubtitleDraft(request),
+            "subtitleInsertionPreset" => SubtitleInsertionPreset(request),
             "freezeExport" => FreezeExport(request),
             "prepareProjectMerge" or "prepareImageImport" or "prepareImageRelink" => PrepareResourceEdit(kind, request),
             "prepareSubtitleImport" => PrepareSubtitleImport(request),
             "prepareSubtitleExport" => PrepareSubtitleExport(request),
+            "voices" => MobileLibrary(request).Voices(request),
+            "videoPresets" => MobileLibrary(request).VideoPresets(request),
             "effectLibrary" => MobileLibrary(request).State(),
             "libraryStylePreview" => LibraryStylePreviewFrame(request),
             "prepareEffectLibraryImport" => MobileLibrary(request).PrepareImport(request),
@@ -160,12 +165,15 @@ internal sealed partial class EngineSession : IDisposable
         var request = json.RootElement;
         var kind = request.RequiredString("kind");
         SetLibraryDirectory(request);
+        subtitleProjections.Clear();
         switch (kind)
         {
             case "writeProjectWorkspaceState":
                 return WriteProjectWorkspaceState(request);
             case "markProjectWorkspaceStateMigrated":
                 return MarkProjectWorkspaceStateMigrated(request);
+            case "voiceLibrary":
+                return MobileLibrary(request).EditVoice(request);
             case "commitEffectLibraryImport":
                 return MobileLibrary(request).CommitImport(request);
             case "discardEffectLibraryImport":
@@ -417,11 +425,12 @@ internal sealed partial class EngineSession : IDisposable
         var text = request.RequiredString("text");
         if (request.OptionalInt("startIndex") is { } index && request.OptionalInt("length") is { } length)
         {
-            editor.ReplaceSubtitleTextRange(id, index, length, text);
+            editor.Apply("Edit subtitle text", document =>
+                ProjectEditingOperations.ReplaceSubtitleTextRange(document, id, index, length, text, InsertionStyle(request)));
             return;
         }
 
-        editor.Apply("Edit subtitle text", document => ApplySubtitleDraft(document, id, text));
+        editor.Apply("Edit subtitle text", document => ApplySubtitleDraft(document, id, text, request));
     }
 
     private void ApplyStyle(JsonElement request)

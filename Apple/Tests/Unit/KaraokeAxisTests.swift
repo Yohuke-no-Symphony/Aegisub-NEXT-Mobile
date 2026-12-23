@@ -111,6 +111,6 @@ final class KaraokeAxisTests: XCTestCase {
         .init(id: "cue", layerId: "layer", start: time(3), end: time(7), text: "abcd", styleName: nil,
               style: nil, inlineStyles: nil, effects: nil, opacity: nil, transform: nil, colorTagId: nil,
               karaoke: clips, inactiveKaraoke: nil, karaokeStyleSpans: nil, karaokeHighlightStyle: nil,
-              karaokePresetId: nil, karaokePresetName: nil, animationOffset: offset)
+              karaokePresetId: nil, karaokePresetName: nil, animationOffset: offset, speakerId: nil)
     }
 }

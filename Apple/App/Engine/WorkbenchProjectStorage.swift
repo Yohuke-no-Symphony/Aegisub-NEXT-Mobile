@@ -12,6 +12,7 @@ struct WorkbenchRecovery: Codable {
     let version: Int
     let bytes: Data
     let drafts: [String: String]
+    var richDrafts: [String: RichSubtitleDraft]?
     let position: WorkbenchPosition?
 }
 

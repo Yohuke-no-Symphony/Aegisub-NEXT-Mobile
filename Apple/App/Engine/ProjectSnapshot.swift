@@ -6,6 +6,7 @@ struct ProjectSnapshot: Decodable {
     let width: Int
     let height: Int
     let tracks: [SubtitleTrack]
+    let speakers: [SpeechIdentity]?
     let sceneTracks: [SceneTimelineTrack]?
     let canUndo: Bool
     let canRedo: Bool

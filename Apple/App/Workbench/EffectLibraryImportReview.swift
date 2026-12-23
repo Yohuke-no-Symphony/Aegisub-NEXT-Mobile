@@ -44,7 +44,7 @@ struct EffectLibraryImportReview: View {
     private func rowView(_ row: EffectLibraryImportRow) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Label(row.name, systemImage: row.kind == .style ? "paintbrush" : "wand.and.stars")
+                Label(row.name, systemImage: row.kind == .voice ? "waveform" : row.kind == .style ? "paintbrush" : "wand.and.stars")
                     .font(.body.weight(.medium))
                     .lineLimit(2)
                 Spacer(minLength: 0)
@@ -68,10 +68,21 @@ struct EffectLibraryImportReview: View {
                     .font(.caption)
                     .foregroundStyle(WorkbenchTheme.warning)
             }
-            if row.canImport || row.canReplace {
+            if row.kind == .exportPreset { Text("压制预设").font(.caption) }
+            if row.kind == .voice {
+                HStack {
+                    Text("声样")
+                    Text(verbatim: String(row.voiceSampleCount ?? 0))
+                    Text("声纹模型")
+                    Text(verbatim: String(row.voiceModelCount ?? 0))
+                }.font(.caption)
+            }
+            if row.canImport || row.canReplace || row.canMergeProfile == true || row.canImportAsNewVersion == true {
                 Picker("导入操作", selection: decision(for: row)) {
                     if row.canImport { Text("导入").tag(EffectLibraryImportDecision.import) }
                     if row.canReplace { Text("替换").tag(EffectLibraryImportDecision.replace) }
+                    if row.canMergeProfile == true { Text("合并角色资料").tag(EffectLibraryImportDecision.mergeProfile) }
+                    if row.canImportAsNewVersion == true { Text("导入为新版本").tag(EffectLibraryImportDecision.asNewVersion) }
                     Text("跳过").tag(EffectLibraryImportDecision.skip)
                 }
                 .pickerStyle(.segmented)
@@ -96,6 +107,7 @@ struct EffectLibraryImportReview: View {
         case "MULTIPLE_TARGETS": "此项与多个库资源冲突。"
         case "MULTIPLE_INPUT_VERSIONS": "同一资源有多个输入版本。"
         case "BUILTIN_READ_ONLY": "内置脚本只读。"
+        case "VOICE_MODEL_ID": "声纹模型标识冲突，请选择导入为新版本或跳过。"
         default: nil
         }
     }

@@ -27,7 +27,8 @@ enum SettingsPackage {
     }
 
     @concurrent
-    static func importFile(_ url: URL, to destination: URL) async throws -> Contents {
+    static func importFile(_ url: URL, to destination: URL,
+                           beforeInstall: @MainActor @Sendable (Contents) throws -> Void = { _ in }) async throws -> Contents {
         let scope = url.startAccessingSecurityScopedResource()
         defer { if scope { url.stopAccessingSecurityScopedResource() } }
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -47,6 +48,7 @@ enum SettingsPackage {
         try copyResult.get()
         let contents = try inspect(copy)
         try Task.checkCancellation()
+        try await beforeInstall(contents)
         if FileManager.default.fileExists(atPath: destination.path) {
             _ = try FileManager.default.replaceItemAt(destination, withItemAt: copy)
         } else {

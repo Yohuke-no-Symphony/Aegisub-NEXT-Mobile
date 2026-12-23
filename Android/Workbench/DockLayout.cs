@@ -23,12 +23,12 @@ internal sealed class DockLayout
 
     internal static DockLayout Standard()
     {
-        return Preset(0.61f, 0.59f, Group("subtitles", "styles", "effects", "assets"));
+        return Preset(0.61f, 0.59f, Group("subtitles", "styles", "effects", "assets", "speechAnalysis"));
     }
 
     internal static DockLayout Timing()
     {
-        return Preset(0.46f, 0.59f, Group("subtitles", "styles", "effects", "assets"));
+        return Preset(0.46f, 0.59f, Group("subtitles", "styles", "effects", "assets", "speechAnalysis"));
     }
 
     internal static DockLayout Effects()

@@ -117,7 +117,8 @@ internal sealed partial class EffectLibraryPanel
             var name = documents.Name(uri);
             var limit = Path.GetExtension(name).ToLowerInvariant() switch
             {
-                ".aegilibrary" or ".aegistyles" => MAXIMUM_PACKAGE_BYTES,
+                ".aegilibrary" or ".aegivoice" or ".aegistyles" => MAXIMUM_PACKAGE_BYTES,
+                ".aegiexports" => 4L * 1024 * 1024,
                 ".aegieffect" => 8L * 1024 * 1024,
                 ".aegifx" => 1024L * 1024,
                 ".ass" => 16L * 1024 * 1024,
@@ -199,6 +200,7 @@ internal sealed partial class EffectLibraryPanel
             "multiple_targets" or "multipletargets" => "此项与多个库资源冲突。",
             "multiple_input_versions" or "multipleinputversions" => "同一资源有多个输入版本。",
             "builtin_read_only" or "builtinreadonly" => "内置脚本只读。",
+            "voice_model_id" => "声纹模型标识冲突，请选择导入为新版本或跳过。",
             _ => ""
         };
         if (explanation.Length > 0)
@@ -220,7 +222,15 @@ internal sealed partial class EffectLibraryPanel
         {
             stack.AddView(ui.Label(ui.L("携带字体"), 13));
         }
-        if (row.Flag("canImport") || row.Flag("canReplace"))
+        if (row.Text("kind") == "voice")
+        {
+            stack.AddView(ui.Label($"{ui.L("声样")} {row.Number("voiceSampleCount")} · {ui.L("声纹模型")} {row.Number("voiceModelCount")}", 13));
+        }
+        if (row.Text("kind") == "export_preset")
+        {
+            stack.AddView(ui.Label(ui.L("压制预设"), 13));
+        }
+        if (row.Flag("canImport") || row.Flag("canReplace") || row.Flag("canMergeProfile") || row.Flag("canImportAsNewVersion"))
         {
             var index = (int)row.Number("index");
             var control = ui.Stack(true);
@@ -248,6 +258,14 @@ internal sealed partial class EffectLibraryPanel
         if (row.Flag("canReplace"))
         {
             AddDecision("替换", "replace");
+        }
+        if (row.Flag("canMergeProfile"))
+        {
+            AddDecision("合并角色资料", "mergeProfile");
+        }
+        if (row.Flag("canImportAsNewVersion"))
+        {
+            AddDecision("导入为新版本", "asNewVersion");
         }
         AddDecision("跳过", "skip");
 
@@ -393,8 +411,11 @@ internal sealed partial class EffectLibraryPanel
         exportStatus = status;
         var styleBoxes = new Dictionary<string, CheckBox>(StringComparer.Ordinal);
         var effectBoxes = new Dictionary<string, CheckBox>(StringComparer.Ordinal);
+        var presetBoxes = new Dictionary<string, CheckBox>(StringComparer.Ordinal);
         var fonts = new CheckBox(ui.Activity) { Text = ui.L("携带字体") };
-        var save = ui.Button("保存资源包", () => _ = PrepareExport(detail, status, Selected(styleBoxes), Selected(effectBoxes), fonts.Checked));
+        var save = ui.Button("保存资源包", () => _ = PrepareExport(detail, status, Selected(styleBoxes), Selected(effectBoxes), Selected(presetBoxes), fonts.Checked));
+        var presets = ui.Button("单独导出压制预设", () => _ = PrepareExport(detail, status, [], [], Selected(presetBoxes), false, true));
+        presets.Id = Resource.Id.library_export_presets;
         save.Id = Resource.Id.library_export_save;
         var missing = ui.Label("");
         bool? fontPreference = null;
@@ -411,14 +432,41 @@ internal sealed partial class EffectLibraryPanel
                 fontPreference = args.IsChecked;
             }
         };
-        var all = ui.Button("全选", () => CheckAll(true));
+        TextView all = null!;
+        TextView none = null!;
+        all = ui.Button("全选", () => CheckAll(true));
         all.Id = Resource.Id.library_export_all;
-        detail.Rows.AddView(new WorkbenchAdaptiveActions(ui, all, ui.Button("全不选", () => CheckAll(false))), -1, -2);
+        none = ui.Button("全不选", () => CheckAll(false));
+        var buttons = ui.Stack(true);
+        var line = ui.Unit(20.4f);
+        var rowHeight = ui.Unit(WorkbenchDesign.Metric("libraryHeaderHeight"));
+        foreach (var button in new[] { all, none, save, presets })
+        {
+            button.TextSize = 15;
+            button.SetIncludeFontPadding(false);
+            button.SetMinimumHeight(ui.Unit(38));
+            button.SetMinimumWidth(ui.Unit(WorkbenchDesign.Metric("libraryActionWidth")));
+            button.SetPadding(Spacing, 0, Spacing, 0);
+            button.SetTextColor(button == save ? Android.Graphics.Color.White : ui.Accent);
+            button.Background = ui.Background(button == save ? ui.Accent : ui.Panel, Radius);
+        }
+        buttons.AddView(all, -2, -2);
+        buttons.AddView(none, new LinearLayout.LayoutParams(-2, -2) { LeftMargin = ui.Unit(8) });
+        detail.Rows.AddView(ui.Strip(buttons), new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Spacing });
+        detail.Rows.AddView(save, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Spacing });
+        detail.Rows.AddView(presets, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Spacing });
         AddChoices("个人样式", library.Rows("stylePresets"), styleBoxes);
         AddChoices("个人特效", library.Rows("effectPresets").Where(item => !IsBuiltin(item)), effectBoxes);
-        detail.Rows.AddView(fonts, -1, -2);
-        detail.Rows.AddView(missing, -1, -2);
-        detail.Rows.AddView(save, -1, -2);
+        AddChoices("压制预设", library.Rows("exportPresets"), presetBoxes);
+        fonts.TextSize = detail.TextSize;
+        fonts.SetMinimumHeight(rowHeight);
+        detail.Rows.AddView(fonts, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Spacing });
+        missing.SetIncludeFontPadding(false);
+        missing.TextSize = 13;
+        missing.SetPadding(0, 0, 0, 0);
+        missing.SetMinimumHeight(ui.Unit(15.6f));
+        missing.SetTextColor(WorkbenchDesign.Color("warning", ui.Dark));
+        detail.Rows.AddView(missing, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Spacing });
         detail.Rows.AddView(status, -1, -2);
         detail.Closed += () =>
         {
@@ -433,7 +481,14 @@ internal sealed partial class EffectLibraryPanel
 
         void AddChoices(string title, IEnumerable<JsonObject> entries, Dictionary<string, CheckBox> boxes)
         {
-            var group = detail.Section(title);
+            var group = ui.Stack();
+            group.Background = ui.Background(ui.Panel, WorkbenchDesign.Metric("libraryRadius"));
+            group.SetPadding(Spacing, Spacing, Spacing, Spacing);
+            detail.Rows.AddView(group, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Spacing });
+            var heading = ui.Label(ui.L(title), detail.TextSize, true);
+            heading.SetPadding(0, 0, 0, 0);
+            heading.SetIncludeFontPadding(false);
+            group.AddView(heading, -1, line);
             foreach (var preset in entries)
             {
                 var box = new CheckBox(ui.Activity) { Text = preset.Text("name") };
@@ -445,19 +500,25 @@ internal sealed partial class EffectLibraryPanel
                         UpdateSelection();
                     }
                 };
-                detail.AddRow(group, box);
+                box.TextSize = detail.TextSize;
+                box.SetMinimumHeight(rowHeight);
+                group.AddView(box, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Spacing });
                 boxes.Add(preset.Text("id"), box);
             }
             if (boxes.Count == 0)
             {
-                detail.AddRow(group, ui.Label(ui.L("暂无资源")));
+                var empty = ui.Label(ui.L("暂无资源"), detail.TextSize);
+                empty.SetPadding(0, 0, 0, 0);
+                empty.SetTextColor(ui.Secondary);
+                empty.SetIncludeFontPadding(false);
+                group.AddView(empty, new LinearLayout.LayoutParams(-1, line) { TopMargin = Spacing });
             }
         }
 
         void CheckAll(bool check)
         {
             updating = true;
-            foreach (var box in styleBoxes.Values.Concat(effectBoxes.Values))
+            foreach (var box in styleBoxes.Values.Concat(effectBoxes.Values).Concat(presetBoxes.Values))
             {
                 box.Checked = check;
             }
@@ -476,16 +537,21 @@ internal sealed partial class EffectLibraryPanel
             updating = false;
             missing.Text = unavailable.Length > 0 ? $"{ui.L("缺少库内字体")} · {string.Join(", ", unavailable)}" : "";
             missing.Visibility = unavailable.Length > 0 ? ViewStates.Visible : ViewStates.Gone;
-            save.Enabled = selected.Length > 0 || effectBoxes.Values.Any(box => box.Checked);
+            var hasPresets = presetBoxes.Values.Any(box => box.Checked);
+            presets.Visibility = hasPresets ? ViewStates.Visible : ViewStates.Gone;
+            save.Enabled = selected.Length > 0 || effectBoxes.Values.Any(box => box.Checked) || hasPresets;
+            none.Enabled = save.Enabled;
+            all.Enabled = styleBoxes.Count + effectBoxes.Count + presetBoxes.Count > 0;
         }
     }
 
     private static string[] Selected(Dictionary<string, CheckBox> boxes) => boxes.Where(item => item.Value.Checked)
         .Select(item => item.Key).ToArray();
 
-    private async Task PrepareExport(WorkbenchForm detail, TextView status, string[] styleIds, string[] effectIds, bool fonts)
+    private async Task PrepareExport(WorkbenchForm detail, TextView status, string[] styleIds, string[] effectIds,
+        string[] presetIds, bool fonts, bool presetsOnly = false)
     {
-        if (busy || styleIds.Length + effectIds.Length == 0)
+        if (busy || styleIds.Length + effectIds.Length + presetIds.Length == 0)
         {
             return;
         }
@@ -496,12 +562,13 @@ internal sealed partial class EffectLibraryPanel
         try
         {
             stage = NewStage();
-            var path = Path.Combine(stage, EXPORT_NAME);
+            var path = Path.Combine(stage, presetsOnly ? "AegiNext.aegiexports" : EXPORT_NAME);
             await CommandAsync("exportEffectLibrary", new()
             {
                 ["revision"] = library["revision"]?.DeepClone(),
                 ["styleIds"] = WorkbenchData.List(styleIds),
                 ["effectIds"] = WorkbenchData.List(effectIds),
+                ["exportPresetIds"] = WorkbenchData.List(presetIds),
                 ["includeFonts"] = fonts,
                 ["path"] = path
             });
@@ -539,11 +606,11 @@ internal sealed partial class EffectLibraryPanel
         {
             if (destination is not null && path is not null)
             {
-                await Task.Run(() => documents.Write(destination, output =>
+                await Task.Run(() =>
                 {
                     using var input = File.OpenRead(path);
-                    input.CopyTo(output);
-                }));
+                    documents.Write(destination, input.CopyTo);
+                });
                 if (!disposed)
                 {
                     notice = ui.L("资源包已保存");

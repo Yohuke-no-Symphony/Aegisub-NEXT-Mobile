@@ -7,6 +7,37 @@ namespace AegiNext.Mobile.KoumoriSession.Tests;
 public sealed class KoumoriSessionTests
 {
     [KoumoriSessionFixtureFact]
+    public async Task ImportPublishesOnlyManifestFilesAndRejectsCorruptionWithoutSwitching()
+    {
+        using var fixture = new KoumoriSessionFixture();
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var store = new MobileSpeech(root.FullName);
+            var request = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                action = "import", kind = "koumori", paths = new[] { fixture.ModelDirectory }
+            });
+            await File.WriteAllTextAsync(Path.Combine(fixture.ModelDirectory, "notes.txt"), "private");
+            await store.ExecuteAsync(request, null, default);
+            var parent = Path.Combine(root.FullName, "models", "koumori");
+            var active = Path.Combine(parent, "active");
+            var first = await File.ReadAllTextAsync(active);
+            var installed = Path.Combine(parent, Path.GetFileName(first));
+            Assert.True(File.Exists(Path.Combine(installed, "model.onnx")));
+            Assert.False(File.Exists(Path.Combine(installed, "notes.txt")));
+            await File.WriteAllTextAsync(Path.Combine(fixture.ModelDirectory, "encoder.onnx"), "invalid");
+            await Assert.ThrowsAnyAsync<InvalidDataException>(() => store.ExecuteAsync(request, null, default));
+            Assert.Equal(first, await File.ReadAllTextAsync(active));
+            Assert.Single(Directory.GetDirectories(parent));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [KoumoriSessionFixtureFact]
     public async Task AutoWithoutAnApprovalProducesTheOriginalCpuPrediction()
     {
         using var fixture = new KoumoriSessionFixture();
@@ -39,21 +70,17 @@ public sealed class KoumoriSessionTests
     }
 
     [KoumoriSessionFixtureFact]
-    public async Task UnavailableQnnRunsCpuAndPreservesTheVerifiedPrediction()
+    public async Task ManualQnnFailureDoesNotRestartOnCpu()
     {
         using var fixture = new KoumoriSessionFixture();
         await using var session = new MobileKoumoriSession(new MobileKoumoriOptions { Backend = MobileKoumoriBackend.Qnn });
-        using var result = JsonDocument.Parse(await session.AnalyzeAsync(fixture.ModelDirectory, fixture.PcmPath, fixture.SampleCount));
-        using var reference = JsonDocument.Parse(await MobileKoumori.AnalyzeAsync(fixture.ModelDirectory, fixture.PcmPath, fixture.SampleCount));
-        Assert.Equal("qnn", result.RootElement.GetProperty("requestedBackend").GetString());
-        Assert.Equal("cpu", result.RootElement.GetProperty("backend").GetString());
-        Assert.NotEmpty(result.RootElement.GetProperty("fallbackReason").GetString()!);
-        Assert.Equal(reference.RootElement.GetProperty("segments").GetRawText(), result.RootElement.GetProperty("segments").GetRawText());
-        Assert.Equal(reference.RootElement.GetProperty("boundaries").GetRawText(), result.RootElement.GetProperty("boundaries").GetRawText());
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() =>
+            session.AnalyzeAsync(fixture.ModelDirectory, fixture.PcmPath, fixture.SampleCount));
+        Assert.Contains("QNN provider", error.Message);
     }
 
     [KoumoriSessionFixtureFact]
-    public async Task RemovingInvalidVariantInvalidatesTheCachedFallback()
+    public async Task InvalidVariantFailsBeforeLoadingAndCanBeRetried()
     {
         using var fixture = new KoumoriSessionFixture();
         var variant = Path.Combine(fixture.ModelDirectory, "Variants", "qnn");
@@ -61,13 +88,11 @@ public sealed class KoumoriSessionTests
         File.WriteAllText(Path.Combine(variant, "variant.json"),
             """{"schemaVersion":1,"baseModelId":"different-model","baseEncoderSha256":"invalid","backend":"qnn"}""");
         await using var session = new MobileKoumoriSession(new MobileKoumoriOptions { Backend = MobileKoumoriBackend.Qnn });
-        using var invalid = JsonDocument.Parse(await session.AnalyzeAsync(fixture.ModelDirectory, fixture.PcmPath, fixture.SampleCount));
-        Assert.Equal("cpu", invalid.RootElement.GetProperty("backend").GetString());
-        Assert.Contains("variant", invalid.RootElement.GetProperty("fallbackReason").GetString()!);
-        using var removed = JsonDocument.Parse(await session.AnalyzeAsync(fixture.ModelDirectory, fixture.PcmPath, fixture.SampleCount,
-            encoderVariantDirectory: string.Empty));
-        Assert.False(removed.RootElement.GetProperty("reusedSession").GetBoolean());
-        Assert.Contains("QNN provider", removed.RootElement.GetProperty("fallbackReason").GetString()!);
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            session.AnalyzeAsync(fixture.ModelDirectory, fixture.PcmPath, fixture.SampleCount));
+        Assert.Contains("variant", error.Message);
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            session.AnalyzeAsync(fixture.ModelDirectory, fixture.PcmPath, fixture.SampleCount, encoderVariantDirectory: string.Empty));
     }
 
     [KoumoriSessionFixtureFact]

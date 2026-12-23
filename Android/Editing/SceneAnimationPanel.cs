@@ -98,10 +98,10 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
                 picker.SetGravity(GravityFlags.CenterVertical);
                 picker.ContentDescription = $"{Ui.L("动画属性")}, {name}";
                 picker.Focusable = true;
-                picker.Click += (_, _) => Ui.Run(() => new WorkbenchSelectionMenu(Ui,
+                picker.Click += (_, _) => Ui.Run(() => Ui.Menu(picker,
                     groups.SelectMany(group => properties.Where(item => Group(item) == group)
-                        .Select(item => (PropertyName(item, mask), Identity(item) == selectedProperty, (Action)(() => ChooseProperty(item)))))
-                        .ToArray()).Show(picker));
+                        .Select(item => new WorkbenchMenuItem(PropertyName(item, mask), () => ChooseProperty(item),
+                            Identity(item) == selectedProperty, GroupIcon(group))))));
                 picker.AddView(Ui.Icon(GroupIcon(Group(chosen)), Ui.Foreground, 17), Ui.Unit(20), Ui.Unit(23));
                 var title = Ui.Label(name, 15, true);
                 title.SetSingleLine(true);
@@ -321,14 +321,14 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
                 detailsExpanded = false;
                 redraw();
             });
-            var actions = new List<(string, Action)>();
+            var actions = new List<WorkbenchMenuItem>();
             if (index > 0)
             {
-                actions.Add(("上移", () => Move(row, rows[entryIndex - 1])));
+                actions.Add(new("上移", () => Move(row, rows[entryIndex - 1])));
             }
             if (index + 1 < rows.Length)
             {
-                actions.Add(("下移", () => Move(row, rows.ElementAtOrDefault(entryIndex + 2))));
+                actions.Add(new("下移", () => Move(row, rows.ElementAtOrDefault(entryIndex + 2))));
             }
             var line = Ui.Stack(true);
             line.SetGravity(GravityFlags.CenterVertical);
@@ -336,8 +336,8 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
             line.AddView(item, WorkbenchUi.Grow(true));
             if (actions.Count > 0)
             {
-                line.AddView(Ui.IconButton("特效顺序", "more", () => Ui.Choose(title, actions), Ui.Foreground), Ui.Unit(44), -1);
-                item.LongClick += (_, _) => Ui.Choose(title, actions);
+                line.AddView(Ui.IconButton("特效顺序", "more", anchor => Ui.Menu(anchor, actions), Ui.Foreground), Ui.Unit(44), -1);
+                Ui.ContextMenu(item, () => actions);
             }
             section.AddView(Ui.Separator(), -1, Ui.Unit(1));
             section.AddView(line, -1, Ui.Unit(43));
@@ -365,7 +365,7 @@ internal sealed class SceneAnimationPanel(WorkbenchScreen screen)
         button.SetGravity(GravityFlags.CenterVertical);
         button.Focusable = true;
         button.ContentDescription = $"{Ui.L(label)}, {value}";
-        button.Click += (_, _) => Ui.Menu(button, options);
+        button.Click += (_, _) => Ui.Menu(button, options.Select(item => new WorkbenchMenuItem(item.Item1, item.Item2, Ui.L(item.Item1) == value)));
         var caption = Ui.Label(value, 14);
         caption.SetTextColor(Ui.Accent);
         caption.SetSingleLine(true);

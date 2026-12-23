@@ -107,6 +107,7 @@ struct TimelinePanel: View {
         view.onPlaybackRange = session.setPlaybackRange
         view.onClearRangeAndSeek = session.clearPlaybackRangeAndSeek(to:)
         view.onSelect = select
+        view.onSpeechSelection = { session.media.koumori.speech.selectOnTimeline($0, session: session) }
         view.onSelectTrack = select(trackID:)
         view.onCollapse = toggleCollapsed
         view.onEdit = commit
@@ -145,6 +146,7 @@ struct TimelinePanel: View {
 
     private var viewportContent: TimelineViewportContent {
         let (revision, tracks) = projection
+        let speech = session.media.koumori.speech
         let layerEnd = tracks.lazy.flatMap(\.clips).map(\.end).max() ?? 0
         let palette = TimelineViewportContent.Palette(wave: settings.waveformColor, start: settings.clipStartColor,
                                                      end: settings.clipEndColor, selected: settings.selectedClipColor,
@@ -161,6 +163,8 @@ struct TimelinePanel: View {
                                       spectrumBrightness: settings.spectrumBrightness, spectrumContrast: settings.spectrumContrast,
                                       snap: snap, audioSnap: audioSnap,
                                       modelBoundaries: settings.koumoriSnapEnabled ? session.media.koumori.boundaries : nil,
+                                      speech: speech.showTimeline && speech.speakers.isCurrent(session) ? speech.speakers.timeline : nil,
+                                      speechFocus: speech.speakers.focus,
                                       maximumModelSnap: Double(settings.koumoriSnapMilliseconds) / 1000,
                                       follow: follow, step: step,
                                       isPlaying: session.media.isPlaying, classic: classic, classicStart: classicStart?.seconds,

@@ -108,7 +108,7 @@ internal sealed partial class WorkbenchToolbar
                     return;
                 }
                 var maximum = Ui.Unit(WorkbenchDesign.Metric("welcomeLandscapePhoneContentTop"));
-                var inset = Math.Clamp(list.Height - actions.Height - label.Height - firstRecent.Height, 0, maximum);
+                var inset = Math.Clamp(list.Height - actions.Height - label.Height - firstRecent.Height / 2, 0, maximum);
                 if (body.PaddingTop != inset)
                 {
                     body.SetPadding(0, inset, 0, body.PaddingBottom);
@@ -282,13 +282,16 @@ internal sealed partial class WorkbenchToolbar
     }
 
     internal LinearLayout ActionRow(string label, string icon, Action action, string? detail = null, bool verbatim = false)
+        => ActionRow(label, icon, _ => action(), detail, verbatim);
+
+    internal LinearLayout ActionRow(string label, string icon, Action<View> action, string? detail = null, bool verbatim = false)
     {
         var row = Ui.Stack(true);
         row.SetGravity(GravityFlags.CenterVertical);
         row.SetPadding(Ui.Unit(12), Ui.Unit(8), Ui.Unit(12), Ui.Unit(8));
         row.SetMinimumHeight(Ui.Unit(detail is null ? 44 : 54));
         row.Focusable = true;
-        row.Click += (_, _) => Ui.Run(action);
+        row.Click += (_, _) => Ui.Run(() => action(row));
         var title = verbatim ? label : Ui.L(label);
         row.ContentDescription = title;
         row.AddView(Ui.Icon(icon, Ui.Accent), Ui.Unit(23), Ui.Unit(23));
@@ -352,35 +355,9 @@ internal sealed partial class WorkbenchToolbar
 
     private void Menu(View anchor, params IReadOnlyList<(string Label, string Icon, Action Run)>[] sections)
     {
-        var menu = Ui.Stack();
-        menu.Background = Ui.Background(Ui.Panel, 13);
-        menu.ClipToOutline = true;
-        var menuHeight = sections.Sum(section => section.Count * 44) + sections.Length - 1;
-        var bounds = new Rect();
-        anchor.GetWindowVisibleDisplayFrame(bounds);
-        var scrollingMenu = Ui.Identify(Ui.Scroll(menu), "workbench_popup_menu");
-        var popup = new PopupWindow(scrollingMenu,
-            Math.Max(1, Math.Min(Ui.Unit(260), bounds.Width() - Ui.Unit(20))),
-            Math.Max(1, Math.Min(Ui.Unit(menuHeight), bounds.Height() - Ui.Unit(70))), true)
-        {
-            OutsideTouchable = true,
-            Elevation = Ui.Unit(12)
-        };
-        popup.SetBackgroundDrawable(Ui.Background(Ui.Panel, 13));
-        foreach (var section in sections)
-        {
-            if (menu.ChildCount > 0)
-            {
-                menu.AddView(Ui.Separator(), -1, Ui.Unit(1));
-            }
-            foreach (var (label, icon, run) in section)
-            {
-                var button = ActionRow(label, icon, () =>
-                {
-                    popup.Dismiss();
-                    run();
-                });
-                var id = label switch
+        Ui.Menu(anchor, sections.SelectMany((section, group) => section.Select((action, index) =>
+            new WorkbenchMenuItem(action.Label, action.Run, Icon: action.Icon, StartsSection: group != 0 && index == 0,
+                ResourceName: action.Label switch
                 {
                     "返回欢迎页" => "workbench_welcome",
                     "导入字幕" => "workbench_import_subtitles",
@@ -389,15 +366,7 @@ internal sealed partial class WorkbenchToolbar
                     "资源库" => "workbench_library",
                     "任务中心" => "workbench_tasks",
                     _ => null
-                };
-                if (id is not null)
-                {
-                    Ui.Identify(button, id);
-                }
-                menu.AddView(button, -1, -2);
-            }
-        }
-        popup.ShowAsDropDown(anchor);
+                }))));
     }
 
     internal View Header(bool compact)
@@ -540,6 +509,7 @@ internal sealed partial class WorkbenchToolbar
         AddGroupedRow(group, ActionRow("打开工程", "folder", () => Host.Perform("openProject")));
         AddGroupedRow(group, Ui.Identify(ActionRow("工程素材", "assets", screen.ShowAssets), "workbench_assets"));
         AddGroupedRow(group, Ui.Identify(ActionRow("资源库", "styles", OpenEffectLibrary), "workbench_library"));
+        AddGroupedRow(group, Ui.Identify(ActionRow("语音分析", "speechAnalysis", screen.ShowSpeech), "workbench_more_speechAnalysis"));
         AddGroupedRow(group, Ui.Identify(ActionRow("导入字幕", "subtitles", () => Host.Perform("importSubtitles")), "workbench_import_subtitles"));
         AddGroupedRow(group, ActionRow("打开或重新连接媒体", "relink", () => Host.Perform("openMedia")));
         AddGroupedRow(group, ActionRow("保存工程", "save", () => Host.Perform("saveProject")));
@@ -635,12 +605,12 @@ internal sealed partial class WorkbenchToolbar
         var clock = Ui.Identify(Ui.Label(WorkbenchData.Clock(position), 13), "transport_time");
         clock.Typeface = Typeface.Create(Typeface.Monospace, TypefaceStyle.Bold);
         clock.FontFeatureSettings = "'tnum', 'kern' 0";
-        clock.LetterSpacing = 0.02f;
+        clock.LetterSpacing = compact ? 0.02f : 0f;
         clock.SetPadding(0, 0, 0, 0);
         clock.SetTextColor(Ui.Accent);
         clock.SetSingleLine();
         var longestTimecode = WorkbenchData.Clock(Math.Max(position, Host.DurationSeconds));
-        var widestDigit = "0123456789".MaxBy(digit => clock.Paint.MeasureText(digit.ToString()));
+        var widestDigit = "0123456789".MaxBy(digit => clock.Paint!.MeasureText(digit.ToString()));
         var widthSample = string.Concat(longestTimecode.Select(character => char.IsAsciiDigit(character) ? widestDigit : character));
         var clockWidth = (int)Math.Ceiling(Layout.GetDesiredWidth(widthSample, clock.Paint));
         controls.AddView(clock, clockWidth, -1);
@@ -652,18 +622,13 @@ internal sealed partial class WorkbenchToolbar
         play.Background = Ui.Background(WorkbenchUi.WithOpacity(Ui.Accent, 0.14f), 6);
         if (screen.Cue is not null && Host.State.Flag("canAuditionSubtitle"))
         {
-            play.LongClick += (_, e) =>
-            {
-                e.Handled = true;
-                Menu(play,
-                [
-                    ("试听当前字幕", "subtitles", () => Audition(44)),
-                    ("试听入点前", "previous", () => Audition(41)),
-                    ("试听出点后", "next", () => Audition(42)),
-                    ("试听字幕开头", "play", () => Audition(43)),
-                    ("试听字幕结尾", "play", () => Audition(64))
-                ]);
-            };
+            Ui.ContextMenu(play, () => [
+                new("试听当前字幕", () => Audition(44), Icon: "subtitles"),
+                new("试听入点前", () => Audition(41), Icon: "previous"),
+                new("试听出点后", () => Audition(42), Icon: "next"),
+                new("试听字幕开头", () => Audition(43), Icon: "play"),
+                new("试听字幕结尾", () => Audition(64), Icon: "play")
+            ]);
         }
         var gap = Ui.Unit(compact ? 9 : 16);
         controls.AddView(play, new LinearLayout.LayoutParams(Ui.Unit(39), Ui.Unit(32)) { LeftMargin = gap, RightMargin = gap });
@@ -672,7 +637,10 @@ internal sealed partial class WorkbenchToolbar
         var loop = Ui.ToolbarButton("循环播放", "repeat", Host.ToggleLoopPlayback, Host.LoopPlayback, checkable: true);
         Ui.Identify(loop, "transport_loop");
         loop.Click += (_, _) => loop.SetState(Host.LoopPlayback);
-        controls.AddView(loop, WorkbenchToolbarButton.Size(Ui), WorkbenchToolbarButton.Size(Ui));
+        controls.AddView(loop, new LinearLayout.LayoutParams(WorkbenchToolbarButton.Size(Ui), WorkbenchToolbarButton.Size(Ui))
+        {
+            LeftMargin = gap
+        });
         controls.AddView(new View(Ui.Activity), WorkbenchUi.Grow(true));
         controls.AddView(PreviewQuality(), -2, -1);
 
@@ -731,12 +699,12 @@ internal sealed partial class WorkbenchToolbar
         fps.SetTextColor(Ui.Secondary);
         fps.ImportantForAccessibility = ImportantForAccessibility.No;
         quality.AddView(fps, -2, -2);
-        quality.Click += (_, _) => Menu(quality, previewQualities.Select(option =>
-            (option.Title, "preview", (Action)(() => Host.Perform("setSetting", new()
+        quality.Click += (_, _) => Ui.Menu(quality, previewQualities.Select(option =>
+            new WorkbenchMenuItem(option.Title, () => Host.Perform("setSetting", new()
             {
                 ["key"] = "PreviewQuality",
                 ["value"] = option.Value
-            })))).ToArray());
+            }), option.Value == selected.Value, "preview")));
         return quality;
     }
 }

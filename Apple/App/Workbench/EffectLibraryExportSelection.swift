@@ -4,9 +4,10 @@ struct EffectLibraryExportSelection: View {
     let library: EffectLibraryState
     let saved: Bool
     let back: () -> Void
-    let save: ([String], [String], Bool, String) -> Void
+    let save: ([String], [String], [String], Bool, String, Bool) -> Void
     @State private var styleIDs = Set<String>()
     @State private var scriptIDs = Set<String>()
+    @State private var presetIDs = Set<String>()
     @State private var wantsFonts = true
     private let design = WorkbenchDesign.shared
 
@@ -16,19 +17,30 @@ struct EffectLibraryExportSelection: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: design.metric("librarySpacing")) {
                     HStack {
-                        Button("全选") {
+                        ResourceLibraryAction("全选") {
                             styleIDs = Set(library.stylePresets.map(\.id))
+                            presetIDs = Set((library.exportPresets ?? []).map(\.id))
                             scriptIDs = Set(library.personalEffects.map(\.id))
                         }
-                        .buttonStyle(.bordered)
                         .accessibilityIdentifier("library.export.all")
-                        .disabled(library.stylePresets.isEmpty && library.personalEffects.isEmpty)
-                        Button("全不选") {
+                        .disabled(library.stylePresets.isEmpty && library.personalEffects.isEmpty && (library.exportPresets ?? []).isEmpty)
+                        ResourceLibraryAction("全不选") {
                             styleIDs.removeAll()
                             scriptIDs.removeAll()
+                            presetIDs.removeAll()
                         }
-                        .buttonStyle(.bordered)
                         .disabled(isEmpty)
+                    }
+                    ResourceLibraryAction("保存资源包", fillsWidth: true, prominent: true) {
+                        save(library.stylePresets.map(\.id).filter { styleIDs.contains($0) },
+                             library.personalEffects.map(\.id).filter { scriptIDs.contains($0) },
+                             Array(presetIDs), includesFonts, library.revision, false)
+                    }
+                    .accessibilityIdentifier("library.export.save")
+                    .disabled(isEmpty)
+                    if !presetIDs.isEmpty {
+                        ResourceLibraryAction("单独导出压制预设", fillsWidth: true) { save([], [], Array(presetIDs), false, library.revision, true) }
+                            .accessibilityIdentifier("library.export.presets")
                     }
                     section("个人样式") {
                         if library.stylePresets.isEmpty { Text("暂无资源").foregroundStyle(.secondary) }
@@ -42,6 +54,12 @@ struct EffectLibraryExportSelection: View {
                             checkBox(text: row.name, selection: selection(row.id, in: $scriptIDs))
                         }
                     }
+                    section("压制预设") {
+                        if (library.exportPresets ?? []).isEmpty { Text("暂无资源").foregroundStyle(.secondary) }
+                        ForEach(library.exportPresets ?? []) { row in
+                            checkBox(text: row.name, selection: selection(row.id, in: $presetIDs))
+                        }
+                    }
                     checkBox(text: String(localized: "携带字体", locale: MobileSettings.shared.locale),
                              selection: Binding(get: { includesFonts }, set: { wantsFonts = $0 }))
                         .disabled(styleIDs.isEmpty || !missingFamilies.isEmpty)
@@ -51,14 +69,6 @@ struct EffectLibraryExportSelection: View {
                             .font(.footnote)
                             .foregroundStyle(WorkbenchTheme.warning)
                     }
-                    Button("保存资源包") {
-                        save(library.stylePresets.map(\.id).filter { styleIDs.contains($0) },
-                             library.personalEffects.map(\.id).filter { scriptIDs.contains($0) },
-                             includesFonts, library.revision)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("library.export.save")
-                    .disabled(isEmpty)
                     if saved { Text("资源包已保存").foregroundStyle(.secondary) }
                 }
                 .padding(design.metric("librarySpacing"))
@@ -68,11 +78,12 @@ struct EffectLibraryExportSelection: View {
         .accessibilityIdentifier("library.export.selection")
         .onChange(of: library.revision) {
             styleIDs.formIntersection(library.stylePresets.map(\.id))
+            presetIDs.formIntersection((library.exportPresets ?? []).map(\.id))
             scriptIDs.formIntersection(library.personalEffects.map(\.id))
         }
     }
 
-    private var isEmpty: Bool { styleIDs.isEmpty && scriptIDs.isEmpty }
+    private var isEmpty: Bool { styleIDs.isEmpty && scriptIDs.isEmpty && presetIDs.isEmpty }
 
     private var includesFonts: Bool { !styleIDs.isEmpty && missingFamilies.isEmpty && wantsFonts }
 

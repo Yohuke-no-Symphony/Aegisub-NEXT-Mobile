@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum ResourceLibraryPage: CaseIterable, Identifiable {
-    case styles, effects, transfer
+    case styles, effects, voices, videoPresets, transfer
 
     var id: Self { self }
 
@@ -9,6 +9,8 @@ enum ResourceLibraryPage: CaseIterable, Identifiable {
         switch self {
         case .styles: "样式"
         case .effects: "特效脚本"
+        case .voices: "角色声库"
+        case .videoPresets: "压制预设"
         case .transfer: "导入与导出"
         }
     }
@@ -17,6 +19,8 @@ enum ResourceLibraryPage: CaseIterable, Identifiable {
         switch self {
         case .styles: "library.styles"
         case .effects: "library.effects"
+        case .voices: "library.voices"
+        case .videoPresets: "library.videoPresets"
         case .transfer: "library.transfer"
         }
     }

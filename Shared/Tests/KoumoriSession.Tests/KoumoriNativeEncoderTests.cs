@@ -44,24 +44,19 @@ public sealed class KoumoriNativeEncoderTests
     }
 
     [KoumoriSessionFixtureFact]
-    public async Task PartialExternalEncoderOutputRestartsOnCpuAndDisposesTheEncoder()
+    public async Task PartialExternalEncoderOutputFailsAndDisposesTheEncoder()
     {
         using var fixture = new KoumoriSessionFixture();
         var model = await KoumoriModelIdentity.ReadAsync(fixture.ModelDirectory, default);
         CreateVariant(fixture.ModelDirectory, model.ModelId, model.EncoderSha256!);
         var encoder = new FixtureExternalEncoder(complete: false);
-        using var reference = JsonDocument.Parse(await MobileKoumori.AnalyzeAsync(fixture.ModelDirectory, fixture.PcmPath, fixture.SampleCount));
         await using var session = new MobileKoumoriSession(new MobileKoumoriOptions
         {
             Backend = MobileKoumoriBackend.CoreMlNative,
             ExternalEncoderFactory = _ => encoder
         });
-        using var result = JsonDocument.Parse(await session.AnalyzeAsync(fixture.ModelDirectory, fixture.PcmPath, fixture.SampleCount));
-        Assert.Equal("coreml-native", result.RootElement.GetProperty("requestedBackend").GetString());
-        Assert.Equal("cpu", result.RootElement.GetProperty("backend").GetString());
-        Assert.NotEmpty(result.RootElement.GetProperty("fallbackReason").GetString()!);
-        Assert.Equal(reference.RootElement.GetProperty("segments").GetRawText(), result.RootElement.GetProperty("segments").GetRawText());
-        Assert.Equal(reference.RootElement.GetProperty("boundaries").GetRawText(), result.RootElement.GetProperty("boundaries").GetRawText());
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            session.AnalyzeAsync(fixture.ModelDirectory, fixture.PcmPath, fixture.SampleCount));
         Assert.Equal(1, encoder.Calls);
         Assert.True(encoder.Disposed);
     }

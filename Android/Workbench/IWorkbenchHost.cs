@@ -6,6 +6,8 @@ namespace AegiNext.Mobile.AndroidApp;
 
 internal interface IWorkbenchHost
 {
+    Task<JsonObject> SpeechModels(JsonObject request, IProgress<double> progress, CancellationToken token);
+    SpeechReviewStore SpeechReview { get; }
     JsonObject State
     {
         get;
@@ -45,6 +47,12 @@ internal interface IWorkbenchHost
     AudioAnalysisSnapshot? AudioSnapshot { get; }
     PlaybackSpan? TimelineSelection { get; }
     bool LoopPlayback { get; }
+    JsonArray VideoPresets(JsonObject? librarySnapshot = null);
+    void UpdateVideoPreset(string id, JsonObject? row);
+    IReadOnlyList<(Guid Id, string Name, string Color)> ListVoices();
+    void RegisterVoiceTurn(Guid roleId, long startUs, long endUs);
+    Task RegisterVoiceSelection(Guid roleId, CancellationToken token);
+    void PickVoiceSample(Guid roleId);
     ProjectWorkspaceState ProjectWorkspace { get; }
     long ProjectWorkspaceGeneration { get; }
     void SetWorkspaceSelection(string? track, string? cue, string? layer);

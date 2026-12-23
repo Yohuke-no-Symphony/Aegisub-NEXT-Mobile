@@ -2,6 +2,8 @@
 <resources>
   <item type="id" name="subtitles_tools" />
   <item type="id" name="subtitle_fonts_search" />
+  <item type="id" name="subtitle_rich_text" />
+  <item type="id" name="subtitle_rich_select_all" />
   <item type="id" name="subtitle_rich_bold" />
   <item type="id" name="subtitle_rich_italic" />
   <item type="id" name="subtitle_rich_underline" />

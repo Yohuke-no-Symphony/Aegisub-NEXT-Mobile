@@ -15,7 +15,7 @@ internal sealed class SceneGraphicsPanel(WorkbenchScreen screen)
         var panel = Ui.Stack();
         panel.Id = Resource.Id.scene_graphics_panel;
         var tools = Ui.Stack(true);
-        var add = Ui.Button("添加图形", () => SceneEditor.CreateShape(screen));
+        var add = Ui.Button("添加图形", anchor => Ui.Menu(anchor, SceneEditor.Shapes(screen)));
         add.Id = Resource.Id.scene_graphics_add;
         add.SetTextColor(Ui.Accent);
         tools.AddView(add, new LinearLayout.LayoutParams(0, -2, 1));
@@ -138,15 +138,16 @@ internal sealed class SceneGraphicsPanel(WorkbenchScreen screen)
         save.Id = Resource.Id.scene_graphics_save;
         save.SetTextColor(Ui.Accent);
         controls.AddView(save);
-        var actions = Ui.Button("图形操作", () =>
+        var actions = Ui.Button("图形操作", anchor =>
         {
-            var choices = new List<(string, Action)>();
+            var choices = new List<WorkbenchMenuItem>();
             if (shape.Text("kind") != "PATH")
             {
-                choices.Add(("转换为路径", () => Ui.Command("sceneShapePath", new() { ["layerId"] = layerId })));
+                choices.Add(new("转换为路径", () => Ui.Command("sceneShapePath", new() { ["layerId"] = layerId })));
             }
-            choices.Add(("删除图形", () => Ui.Command("sceneRemoveShape", new() { ["layerId"] = layerId })));
-            Ui.Choose("图形操作", choices);
+            choices.Add(new("删除图形", () => Ui.Confirm("删除图形", () => Ui.Command("sceneRemoveShape",
+                new() { ["layerId"] = layerId })), Icon: "trash", Destructive: true));
+            Ui.Menu(anchor, choices);
         }, symbol: "⋯");
         actions.Id = Resource.Id.scene_graphics_actions;
         controls.AddView(actions);

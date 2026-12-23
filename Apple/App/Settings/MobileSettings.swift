@@ -13,6 +13,8 @@ final class MobileSettings {
     private var imported: SettingsPackage.Contents?
     private var overrides: [String: SettingsJSON] = [:]
     private(set) var shortcutRows: [SettingsJSON] = []
+    private let videoLibrary: URL
+    private(set) var libraryVideoRows: [LibraryExportPreset] = []
     private var localPresets: [MobileVideoPreset] = []
     private(set) var transferInProgress = false
     private(set) var audioTrackHeights = TimelineAudioTrackHeights()
@@ -38,6 +40,7 @@ final class MobileSettings {
 
     init(store: UserDefaults = .standard, directory: URL = .applicationSupportDirectory) {
         self.store = store
+        videoLibrary = directory.appending(path: "AegiNext/EffectLibrary")
         source = directory.appending(path: "AegiNextSettings/desktop.aegisettings")
         workspaceURL = directory.appending(path: "AegiNext/config.user.json")
         if let data = store.data(forKey: "settings.desktop-overrides") {
@@ -53,6 +56,9 @@ final class MobileSettings {
             }
         }
         if FileManager.default.fileExists(atPath: source.path) { imported = try? SettingsPackage.inspect(source) }
+        if imported == nil && overrides["Koumori.Enabled"] == nil {
+            overrides["Koumori.Enabled"] = .bool(true)
+        }
         loadWorkspacePreferences()
         refreshShortcutRows()
     }
@@ -166,21 +172,56 @@ final class MobileSettings {
     }
 
     var videoPresets: [MobileVideoPreset] {
-        let desktop = imported?.exportPresets["presets"]?.elements.compactMap(MobileVideoPreset.fromDesktop) ?? []
-        return localPresets + desktop.filter { imported in !localPresets.contains { $0.id == imported.id } }
+        libraryVideoRows.compactMap { row in
+            guard var preset = row.mobile else { return nil }
+            if let local = localPresets.first(where: { $0.id == preset.id }),
+               (local.librarySettings ?? local.desktopRow(version: 3)["settings"]) == row.settings {
+                preset = local
+                preset.librarySettings = nil
+                preset.name = row.name
+            }
+            return preset
+        }
     }
 
-    var savedVideoPresets: [MobileVideoPreset] { localPresets }
+    var savedVideoPresets: [MobileVideoPreset] { videoPresets }
 
-    func save(_ preset: MobileVideoPreset) {
-        if let index = localPresets.firstIndex(where: { $0.id == preset.id }) { localPresets[index] = preset }
-        else { localPresets.append(preset) }
-        store.set(try? JSONEncoder().encode(localPresets), forKey: "settings.local-video-presets")
+    func refreshVideoPresets() throws {
+        let migrated = "settings.library-video-presets.v1"
+        if !store.bool(forKey: migrated) {
+            if !localPresets.isEmpty {
+                try updateLibrary("migrate", exports: .object(["version": .number(3), "presets":
+                    .array(localPresets.map { $0.desktopRow(version: 3) })]))
+            }
+            if let imported, imported.version < 6 { try updateLibrary("migrate", exports: imported.exportPresets) }
+            store.set(true, forKey: migrated)
+        }
+        try updateLibrary("list")
     }
 
-    func remove(_ preset: MobileVideoPreset) {
+    private func updateLibrary(_ action: String, exports: SettingsJSON? = nil, id: UUID? = nil) throws {
+        let request = LibraryVideoRequest(directory: videoLibrary.path, action: action, exportPresets: exports, id: id)
+        libraryVideoRows = try EngineSession().query(request, as: LibraryVideoResponse.self).presets
+    }
+
+    func save(_ preset: MobileVideoPreset) throws {
+        try refreshVideoPresets()
+        let existing = libraryVideoRows.first { UUID(uuidString: $0.id) == preset.id }
+        let previous = videoPresets.first { $0.id == preset.id }
+        guard existing == nil || previous != nil else { throw CocoaError(.fileWriteUnknown) }
+        let row = preset.libraryRow(editing: existing, previous: previous)
+        try updateLibrary("upsert", exports: .object(["version": .number(3), "presets": .array([row])]))
+        var saved = preset
+        saved.librarySettings = libraryVideoRows.first { UUID(uuidString: $0.id) == preset.id }?.settings
         localPresets.removeAll { $0.id == preset.id }
-        store.set(try? JSONEncoder().encode(localPresets), forKey: "settings.local-video-presets")
+        localPresets.append(saved)
+        store.set(try JSONEncoder().encode(localPresets), forKey: "settings.local-video-presets")
+    }
+
+    func removeVideoPreset(_ id: UUID) throws {
+        try updateLibrary("delete", id: id)
+        localPresets.removeAll { $0.id == id }
+        store.set(try JSONEncoder().encode(localPresets), forKey: "settings.local-video-presets")
     }
 
     var importedVersion: Int? { imported?.version }
@@ -189,7 +230,10 @@ final class MobileSettings {
         guard !transferInProgress else { return }
         transferInProgress = true
         defer { transferInProgress = false }
-        let incoming = try await SettingsPackage.importFile(url, to: source)
+        try refreshVideoPresets()
+        let incoming = try await SettingsPackage.importFile(url, to: source) { incoming in
+            if incoming.version < 6 { try self.updateLibrary("migrate", exports: incoming.exportPresets) }
+        }
         imported = incoming
         overrides = [:]
         refreshShortcutRows()
@@ -205,15 +249,8 @@ final class MobileSettings {
         let preferences = overrides.sorted(by: { $0.key < $1.key }).reduce(contents.preferences) { result, entry in
             result.replacing(Self.keys(entry.key)[...], with: entry.value)
         }
-        let rows = contents.exportPresets["presets"]?.elements ?? []
-        let version = contents.exportPresets["version"]?.integer ?? 3
-        let additions = localPresets.filter { local in
-            !rows.contains { $0["id"]?.text?.caseInsensitiveCompare(local.id.uuidString) == .orderedSame ||
-                $0["name"]?.text?.caseInsensitiveCompare(local.name) == .orderedSame }
-        }
-        let exports = contents.exportPresets.replacing(["presets"][...], with: .array(rows + additions.map { $0.desktopRow(version: version) }))
         return try await SettingsPackage.exportFile(source: archive, preferences: overrides.isEmpty ? nil : preferences,
-                                                    exports: additions.isEmpty ? nil : exports)
+                                                   exports: nil)
     }
 
     func value(_ path: String) -> SettingsJSON? {

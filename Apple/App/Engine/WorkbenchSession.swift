@@ -51,6 +51,9 @@ final class WorkbenchSession {
     private var projectStyles: [SubtitleStylePreset] = []
     private var timingDrafts: [String: CueTimingDraft] = [:]
     private var styleDrafts: [String: SubtitleAppearance] = [:]
+    private(set) var richDrafts: [String: RichSubtitleDraft] = [:]
+    private var projectedCues: [String: SubtitleCue] = [:]
+    private var insertionStyles: [String: SubtitleInsertionStyle] = [:]
     private var richSelections: [String: NSRange] = [:]
 
     init(directory: URL = URL.applicationSupportDirectory.appending(path: "AegiNext"),
@@ -295,6 +298,12 @@ final class WorkbenchSession {
                         return withExtendedLifetime(access) { FileManager.default.isReadableFile(atPath: file.path) }
                     } ?? false))
                 subtitleDrafts = envelope.drafts
+                richDrafts = envelope.richDrafts ?? [:]
+                for (id, draft) in richDrafts {
+                    if let text = subtitleDrafts[id] {
+                        projectedCues[id] = try draft.preview(id: id, text: text, engine: recovered)
+                    }
+                }
                 hasRecovery = true
                 if let previousURL, !projectAccessNeedsRenewal {
                     storeProjectBookmark(previousURL, replacing: rememberedProjectURL?.path)
@@ -663,13 +672,15 @@ final class WorkbenchSession {
     }
 
     func replaceText(_ text: String, cue: SubtitleCue) -> Bool {
-        guard !text.utf16.elementsEqual(cue.text.utf16) else { return true }
+        guard richDrafts[cue.id] != nil || !text.utf16.elementsEqual(cue.text.utf16) else { return true }
         var command = EngineCommand(kind: "replaceText")
         command.id = cue.id
         command.layerId = cue.layerId
         command.text = text
+        command.baseText = richDrafts[cue.id]?.baseText
+        command.textEdits = richDrafts[cue.id]?.textEdits
         if perform(command) {
-            subtitleDrafts.removeValue(forKey: cue.id)
+            clearSubtitleDraft(cue.id)
             return true
         }
         return false
@@ -680,8 +691,61 @@ final class WorkbenchSession {
     }
 
     func setDraftText(_ value: String, for cue: SubtitleCue) {
+        clearSubtitleDraft(cue.id)
         subtitleDrafts[cue.id] = value.utf16.elementsEqual(cue.text.utf16) ? nil : value
         scheduleRecovery()
+    }
+
+    func clearSubtitleDraft(_ id: String) {
+        richDrafts[id] = nil
+        projectedCues[id] = nil
+        subtitleDrafts[id] = nil
+    }
+
+    func projectedCue(_ cue: SubtitleCue) -> SubtitleCue {
+        projectedCues[cue.id] ?? cue
+    }
+
+    func insertionStyle(for cue: SubtitleCue) -> SubtitleInsertionStyle? { insertionStyles[cue.id] }
+
+    func setInsertionStyle(_ change: SubtitleAppearance?, state: KaraokeEditingState, for cue: SubtitleCue) {
+        let selection = richSelection(for: cue)
+        guard selection.length == 0 else { return }
+        let projected = projectedCue(cue)
+        let offset = min(selection.location, max(0, projected.text.utf16.count - 1))
+        var pending = insertionStyles[cue.id] ?? SubtitleInsertionStyle()
+        let inherited = pending[state] ?? projected.rangeStyle(at: offset, state: state) ?? SubtitleAppearance()
+        pending[state] = change.map { inherited.overlaying($0) } ?? SubtitleAppearance()
+        insertionStyles[cue.id] = pending
+    }
+
+    @discardableResult
+    func acceptSubtitleEdit(_ value: String, range: NSRange?, selection: NSRange, cue: SubtitleCue, inline: Bool = false) -> Bool {
+        let old = draftText(for: cue)
+        guard !value.utf16.elementsEqual(old.utf16) else { return true }
+        var draft = richDrafts[cue.id] ?? RichSubtitleDraft(baseText: cue.text)
+        if draft.textEdits.isEmpty, !old.utf16.elementsEqual(cue.text.utf16) {
+            draft.textEdits.append(SubtitleTextEdit(from: cue.text, to: old, range: nil))
+        }
+        let edit = SubtitleTextEdit(from: old, to: value, range: range, insertionStyle: inline ? nil : insertionStyles[cue.id])
+        draft.textEdits.append(edit)
+        do {
+            let projected = try draft.preview(id: cue.id, text: value, engine: engine())
+            if value.utf16.elementsEqual(cue.text.utf16) && projected == cue {
+                clearSubtitleDraft(cue.id)
+            } else {
+                projectedCues[cue.id] = projected
+                richDrafts[cue.id] = draft
+                subtitleDrafts[cue.id] = value
+            }
+            if inline || selection.length > 0 { insertionStyles[cue.id] = nil }
+            richSelections[cue.id] = selection
+            scheduleRecovery()
+            return true
+        } catch {
+            show(error)
+            return false
+        }
     }
 
     func addTrack(named name: String) {
@@ -696,7 +760,7 @@ final class WorkbenchSession {
     func removeCue(_ cue: SubtitleCue) {
         var command = EngineCommand(kind: "removeCue")
         command.id = cue.id
-        if perform(command) { subtitleDrafts.removeValue(forKey: cue.id) }
+        if perform(command) { clearSubtitleDraft(cue.id) }
     }
 
     func updateTiming(cue: SubtitleCue, start: MediaTimestamp, end: MediaTimestamp) {
@@ -755,6 +819,7 @@ final class WorkbenchSession {
     }
 
     func setRichSelection(_ range: NSRange, for cue: SubtitleCue) {
+        if range != richSelection(for: cue) { insertionStyles[cue.id] = nil }
         richSelections[cue.id] = range
     }
 
@@ -824,6 +889,14 @@ final class WorkbenchSession {
     func redo() { replayEdit("redo") }
 
     private func replayEdit(_ kind: String) {
+        if hasSubtitleDrafts {
+            // A timeline selection can change while a different cue still owns the pending edit.
+            let active = cue.flatMap { subtitleDrafts[$0.id] == nil ? nil : $0 }
+            guard kind == "undo",
+                  let pending = active ?? snapshot?.tracks.flatMap(\.cues).first(where: { subtitleDrafts[$0.id] != nil }),
+                  commitSubtitleDraft(pending) else { return }
+        }
+        insertionStyles.removeAll()
         let reference = snapshot?.media
         let time = projectTime
         guard perform(EngineCommand(kind: kind)), snapshot?.media != reference else { return }
@@ -1021,7 +1094,7 @@ final class WorkbenchSession {
         do {
             try FileManager.default.createDirectory(at: recoveryEnvelopeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let envelope = WorkbenchRecovery(version: 1, bytes: try engine().save(), drafts: subtitleDrafts,
-                                             position: workspacePosition())
+                                             richDrafts: richDrafts, position: workspacePosition())
             try JSONEncoder().encode(envelope).write(to: recoveryEnvelopeURL, options: .atomic)
         } catch {
             show(error)
@@ -1072,6 +1145,9 @@ final class WorkbenchSession {
             timingDrafts.removeAll()
             styleDrafts.removeAll()
             richSelections.removeAll()
+            richDrafts.removeAll()
+            projectedCues.removeAll()
+            insertionStyles.removeAll()
         }
         if resetSelection || !snapshot.tracks.contains(where: { $0.id == trackID }) {
             trackID = snapshot.tracks.first?.id

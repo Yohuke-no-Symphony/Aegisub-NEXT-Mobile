@@ -225,6 +225,12 @@ final class MobileTaskCenter {
         persist()
     }
 
+    func reportDetail(_ id: UUID, _ detail: String) {
+        guard let index = index(for: id), entries[index].state == .running || entries[index].state == .completed else { return }
+        entries[index].detail = detail
+        if entries[index].state == .completed { persist() }
+    }
+
     private func updateProgress(_ id: UUID, _ progress: Double) {
         guard progress.isFinite, let index = index(for: id), entries[index].state == .running else { return }
         entries[index].progress = min(1, max(entries[index].progress, progress))
@@ -242,7 +248,7 @@ final class MobileTaskCenter {
         case .success(let url):
             entries[index].state = .completed
             entries[index].progress = 1
-            entries[index].detail = nil
+            if entries[index].kind == .videoExport { entries[index].detail = nil }
             entries[index].outputFilename = url?.lastPathComponent
             operations[id] = nil
         case .failure(let error):
@@ -262,7 +268,7 @@ final class MobileTaskCenter {
                 entries[index].detail = error.localizedDescription
             } else {
                 entries[index].state = .failed
-                entries[index].detail = error.localizedDescription
+                entries[index].detail = [entries[index].detail, error.localizedDescription].compactMap { $0 }.joined(separator: " · ")
             }
             if entries[index].kind != .videoExport { operations[id] = nil }
         }

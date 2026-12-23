@@ -157,6 +157,9 @@ internal sealed class WorkbenchUi
     }
 
     internal TextView Button(string title, Action action, bool selected = false, string? symbol = null)
+        => Button(title, _ => action(), selected, symbol);
+
+    internal TextView Button(string title, Action<View> action, bool selected = false, string? symbol = null)
     {
         var button = Label(symbol ?? L(title), symbol == null ? 14 : 19, selected);
         button.ContentDescription = L(title);
@@ -166,7 +169,7 @@ internal sealed class WorkbenchUi
         button.SetMinimumWidth(Unit(symbol == null ? 42 : 38));
         button.SetPadding(Unit(8), Unit(3), Unit(8), Unit(3));
         button.Focusable = true;
-        button.Click += (_, _) => Run(action);
+        button.Click += (_, _) => Run(() => action(button));
         if (Android.OS.Build.VERSION.SdkInt >= Android.OS.BuildVersionCodes.O)
         {
             button.TooltipText = L(title);
@@ -183,6 +186,9 @@ internal sealed class WorkbenchUi
     }
 
     internal FrameLayout IconButton(string title, string icon, Action action, Color color)
+        => IconButton(title, icon, _ => action(), color);
+
+    internal FrameLayout IconButton(string title, string icon, Action<View> action, Color color)
     {
         var button = new FrameLayout(Activity)
         {
@@ -190,16 +196,20 @@ internal sealed class WorkbenchUi
             TooltipText = L(title),
             Focusable = true
         };
-        button.Click += (_, _) => Run(action);
+        button.Click += (_, _) => Run(() => action(button));
         button.AddView(Icon(icon, color), new FrameLayout.LayoutParams(Unit(22), Unit(22), GravityFlags.Center));
         return button;
     }
 
     internal WorkbenchToolbarButton ToolbarButton(string title, string icon, Action action, bool selected = false, bool enabled = true,
         bool checkable = false, Color? foreground = null, string? caption = null)
+        => ToolbarButton(title, icon, _ => action(), selected, enabled, checkable, foreground, caption);
+
+    internal WorkbenchToolbarButton ToolbarButton(string title, string icon, Action<View> action, bool selected = false, bool enabled = true,
+        bool checkable = false, Color? foreground = null, string? caption = null)
     {
         var button = new WorkbenchToolbarButton(this, title, icon, foreground, caption) { Checkable = checkable };
-        button.Click += (_, _) => Run(action);
+        button.Click += (_, _) => Run(() => action(button));
         button.SetState(selected, enabled);
         return button;
     }
@@ -252,25 +262,38 @@ internal sealed class WorkbenchUi
         return shape;
     }
 
-    internal void Choose(string title, IEnumerable<(string Label, Action Select)> entries)
-    {
-        var options = entries.ToArray();
-        new AlertDialog.Builder(Activity).SetTitle(L(title))!.SetItems(options.Select(row => L(row.Label)).ToArray(),
-            (_, e) => Run(options[e.Which].Select))!.SetNegativeButton(L("取消"), (_, _) =>
-            {
-            })!.Show();
-    }
-
     internal void Menu(View anchor, IEnumerable<(string Label, Action Select)> entries)
+        => Menu(anchor, entries.Select(item => new WorkbenchMenuItem(item.Label, item.Select)));
+
+    internal void Menu(View anchor, IEnumerable<WorkbenchMenuItem> entries, (float X, float Y)? point = null)
+        => new WorkbenchSelectionMenu(this, entries).Show(anchor, point);
+
+    internal void ContextMenu(View anchor, Func<IEnumerable<WorkbenchMenuItem>> entries, Func<bool>? allowed = null)
     {
-        var menu = new PopupMenu(Activity, anchor);
-        var options = entries.ToArray();
-        for (var index = 0; index < options.Length; index++)
+        (float X, float Y)? touch = null;
+        anchor.Touch += (_, args) =>
         {
-            menu.Menu!.Add(0, index + 1, index, L(options[index].Label));
-        }
-        menu.MenuItemClick += (_, e) => Run(options[e.Item!.ItemId - 1].Select);
-        menu.Show();
+            args.Handled = false;
+            if (args.Event is { } motion)
+            {
+                if (motion.ActionMasked == MotionEventActions.Down)
+                {
+                    touch = (motion.GetX(), motion.GetY());
+                }
+                else if (motion.ActionMasked is MotionEventActions.Up or MotionEventActions.Cancel)
+                {
+                    touch = null;
+                }
+            }
+        };
+        anchor.LongClick += (_, args) =>
+        {
+            args.Handled = allowed?.Invoke() != false;
+            if (args.Handled)
+            {
+                Run(() => Menu(anchor, entries(), touch));
+            }
+        };
     }
 
     internal void Fields(string title, IEnumerable<(string Label, string Value)> rows, Action<string[]> submit)

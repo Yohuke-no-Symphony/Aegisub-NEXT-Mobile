@@ -7,6 +7,18 @@ final class SubtitleTextView: UITextView {
     }
     private var focusScheduled = false
 
+    override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        if markedTextRange == nil {
+            (delegate as? TextKitSelectionCoordinator)?.beginComposition(self.selectedRange)
+        }
+        super.setMarkedText(markedText, selectedRange: selectedRange)
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        (delegate as? TextKitSelectionCoordinator)?.textViewDidChange(self)
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         scheduleEditingFocus()

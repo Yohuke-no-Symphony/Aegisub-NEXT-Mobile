@@ -181,13 +181,13 @@ internal sealed class ScenePropertyEditor(WorkbenchScreen screen, JsonObject cli
             var picker = Ui.Button(InterpolationLabel(mode), () => { });
             var exponent = Field("指数", curve.Text("exponent", "1"));
             exponent.Visibility = mode == "POWER" ? ViewStates.Visible : ViewStates.Gone;
-            picker.Click += (_, _) => Ui.Choose("插值", OrderedTransformEditor.Interpolations.Select(item =>
-                (item.Label, (Action)(() =>
+            picker.Click += (_, _) => Ui.Menu(picker, OrderedTransformEditor.Interpolations.Select(item =>
+                new WorkbenchMenuItem(item.Label, () =>
                 {
                     mode = item.Value;
                     picker.Text = Ui.L(item.Label);
                     exponent.Visibility = item.Value == "POWER" ? ViewStates.Visible : ViewStates.Gone;
-                }))));
+                }, item.Value == mode)));
             readers.Add(() =>
             {
                 var value = curve?.DeepClone().AsObject() ?? new JsonObject();
@@ -241,20 +241,23 @@ internal sealed class ScenePropertyEditor(WorkbenchScreen screen, JsonObject cli
             item.Gravity = GravityFlags.Start | GravityFlags.CenterVertical;
             var row = Ui.Stack(true);
             row.AddView(item, WorkbenchUi.Grow(true));
-            row.AddView(Ui.IconButton("更多", "more", () =>
+            IEnumerable<WorkbenchMenuItem> Options()
             {
-                var options = new List<(string, Action)>();
+                var options = new List<WorkbenchMenuItem>();
                 if (position > 0)
                 {
-                    options.Add(("上移", () => Change("sceneMoveTransform", transform, position - 1)));
+                    options.Add(new("上移", () => Change("sceneMoveTransform", transform, position - 1)));
                 }
                 if (position + 1 < transforms.Length)
                 {
-                    options.Add(("下移", () => Change("sceneMoveTransform", transform, position + 1)));
+                    options.Add(new("下移", () => Change("sceneMoveTransform", transform, position + 1)));
                 }
-                options.Add(("删除变换", () => Ui.Confirm("删除变换", () => Change("sceneRemoveTransform", transform))));
-                Ui.Choose("有序变换", options);
-            }, Ui.Foreground), Ui.Unit(44), -1);
+                options.Add(new("删除变换", () => Ui.Confirm("删除变换", () => Change("sceneRemoveTransform", transform)),
+                    Icon: "trash", Destructive: true));
+                return options;
+            }
+            Ui.ContextMenu(item, Options);
+            row.AddView(Ui.IconButton("更多", "more", anchor => Ui.Menu(anchor, Options()), Ui.Foreground), Ui.Unit(44), -1);
             panel.AddView(row, -1, Ui.Unit(42));
         }
         panel.AddView(Ui.Button("新增有序变换", () => ShowTransform(null)));

@@ -50,22 +50,22 @@ private struct RichSubtitleEditorSurface: View {
     private var text: String { session.draftText(for: cue) }
     private var selection: NSRange { session.richSelection(for: cue) }
     private var selectedText: Substring? { Range(selection, in: text).map { text[$0] } }
-    private var formatting: SubtitleAppearance { selectedStyle() }
+    private var projected: SubtitleCue { session.projectedCue(cue) }
+    private var formatting: SubtitleAppearance {
+        projected.formatting(at: selection, state: state, pending: session.insertionStyle(for: cue))
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                if cue.hasKaraokeTiming {
-                    Picker("卡拉 OK 样式状态", selection: $state) {
-                        ForEach(KaraokeEditingState.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("subtitles.karaoke.visualState")
-                    if state != .normal { visualPresetMenu }
+                Picker("卡拉 OK 样式状态", selection: $state) {
+                    ForEach(KaraokeEditingState.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
                 }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("subtitles.karaoke.visualState")
+                if state != .normal { visualPresetMenu }
                 VStack(alignment: .leading, spacing: 0) {
                     controls
-                        .disabled(text.isEmpty || state == .normal && selection.length == 0)
                         .padding(.horizontal, 6)
                     Divider()
                     textEditor
@@ -77,7 +77,7 @@ private struct RichSubtitleEditorSurface: View {
                         if let selectedText, !selectedText.isEmpty {
                             Text("已选 \(selectedText.count) 个字符")
                         } else {
-                            Text("选择文字后可调整格式或新增计时。")
+                            Text("无选区时，格式用于后续输入。")
                         }
                     }.foregroundStyle(.secondary)
                     Spacer(minLength: 4)
@@ -86,7 +86,7 @@ private struct RichSubtitleEditorSurface: View {
                     }
                     .disabled(text.isEmpty || selection.length == text.utf16.count)
                     .accessibilityIdentifier("subtitles.rich.selectAll")
-                    if !text.utf16.elementsEqual(cue.text.utf16) {
+                    if session.richDrafts[cue.id] != nil || !text.utf16.elementsEqual(cue.text.utf16) {
                         Button("保存正文") { session.commitSubtitleDraft(cue) }
                     }
                 }
@@ -108,21 +108,19 @@ private struct RichSubtitleEditorSurface: View {
         .sheet(isPresented: $showingProperties) {
             SubtitleFormattingSheet(style: formatting, includeTypesetting: state == .normal, apply: apply)
         }
-        .onChange(of: cue.hasKaraokeTiming) { _, enabled in
-            if !enabled { state = .normal }
-        }
     }
 
     private var textEditor: some View {
         TextKitSelectionEditor(
             value: Binding(get: { text }, set: { session.setDraftText($0, for: cue) }),
             selection: Binding(get: { selection }, set: selectText),
-            spans: cue.inlineStyles ?? [],
-            karaokeDefaults: cue.karaokeDefaults(for: state),
-            karaokeSpans: cue.karaokeSpans(for: state),
+            spans: projected.inlineStyles ?? [],
+            karaokeDefaults: projected.karaokeDefaults(for: state),
+            karaokeSpans: projected.karaokeSpans(for: state),
             baseStyle: cue.style, fontScale: min(1, 20 / max(1, cue.style?.fontSize ?? 20)),
             onBegin: { editingText = true; selectText(selection) }, onEnd: { editingText = false },
-            highlightSelection: !editingText
+            highlightSelection: !editingText, typingStyle: formatting,
+            onEdit: { session.acceptSubtitleEdit($0, range: $1, selection: $2, cue: cue) }
         )
         .frame(height: 120)
         .padding(3)
@@ -189,7 +187,7 @@ private struct RichSubtitleEditorSurface: View {
     private func emphasisButton(_ title: LocalizedStringKey, icon: String,
                                 field: WritableKeyPath<SubtitleAppearance, Bool?>) -> some View {
         let active = formatting[keyPath: field] == true
-        return WorkbenchToolbarButton(title, icon: icon, selected: active && selection.length > 0) {
+        return WorkbenchToolbarButton(title, icon: icon, selected: active) {
             var change = SubtitleAppearance()
             change[keyPath: field] = !active
             apply(change)
@@ -238,10 +236,12 @@ private struct RichSubtitleEditorSurface: View {
     private var visualPresetMenu: some View {
         let inherited: LocalizedStringKey = state == .active ? "默认高亮" : "继承正文"
         let presets = session.availableKaraokeStyles
-        let selectedRange = selection.length == 0 ? NSRange(location: 0, length: text.utf16.count) : selection
-        let hasOverride = cue.karaokeSpans(for: state).contains {
-            NSIntersectionRange(NSRange(location: $0.startIndex, length: $0.length), selectedRange).length > 0
-        }
+        let hasOverride = selection.length == 0
+            ? (session.insertionStyle(for: cue)?[state] ?? projected.rangeStyle(
+                at: min(selection.location, max(0, text.utf16.count - 1)), state: state)).map { $0 != SubtitleAppearance() } ?? false
+            : projected.karaokeSpans(for: state).contains {
+                NSIntersectionRange(NSRange(location: $0.startIndex, length: $0.length), selection).length > 0
+            }
         return Menu {
             Button(inherited) { applyVisualPreset(nil) }
             if let name = cue.karaokePresetName, let presetID = cue.karaokePresetId,
@@ -271,6 +271,16 @@ private struct RichSubtitleEditorSurface: View {
     }
 
     private func applyVisualPreset(_ id: String?) {
+        if selection.length == 0 {
+            do {
+                let style = try id.map {
+                    try session.engine().query(EngineCommand(kind: "subtitleInsertionPreset", id: cue.id, presetId: $0),
+                                               as: SubtitleAppearance.self)
+                }
+                apply(style)
+            } catch { session.show(error) }
+            return
+        }
         var command = EngineCommand(kind: "applyKaraokePreset", id: cue.id, presetId: id)
         command.karaokeState = state.rawValue
         command.startIndex = selection.location
@@ -279,33 +289,17 @@ private struct RichSubtitleEditorSurface: View {
     }
 
     private func apply(_ style: SubtitleAppearance?) {
-        let range = selection.length == 0 && state != .normal ? NSRange(location: 0, length: text.utf16.count) : selection
-        guard range.length > 0, Range(range, in: text) != nil else { return }
+        let range = selection
+        guard Range(range, in: text) != nil else { return }
+        if range.length == 0 {
+            session.setInsertionStyle(style, state: state, for: cue)
+            return
+        }
         var command = EngineCommand(kind: "editSubtitleSpan", id: cue.id)
         command.startIndex = range.location
         command.length = range.length
         command.style = style
         if state != .normal { command.karaokeState = state.rawValue }
         session.applySubtitleEdit(command, cue: cue)
-    }
-
-    private func selectedStyle() -> SubtitleAppearance {
-        var style = cue.style ?? SubtitleAppearance()
-        if let inline = cue.inlineStyles?.first(where: {
-            $0.startIndex <= selection.location && selection.location < $0.startIndex + $0.length
-        }) {
-            style = style.overlaying(inline.style)
-        }
-        if let visual = cue.karaokeDefaults(for: state).first(where: {
-            $0.startIndex <= selection.location && selection.location < $0.startIndex + $0.length
-        }) {
-            style = style.overlaying(visual.style)
-        }
-        if let visual = cue.karaokeSpans(for: state).first(where: {
-            $0.startIndex <= selection.location && selection.location < $0.startIndex + $0.length
-        }) {
-            style = style.overlaying(visual.style)
-        }
-        return style
     }
 }

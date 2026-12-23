@@ -1,17 +1,20 @@
 {
-  "iosBaseline": "91452ac4089a6e9e9f05a662cf2c5ce3dae8d5d2",
+  "iosBaseline": "2348ef1a68d3abed97fb63072f0c0425ad39336b",
   "automated": [
     {"id": "welcome", "title": "欢迎页", "geometry": ["welcome.new", "welcome.open"]},
     {"id": "workbench", "title": "工作台", "geometry": ["workbench.project", "workbench.export", "workbench.preview", "workbench.timeline", "transport.loop"]},
     {"id": "styles", "title": "样式面板", "geometry": ["workbench.preview"]},
     {"id": "effects", "title": "特效面板", "geometry": ["workbench.preview"]},
     {"id": "library", "title": "资源库", "geometry": ["library.styles", "library.effects", "library.transfer"]},
+    {"id": "libraryvoices", "title": "角色声库", "geometry": ["library.voices", "library.voice.create"]},
+    {"id": "libraryvideopresets", "title": "压制预设", "geometry": ["library.videoPresets", "library.new.videoPreset"]},
     {"id": "libraryeditor", "title": "特效脚本编辑", "geometry": ["library.name", "library.source"]},
     {"id": "librarypreview", "title": "特效草稿预览", "geometry": []},
     {"id": "libraryexport", "title": "资源包导出选择", "geometry": ["library.export.all", "library.export.save"]},
     {"id": "export", "title": "导出面板", "geometry": ["export.close", "export.sheet"]},
     {"id": "settings", "title": "设置", "geometry": ["settings.close", "settings.sheet"]},
     {"id": "settingdetails", "title": "外观和语言", "geometry": ["settings.sheet"]},
+    {"id": "speechsettings", "title": "语音分析设置", "geometry": ["settings.sheet"]},
     {"id": "tasks", "title": "任务中心", "geometry": ["tasks.close", "tasks.sheet"]}
   ],
   "manual": [
@@ -83,7 +86,7 @@
       "title": "字幕列表、输入与富文本",
       "entry": "字幕 → 添加、正文、详情和格式",
       "states": "空表、筛选、输入法、选区、纯文本及富文本",
-      "gesture": "新增并输入，切换和恢复面板，选择混排文字应用局部样式，按住格式字母按钮或字幕列表工具按钮，在窄屏横向滚动工具栏。",
+      "gesture": "空字幕预设格式后分段输入，切换普通、未激活和已激活外观。用拼音在重复字中间上屏，输入 Emoji、组合字及行首尾空格，粘贴多行，清除当前局部样式并撤销。切换和恢复面板，选择混排文字应用局部样式，按住格式字母按钮或字幕列表工具按钮，在窄屏横向滚动工具栏。",
       "verify": "核对自动聚焦、键盘出现和收起条件、草稿保存、选区范围及撤销。核对字幕工具栏与时间线按钮的尺寸和选中态一致，滚动后可触达分割、合并、显示时间、显示时长和更多。",
       "capture": "空表和工具栏、新建后的键盘、选区、预览和格式按钮提示"
     },
@@ -99,11 +102,38 @@
     {
       "id": "koumori",
       "title": "Koumori 自动打轴",
-      "entry": "字幕工具 → 自动打轴",
+      "entry": "手机更多或字幕工具栏 → 语音分析 → 自动打轴，平板从停靠面板进入",
       "states": "音频不可用、正在分析、候选、取消、失败",
       "gesture": "运行后取消，重试，试听及采纳候选并撤销",
       "verify": "开启 Koumori 智能吸附后关联、重开媒体或切换音轨，检查任务中心自动创建当前音轨的任务。重复触发时核对去重，无音轨或关闭吸附时核对没有自动任务。检查任务反馈、候选边界、播放偏移、实际修改范围和撤销。",
       "capture": "分析与候选、试听及采纳录屏"
+    },
+    {
+      "id": "speech-models",
+      "title": "语音模型与执行设备",
+      "entry": "设置 → 语音分析 → 管理模型",
+      "states": "离线、本地导入、网络中断、运行中、无加速包、模型损坏",
+      "gesture": "切换可安装和已安装，校验来源、大小和进度。下载中取消，导入目录，选用并重启。三类引擎分别选设备，任务运行中切换偏好并尝试卸载。",
+      "verify": "无操作时不联网。禁用项可查看原因。手动指定失败后保留选择并报错，默认回退有原因。核对任务中心的请求与实际执行设备及模型占用保护。",
+      "capture": "设备菜单、任务详情、下载取消及重启后的状态"
+    },
+    {
+      "id": "speech-review",
+      "title": "多人声与独立转写",
+      "entry": "语音分析 → 多人声、转写",
+      "states": "部分生成、身份冲突、过短、重叠、独讲、带草稿、任务取消、音轨变更",
+      "gesture": "选区和整轨转写，指定角色并试听原音和分离音频。筛选与时间线互选，切换面板，整组和逐条确认，显式转写所选，调整正文和起止。采纳、撤销并重开。",
+      "verify": "转写所选保留边界，未采纳时工程不变。核对不可批量确认项、已生成项、过期结果拒绝和整体撤销。重开 v22 工程后轨道与字幕保留原角色快照。",
+      "capture": "三种工作流、筛选后的时间线、生成前后及撤销后的工程"
+    },
+    {
+      "id": "anchored-menus",
+      "title": "锚定菜单与焦点",
+      "entry": "字幕、时间线和画布长按、图形蒙版、动画、停靠布局、任务分享",
+      "states": "中文、长英文、横竖屏、软键盘、超长列表、无障碍读屏",
+      "gesture": "打开菜单及子菜单，逐层返回，点外部关闭，选禁用项与危险操作。保留编辑选区时旋转屏幕并检查焦点。",
+      "verify": "对照 iOS 核对锚点、顺序、选中态、返回层级及单次执行。菜单不遮住键盘和系统操作区，保留必要的确认和完整编辑器。",
+      "capture": "不同屏幕方向的多级菜单、返回和输入焦点录屏"
     },
     {
       "id": "style-and-effects",
@@ -119,9 +149,18 @@
       "title": "资源库文件往返与冲突确认",
       "entry": "欢迎页、工程菜单与更多 → 资源库 → 导入与导出",
       "states": "混合选档、新增、重复、冲突、缺少字体、取消及失败",
-      "gesture": "用双端系统选择器导入桌面夹具；修改样式后重新导入，复核冲突并选择替换。混选独立样式、脚本和 ASS，复核后取消。勾选资源导出，取消存储后再次保存，交由桌面读取。",
-      "verify": "核对每行来源、默认跳过、允许替换和修订过期提示。检查字体随应用重启可用、所选资源与未编辑样式字段完整保留，以及库操作完成后的工程选区和撤销历史。",
+      "gesture": "用双端系统选择器导入桌面夹具。修改样式后重新导入，复核冲突并选择替换。混选独立样式、脚本、压制预设和 ASS，复核后取消。勾选资源导出，取消存储后再次保存。分别导出混合 .aegilibrary 和单独 .aegiexports，交由桌面读取。",
+      "verify": "核对每行来源、默认跳过、允许替换和修订过期提示。检查字体随应用重启可用、所选资源与未编辑样式字段完整保留，以及库操作完成后的工程选区和撤销历史。验证压制页能立即选用导入预设，旧设置预设只迁移一次。",
       "capture": "同一夹具的两端冲突确认、缺少字体和已选导出资源的配对截图"
+    },
+    {
+      "id": "voice-library",
+      "title": "跨工程角色声库与声纹版本",
+      "entry": "资源库 → 角色声库，多人声 → 独讲候选",
+      "states": "空库、选区不足三秒、多人重叠、声纹提取器缺失或不匹配、多个训练版本、资源导入冲突",
+      "gesture": "创建角色，从文件、播放选区和独讲候选添加声样。试听并选择两份声样，训练两次，切换及取消应用声纹。导出仅含模型的 .aegivoice 和含所选录音的 .aegilibrary，换工程预览导入、取消、合并再重新打开。",
+      "verify": "核对声样波形、来源时间和实际播放范围。只有独讲片段可登记，错误提取器显示原因。核对导入前后声样及版本数，未选择的录音不得随包交换。定向提取须使用有效声样。改变声库名称和颜色后，已保存工程内的说话人快照应保持原值。",
+      "capture": "library.voices、library.voice.create、library.voice.sample、library.voice.train、library.voice.export 对应页面及导入预览的中英文配对截图"
     },
     {
       "id": "effect-script-editing",
@@ -162,10 +201,10 @@
     {
       "id": "settings-and-keys",
       "title": "设置、快捷键与往返",
-      "entry": "工程菜单 → 设置 → 外观、语言、快捷键、打轴与视频预设",
+      "entry": "工程菜单 → 设置 → 外观、语言、快捷键和语音分析",
       "states": "默认、已导入设置、自定义、正在输入",
       "gesture": "更换主题和语言，录制快捷键，切换输入焦点，导入及回导设置包",
-      "verify": "核对默认值、选项顺序、焦点行为和字段往返。",
+      "verify": "核对默认值、选项顺序、焦点行为及 v1–v6 设置包往返。压制预设从资源库增删改并在导出页选用，导入 v6 设置不改预设，v6 导出不带预设、设备偏好及本机模型路径。",
       "capture": "快捷键录制、设置页、往返差异记录"
     },
     {

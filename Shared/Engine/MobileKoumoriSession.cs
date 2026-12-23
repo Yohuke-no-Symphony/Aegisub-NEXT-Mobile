@@ -59,7 +59,8 @@ public sealed class MobileKoumoriSession : IDisposable, IAsyncDisposable
                 {
                     prediction = await RunAsync(audio, progress, token).ConfigureAwait(false);
                 }
-                catch (Exception error) when (backend != MobileKoumoriBackend.Cpu && !token.IsCancellationRequested &&
+                catch (Exception error) when (options.Backend == MobileKoumoriBackend.Auto &&
+                    backend != MobileKoumoriBackend.Cpu && !token.IsCancellationRequested &&
                     KoumoriEncoderRuntime.CanFallback(error))
                 {
                     // Discard the accelerated run and restart from the original PCM and model.
@@ -75,10 +76,15 @@ public sealed class MobileKoumoriSession : IDisposable, IAsyncDisposable
                     progress?.Report(0);
                     prediction = await RunAsync(audio, progress, token).ConfigureAwait(false);
                 }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    await ReleaseAnalyzerAsync().ConfigureAwait(false);
+                    throw;
+                }
 
                 token.ThrowIfCancellationRequested();
                 var profile = FinishProfile();
-                return MobileKoumori.Serialize(prediction, backend, requested, fallbackReason, encoderVariant, profile,
+                return MobileKoumori.Serialize(prediction, backend, options.Backend, fallbackReason, encoderVariant, profile,
                     modelLoad, reused, analyzer!.LastMetrics).WrittenSpan.ToArray();
             }
             finally
@@ -131,7 +137,8 @@ public sealed class MobileKoumoriSession : IDisposable, IAsyncDisposable
             {
                 variant = await KoumoriEncoderVariant.ReadAsync(variantDirectory, variantBackend, model, token).ConfigureAwait(false);
             }
-            catch (Exception error) when (!token.IsCancellationRequested && KoumoriEncoderRuntime.CanFallback(error))
+            catch (Exception error) when (options.Backend == MobileKoumoriBackend.Auto &&
+                !token.IsCancellationRequested && KoumoriEncoderRuntime.CanFallback(error))
             {
                 unavailable = error.Message;
             }
@@ -139,6 +146,10 @@ public sealed class MobileKoumoriSession : IDisposable, IAsyncDisposable
         if (requested == MobileKoumoriBackend.CoreMlNative && (variant?.Files is null || options.ExternalEncoderFactory is null))
         {
             unavailable ??= "The native Koumori encoder or its platform loader is unavailable.";
+        }
+        if (unavailable is not null && options.Backend != MobileKoumoriBackend.Auto)
+        {
+            throw new NotSupportedException(unavailable);
         }
         var stamp = $"{model.Stamp}|{requested}|{variant?.Stamp}|{unavailable}";
         if (analyzer is not null && stamp == loadedStamp)
@@ -178,7 +189,8 @@ public sealed class MobileKoumoriSession : IDisposable, IAsyncDisposable
                 encoderVariant = variant?.Precision ?? "fp32";
                 profilePending = options.Diagnostics && requested != MobileKoumoriBackend.CoreMlNative;
             }
-            catch (Exception error) when (!token.IsCancellationRequested && KoumoriEncoderRuntime.CanFallback(error))
+            catch (Exception error) when (options.Backend == MobileKoumoriBackend.Auto &&
+                !token.IsCancellationRequested && KoumoriEncoderRuntime.CanFallback(error))
             {
                 fallbackReason = $"{requested} initialization failed: {error.Message}";
             }

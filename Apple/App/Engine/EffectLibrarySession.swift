@@ -62,13 +62,15 @@ actor EffectLibrarySession {
         _ = try core().request(command)
     }
 
-    func export(styleIDs: [String], effectIDs: [String], includeFonts: Bool, revision: String) throws -> ExportedEffectLibrary {
+    func export(styleIDs: [String], effectIDs: [String], includeFonts: Bool, revision: String,
+                presetIDs: [String] = [], presetsOnly: Bool = false) throws -> ExportedEffectLibrary {
         let staging = try EffectLibraryStaging()
-        let file = staging.directory.appending(path: "AegiNext.aegilibrary")
+        let file = staging.directory.appending(path: presetsOnly ? "AegiNext.aegiexports" : "AegiNext.aegilibrary")
         var command = request("exportEffectLibrary")
         command.path = file.path
         command.styleIds = styleIDs
         command.effectIds = effectIDs
+        command.exportPresetIds = presetIDs
         command.includeFonts = includeFonts
         command.revision = revision
         _ = try core().request(command)
@@ -172,5 +174,61 @@ private final class EffectLibraryStaging: Sendable {
         if let coordinationError { throw coordinationError }
         guard let result else { throw CocoaError(.fileReadUnknown) }
         return (target, try result.get())
+    }
+}
+
+extension EffectLibrarySession {
+    func voices(_ request: VoiceRequest = VoiceRequest(kind: "voices")) throws -> VoiceLibraryState {
+        if request.action == "train" {
+            let device = UserDefaults.standard.string(forKey: "speech.speakers") ?? "auto"
+            guard device == "auto" || device == "cpu" else {
+                throw EngineError(message: "当前说话人运行库仅支持 CPU。")
+            }
+        }
+        var command = request
+        command.directory = directory.path
+        command.root = directory.deletingLastPathComponent().path
+        if request.kind == "voices" { return try core().query(command, as: VoiceLibraryState.self) }
+        return try JSONDecoder().decode(VoiceLibraryState.self, from: core().request(command))
+    }
+
+    func registerVoiceFile(_ url: URL, roleID: UUID) async throws -> VoiceLibraryState {
+        let access = ScopedFileAccess(url)
+        defer { withExtendedLifetime(access) {} }
+        let staging = try EffectLibraryStaging()
+        defer { withExtendedLifetime(staging) {} }
+        let pcm = staging.directory.appending(path: "sample.f32")
+        let sampleRate = 16_000
+        var samples: [Float] = []
+        _ = try await WaveformReader.decode(url: url, trackID: nil, range: 0..<(30 * sampleRate),
+                                            sampleRate: sampleRate, prepare: { duration in
+            samples = Array(repeating: 0, count: Int((min(30, duration) * Double(sampleRate)).rounded()))
+        }) { start, limit, buffer in
+            let lower = max(0, start)
+            let upper = min(limit, start + buffer.count, samples.count)
+            if lower < upper {
+                samples.replaceSubrange(lower..<upper, with: buffer[(lower - start)..<(upper - start)])
+            }
+        }
+        try samples.withUnsafeBytes { try Data($0).write(to: pcm) }
+        return try voices(VoiceRequest(action: "addSample", id: roleID, path: pcm.path, source: "file",
+                                       fileName: url.lastPathComponent))
+    }
+
+    func voiceAudio(_ id: UUID, hash: String) throws -> Data {
+        let staging = try EffectLibraryStaging()
+        defer { withExtendedLifetime(staging) {} }
+        let file = staging.directory.appending(path: "audition.wav")
+        _ = try core().request(VoiceRequest(directory: directory.path, action: "audition", id: id,
+                                           path: file.path, hash: hash))
+        return try Data(contentsOf: file)
+    }
+
+    func exportVoice(_ id: UUID, hashes: [String], modelIDs: [UUID], package: Bool) throws -> ExportedEffectLibrary {
+        let staging = try EffectLibraryStaging()
+        let file = staging.directory.appending(path: package ? "AegiNext.aegilibrary" : "AegiNext.aegivoice")
+        _ = try core().request(VoiceRequest(directory: directory.path, action: "export", id: id,
+                                           path: file.path, hashes: hashes, modelIds: modelIDs))
+        return ExportedEffectLibrary(file: file, staging: staging)
     }
 }

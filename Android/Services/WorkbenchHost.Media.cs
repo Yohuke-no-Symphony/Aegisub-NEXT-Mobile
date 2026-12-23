@@ -314,7 +314,10 @@ internal sealed partial class WorkbenchHost
         timingWork?.Cancel();
         timingWork = null;
         currentTimingTask = null;
-        candidates = [];
+        ClearSpeechInput();
+        StopIsolatedAudio();
+        SpeechReview.Reset();
+        alignment = null;
         snapBoundaries = new();
     }
 
@@ -332,6 +335,7 @@ internal sealed partial class WorkbenchHost
         {
             return;
         }
+        EnsureSpeechDraftsCommitted?.Invoke();
         if (mediaFile is not { } source || audioPcm is not { } pcm)
         {
             throw new IOException("请先选择含音频的媒体。");
@@ -341,27 +345,22 @@ internal sealed partial class WorkbenchHost
         var job = NewAnalysisTask("koumori", source, pcm);
         currentTimingTask = job;
         var token = cancellation.Token;
-        var temp = Path.Combine(activity.CacheDir!.AbsolutePath, job.Text("id") + ".f32");
+        job["requestedBackend"] = Device("koumori");
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         var started = DateTime.UtcNow;
         try
         {
             Refresh();
             var progress = AnalysisProgress(job);
-            var decoded = await pcm.GetPcmAsync(value => progress.Report(value * .09), token);
-            await Task.Run(() => AudioPcmFile.WriteTimingInput(decoded, temp, AudioPcmFile.TimingSamples(pcm.Duration),
-                value => progress.Report(.09 + .03 * value), token), token);
-            global::Android.Util.Log.Info("AegiNextPerf", $"koumori_pcm_ready source={pcm.Id} elapsed_ms={elapsed.ElapsedMilliseconds}");
-            var model = await Task.Run(() => OfflineModel.InstallAsync(activity, token), token);
-            global::Android.Util.Log.Info("AegiNextPerf", $"koumori_model_ready source={pcm.Id} elapsed_ms={elapsed.ElapsedMilliseconds}");
-            var predicted = await koumori.AnalyzeAsync(model.ModelDirectory, temp, new FileInfo(temp).Length / sizeof(float),
-                new KoumoriTaskProgress(progress), token, encoderVariantDirectory: model.EncoderVariantDirectory);
-            token.ThrowIfCancellationRequested();
+            if (preferences.At("Koumori.Enabled")?.GetValue<bool>() == false)
+            {
+                throw new InvalidOperationException("请先启用 Koumori。");
+            }
+            var (temp, results) = await TimingPrediction(pcm, true, progress, token);
             if (!ReferenceEquals(pcm, audioPcm) || !ReferenceEquals(cancellation, timingWork))
             {
                 throw new OperationCanceledException();
             }
-            var results = EngineJson.Object(predicted);
             job["backend"] = results["backend"]?.DeepClone();
             job["requestedBackend"] = results["requestedBackend"]?.DeepClone();
             job["fallbackReason"] = results["fallbackReason"]?.DeepClone();
@@ -377,12 +376,14 @@ internal sealed partial class WorkbenchHost
                     .Select(node => (double)node!["sample"]! / rate - Origin).Order();
                 boundaries[kind] = new JsonArray(times.Select(time => (JsonNode?)JsonValue.Create(time)).ToArray());
             }
-            candidates = new JsonArray((results["segments"]?.AsArray() ?? []).Select(node => (JsonNode?)new JsonObject
+            var candidates = new JsonArray((results["segments"]?.AsArray() ?? []).Select(node => (JsonNode?)new JsonObject
             {
+                ["id"] = Guid.NewGuid().ToString(),
                 ["start"] = (double)node!["startSample"]! / rate - Origin,
                 ["end"] = (double)node["endSample"]! / rate - Origin,
                 ["score"] = node["score"]?.DeepClone()
             }).ToArray());
+            CompleteSpeechReview(job, new() { ["mode"] = "timing" }, candidates);
             snapBoundaries = boundaries;
             job["state"] = "completed";
             job["progress"] = 1;
@@ -409,7 +410,6 @@ internal sealed partial class WorkbenchHost
                 timingWork = null;
             }
             cancellation.Dispose();
-            File.Delete(temp);
             if (!disposed)
             {
                 Refresh();
@@ -457,24 +457,98 @@ internal sealed partial class WorkbenchHost
         await input.CopyToAsync(output, token);
     }
 
-    private void ApplyTiming(JsonObject options)
+    private void CompleteSpeechReview(JsonObject job, JsonObject options, JsonArray results)
     {
-        if (options["projectId"]?.ToString() is { } expected && expected != (string?)state["id"] ||
-            options["trackId"]?.ToString() is { } track && !state["tracks"]!.AsArray().Any(t => t?["id"]?.ToString() == track))
+        if (disposed || !ReferenceEquals(job, currentTimingTask) || job.Text("resource") != audioPcm?.Id)
         {
-            throw new InvalidOperationException("工程或目标轨道已改变，请重新预览打轴。");
+            throw new OperationCanceledException();
         }
-        var indices = options["indices"]?.AsArray().Select(n => (int)n!).ToHashSet();
-        var intervals = new JsonArray();
-        var edited = options["intervals"] as JsonArray;
-        foreach (var (item, index) in (edited ?? candidates).Select((n, i) => (n, i)))
+        EnsureSpeechDraftsCommitted?.Invoke();
+        SpeechReview.Bind(state);
+        if (options.Text("mode") == "speakers")
         {
-            if (edited is not null || indices is null || indices.Contains(index))
+            StopIsolatedAudio();
+        }
+        SpeechReview.Complete(job["speechRevision"]!.GetValue<long>(), options, results, L("说话人"));
+    }
+
+    private JsonObject ApplyTiming(JsonObject options)
+    {
+        EnsureSpeechDraftsCommitted?.Invoke();
+        var mode = options.Text("mode", "timing");
+        SpeechReview.Bind(state);
+        if (projectBusy || audioPcm == null || timingWork != null || options.Text("projectId") != state.Text("id") ||
+            options["revision"]?.GetValue<long>() != SpeechReview.Revision)
+        {
+            throw new InvalidOperationException("语音分析结果已过期，请重新分析。");
+        }
+        var intervals = SpeechReview.Intervals(mode, media.Duration - Origin);
+        var result = Execute(new()
+        {
+            ["kind"] = "applyKoumoriTiming", ["projectId"] = state.Text("id"),
+            ["name"] = mode == "transcription" ? "Whisper" : "Koumori", ["intervals"] = intervals
+        });
+        if (result["tracks"] != null && !result.Flag("clipEditRejected"))
+        {
+            SpeechReview.MarkApplied(mode, intervals);
+        }
+        return result;
+    }
+
+    private global::Android.Media.MediaPlayer? isolatedAudio;
+
+    private void AuditionIsolatedAudio(string candidateId)
+    {
+        var path = SpeechReview.Items("speakers").FirstOrDefault(row => row.Id == candidateId)?.AudioPath;
+        if (!SpeechReview.Current("speakers") || !File.Exists(path))
+        {
+            throw new InvalidOperationException("分离音频不可用。");
+        }
+        StopIsolatedAudio();
+        media.Pause();
+        var player = new global::Android.Media.MediaPlayer();
+        isolatedAudio = player;
+        try
+        {
+            player.SetDataSource(path);
+            player.Prepared += (_, _) =>
             {
-                intervals.Add(new JsonObject { ["start"] = EngineJson.Time((double)item!["start"]!), ["end"] = EngineJson.Time((double)item["end"]!) });
-            }
+                if (player == isolatedAudio)
+                {
+                    player.Start();
+                }
+            };
+            player.Completion += (_, _) =>
+            {
+                if (player == isolatedAudio)
+                {
+                    StopIsolatedAudio();
+                }
+            };
+            player.Error += (_, e) =>
+            {
+                e.Handled = true;
+                if (player == isolatedAudio)
+                {
+                    StopIsolatedAudio();
+                    ShowError(new IOException("分离音频不可用。"));
+                }
+            };
+            player.PrepareAsync();
         }
-        Execute(new() { ["kind"] = "applyKoumoriTiming", ["projectId"] = state["id"]?.DeepClone(), ["name"] = "Koumori", ["intervals"] = intervals });
+        catch
+        {
+            StopIsolatedAudio();
+            throw;
+        }
+    }
+
+    private void StopIsolatedAudio()
+    {
+        var player = isolatedAudio;
+        isolatedAudio = null;
+        player?.Release();
+        player?.Dispose();
     }
 
     private async Task QueueVideo(JsonObject options)
@@ -572,6 +646,14 @@ internal sealed partial class WorkbenchHost
                 if (task.Text("kind") == "audio")
                 {
                     BeginAudioAnalysis();
+                }
+                else if (task["speechOptions"] is JsonObject options)
+                {
+                    if (options.Text("mode") == "fill" && task["speechRevision"]?.GetValue<long>() != SpeechReview.Revision)
+                    {
+                        throw new InvalidOperationException("语音分析结果已过期，请重新分析。");
+                    }
+                    Guard(() => AnalyzeSpeech(options.DeepClone().AsObject()));
                 }
                 else
                 {

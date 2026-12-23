@@ -1,5 +1,6 @@
 using Android.Text;
 using Android.Views;
+using Android.Views.InputMethods;
 using Android.Widget;
 using System.Text.Json.Nodes;
 
@@ -29,6 +30,7 @@ internal sealed partial class EffectLibraryPanel
             InputType = InputTypes.ClassText
         };
         name.SetSingleLine();
+        name.ImeOptions = ImeAction.Done | (ImeAction)(ImeFlags.NoExtractUi | ImeFlags.NoFullscreen);
         name.SetTextColor(ui.Foreground);
         TextView? save = null;
         save = ui.Button("保存", Save);

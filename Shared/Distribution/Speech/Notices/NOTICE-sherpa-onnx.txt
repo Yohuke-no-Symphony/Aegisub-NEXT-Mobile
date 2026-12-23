@@ -1,0 +1,8 @@
+AegiNext Mobile uses sherpa-onnx 2.0.4.
+Copyright 2019–2023 Xiaomi Corporation and the sherpa-onnx contributors.
+The upstream .NET and native packages are distributed under the Apache License 2.0.
+https://github.com/k2-fsa/sherpa-onnx/tree/4d40f91e0ddedf4bc7937aee5a2ca5862785a745
+
+The Android ARM64 build of AegiNext Mobile modifies the ONNX Runtime ELF
+version requirement of the sherpa-onnx C API library from VERS_1.28.2 to
+VERS_1.31.0 to use the ONNX Runtime shipped with this application.

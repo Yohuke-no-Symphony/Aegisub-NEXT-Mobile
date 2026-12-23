@@ -2,12 +2,13 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using AegiNext.Application.Presets;
+using AegiNext.Export.Presets;
 using AegiNext.Core.Presets;
 using AegiNext.Core.Projects;
 
 namespace AegiNext.Mobile.Engine;
 
-internal sealed class MobileEffectLibrary : IDisposable
+internal sealed partial class MobileEffectLibrary : IDisposable
 {
     private readonly EffectLibraryRepository repository;
     private readonly EffectLibraryTransferService transfer;
@@ -59,6 +60,8 @@ internal sealed class MobileEffectLibrary : IDisposable
                     {
                         "import" => EffectLibraryImportDecision.IMPORT,
                         "replace" => EffectLibraryImportDecision.REPLACE,
+                        "mergeProfile" => EffectLibraryImportDecision.MERGE_PROFILE,
+                        "asNewVersion" => EffectLibraryImportDecision.AS_NEW_VERSION,
                         "skip" => EffectLibraryImportDecision.SKIP,
                         _ => throw new InvalidDataException("导入预览包含无效操作。")
                     }))
@@ -116,20 +119,30 @@ internal sealed class MobileEffectLibrary : IDisposable
 
         var styleIds = Selection(request, "styleIds");
         var effectIds = Selection(request, "effectIds");
+        var presetIds = Selection(request, "exportPresetIds");
+        var presets = snapshot.ExportPresets.Presets.Where(preset => presetIds.Contains(preset.Id)).ToImmutableArray();
         var styles = snapshot.Styles.Presets.Where(preset => styleIds.Contains(preset.Id)).ToImmutableArray();
         var effects = snapshot.Effects.Presets.Where(preset => effectIds.Contains(preset.Id)).ToImmutableArray();
-        if (styles.Length != styleIds.Count || effects.Length != effectIds.Count || styles.IsEmpty && effects.IsEmpty)
+        if (styles.Length != styleIds.Count || effects.Length != effectIds.Count || presets.Length != presetIds.Count ||
+            styles.IsEmpty && effects.IsEmpty && presets.IsEmpty)
         {
             throw new InvalidDataException("请选择仍存在于个人资源库的导出项。");
         }
 
         var path = request.RequiredString("path");
+        if (Path.IsPathFullyQualified(path) && Path.GetExtension(path).Equals(".aegiexports", StringComparison.OrdinalIgnoreCase)
+            && styles.IsEmpty && effects.IsEmpty)
+        {
+            VideoExportPresetStore.SaveAsync(new() { Presets = presets }, path).GetAwaiter().GetResult();
+            return "{}"u8.ToArray();
+        }
         if (!Path.IsPathFullyQualified(path) || !string.Equals(Path.GetExtension(path), ".aegilibrary", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException("资源库包必须以 .aegilibrary 保存。");
         }
 
-        transfer.ExportPackageAsync(styles, effects, path, includeFonts: !styles.IsEmpty && request.OptionalBool("includeFonts") != false)
+        transfer.ExportPackageAsync(styles, effects, path, includeFonts: !styles.IsEmpty && request.OptionalBool("includeFonts") != false,
+                exportPresets: presets)
             .GetAwaiter().GetResult();
         return "{}"u8.ToArray();
     }
@@ -241,6 +254,10 @@ internal sealed class MobileEffectLibrary : IDisposable
             writer.WriteString("sourceName", row.SourceName);
             writer.WriteBoolean("canImport", row.CanImport);
             writer.WriteBoolean("canReplace", row.CanReplace);
+            writer.WriteBoolean("canMergeProfile", row.CanMergeProfile);
+            writer.WriteBoolean("canImportAsNewVersion", row.CanImportAsNewVersion);
+            writer.WriteNumber("voiceSampleCount", row.VoiceSampleCount);
+            writer.WriteNumber("voiceModelCount", row.VoiceModelCount);
             writer.WriteBoolean("includesFonts", row.IncludesFonts);
             writer.WriteString("decision", row.Status == EffectLibraryImportStatus.NEW && !row.ConflictGroupId.HasValue ? "import" : "skip");
             writer.WriteString("conflictReason", row.ConflictReason.ToString().ToLowerInvariant());

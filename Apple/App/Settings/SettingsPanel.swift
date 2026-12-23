@@ -19,8 +19,9 @@ struct SettingsPanel: View {
                     .accessibilityIdentifier("settings.appearance")
                 NavigationLink("事件后续处理器", destination: TimingSettingsPanel())
                 NavigationLink("音频分析", destination: audioAnalysis)
+                NavigationLink("语音分析", destination: SpeechSettingsView(settings: settings))
+                    .accessibilityIdentifier("settings.speechAnalysis")
                 NavigationLink("预览", destination: preview)
-                NavigationLink("压制预设", destination: VideoPresetSettingsPanel())
                 Section("导入和导出") {
                     Button("导入设置", systemImage: "square.and.arrow.down") { importing = true }
                     Button("导出设置", systemImage: "square.and.arrow.up") { export() }
@@ -127,11 +128,6 @@ struct SettingsPanel: View {
                        display: multiplier(settings.spectrumContrast), id: "settings.spectrumContrast")
             }
             NavigationLink("分析参数") { AudioRecipeSettingsPanel() }
-            Section("Koumori") {
-                Stepper(value: $settings.koumoriSnapMilliseconds, in: 1...1000, step: 1) {
-                    LabeledContent("智能吸附最大距离", value: "\(settings.koumoriSnapMilliseconds) ms")
-                }
-            }
         }
         .navigationTitle("音频分析")
     }

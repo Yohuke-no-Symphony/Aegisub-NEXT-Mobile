@@ -72,7 +72,13 @@ internal sealed partial class WorkbenchHost
         var options = pendingOptions;
         pendingAction = null;
         pendingOptions = new();
-        if (action is "effectLibraryImport" or "effectLibraryExport")
+        if (action == "speechModel")
+        {
+            speechPicker?.TrySetResult(resultCode == Result.Ok && intent != null ? PickedDocuments(intent) : []);
+            DrainProjectOpen();
+            return;
+        }
+        if (action is "effectLibraryImport" or "effectLibraryExport" or "voiceSample")
         {
             var result = resultCode == Result.Ok ? intent : null;
             FinishEffectLibraryPicker(action, options, result is null ? [] : PickedDocuments(result));

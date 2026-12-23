@@ -147,7 +147,7 @@ internal sealed class KaraokeTimingEditor(WorkbenchUi ui, Func<JsonObject> cue, 
         {
             Tool("恢复已停用计时", "↶", () => Apply("toggleKaraoke", new() { ["isEnabled"] = true }));
         }
-        precision = Tool("精确编辑计时", "≡", Inspect, id: Resource.Id.subtitles_karaoke_precision);
+        precision = Tool("精确编辑计时", "≡", () => Inspect(precision!), id: Resource.Id.subtitles_karaoke_precision);
         Tool("多选计时组", "☑", () =>
         {
             MultiSelect = !MultiSelect;
@@ -287,7 +287,7 @@ internal sealed class KaraokeTimingEditor(WorkbenchUi ui, Func<JsonObject> cue, 
             UpdateActions();
             if (tap && !MultiSelect && word != null && before == word.Id)
             {
-                Inspect();
+                Inspect(axis?.SelectedTile(word.Id) ?? precision!);
             }
         }
         finally
@@ -425,12 +425,12 @@ internal sealed class KaraokeTimingEditor(WorkbenchUi ui, Func<JsonObject> cue, 
         }
     }
 
-    private void Inspect()
+    private void Inspect(View anchor)
     {
         if (Words.FirstOrDefault(word => word.Id == Primary) is not { } word)
         {
             return;
         }
-        new KaraokeTimingInspector(ui, CurrentCue, Words, word, Linked, Apply).Show();
+        new KaraokeTimingInspector(ui, CurrentCue, Words, word, Linked, Apply).Show(expanded ?? inline!, anchor);
     }
 }

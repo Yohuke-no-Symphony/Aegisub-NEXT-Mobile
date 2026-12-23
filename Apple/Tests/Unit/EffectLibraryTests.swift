@@ -10,6 +10,37 @@ final class EffectLibraryTests: XCTestCase {
     private let desktopFont = "Noto Sans Arabic"
     private let desktopFontSHA256 = "63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e"
 
+    func testVoiceRegistrationAndPackagePreviewDoNotTouchProject() throws {
+        try withDirectories { root, library in
+            let engine = try EngineSession()
+            let project = try engine.save()
+            let raw = try engine.request(VoiceRequest(directory: library.path, action: "create", name: "甲"))
+            let created = try JSONDecoder().decode(VoiceLibraryState.self, from: raw)
+            let role = try XCTUnwrap(created.voices.first)
+            let file = root.appending(path: "voice.f32")
+            let signal = [Float](repeating: 0.2, count: 64_000)
+            try signal.withUnsafeBytes { try Data($0).write(to: file) }
+            let added = try engine.request(VoiceRequest(directory: library.path, action: "addSample", id: role.id,
+                                                        path: file.path, source: "file", fileName: "voice.wav"))
+            let data = try JSONDecoder().decode(VoiceLibraryState.self, from: added)
+            let sample = try XCTUnwrap(data.voices.first?.samples.first)
+            XCTAssertEqual(sample.duration, 4)
+            XCTAssertFalse(sample.peaks.isEmpty)
+            let target = root.appending(path: "newLibrary", directoryHint: .isDirectory)
+            let path = root.appending(path: "portable.aegivoice")
+            _ = try engine.request(VoiceRequest(directory: library.path, action: "export", id: role.id, path: path.path,
+                                                hashes: [sample.hash]))
+            let preview = try prepare([path], in: engine, target)
+            let row = try XCTUnwrap(preview.rows.first)
+            XCTAssertEqual(row.kind, .voice)
+            XCTAssertEqual(row.voiceSampleCount, 1)
+            _ = try commit(preview, decisions: [String(row.index): .import], in: engine, target)
+            let loaded = try engine.query(VoiceRequest(kind: "voices", directory: target.path), as: VoiceLibraryState.self)
+            XCTAssertEqual(loaded.voices.first?.samples.first?.hash, sample.hash)
+            XCTAssertEqual(try engine.save(), project)
+        }
+    }
+
     func testDesktopPackageAndIndependentScriptRoundTripPreserveSavedResources() throws {
         try withDirectories { root, library in
             let engine = try EngineSession()

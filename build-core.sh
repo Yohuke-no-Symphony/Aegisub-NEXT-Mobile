@@ -13,7 +13,7 @@ Usage
   ./build-core.sh [--platform all|android|ios] [--configuration Debug|Release]
 
 By default, this prepares Debug dependencies for both Android and iOS.
-Android prepares shared build inputs, the OpenH264 encoder, and NuGet dependencies.
+Android prepares shared build inputs, the OpenH264 encoder, native speech libraries, and NuGet dependencies.
 iOS builds the Native AOT XCFramework with the shared renderer and prepares its runtime assets.
 HELP
 }
@@ -50,6 +50,8 @@ if [[ $platform != ios ]]; then
     printf '\n[Android] Preparing build dependencies\n'
     ./Shared/Distribution/prepare-android-inputs.sh --output Android/build/inputs
     python3 -B Android/Distribution/build-avc.py
+    python3 -B Shared/Distribution/Speech/build.py android-arm64
+    python3 -B Android/Distribution/speech_ort.py Android/build/inputs
     dotnet restore Android/AegiNext.Mobile.Android.csproj --disable-build-servers "-p:Configuration=$configuration"
     printf '[Android] Build dependencies are ready\n'
 fi

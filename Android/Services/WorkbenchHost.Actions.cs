@@ -14,6 +14,10 @@ internal sealed partial class WorkbenchHost
         var args = options ?? new();
         Guard(async () =>
         {
+            if (action is "welcome" or "saveProject" or "saveProjectAs" or "exportSubtitles" or "exportVideo")
+            {
+                CommitSubtitleDrafts?.Invoke();
+            }
             switch (action)
             {
                 case "newProject": SwitchProject(CreateDocument); break;
@@ -54,7 +58,7 @@ internal sealed partial class WorkbenchHost
                 case "openMedia":
                 case "relinkImage": Pick(action, args); break;
                 case "effectLibrary":
-                    OpenEffectLibrary(args);
+                    await OpenEffectLibrary(args);
                     break;
                 case "taskRelink":
                     if (authorizingVideoJob is null)
@@ -89,7 +93,6 @@ internal sealed partial class WorkbenchHost
                         BeginTimingIfNeeded();
                     }
                     break;
-                case "setVideoPresets": SetSetting("exportPresets", args["value"], args["savedIds"]?.AsArray()); break;
                 case "setVisibleTracks":
                     visible = args["ids"]?.DeepClone().AsArray();
                     UpdateProjectWorkspace(ProjectWorkspace with { DisabledPreviewTrackIds = DisabledTracks(visible) },
@@ -105,13 +108,21 @@ internal sealed partial class WorkbenchHost
                 case "exportSubtitles": await PrepareSubtitleExport(args); break;
                 case "saveSubtitleExport": PickSubtitleOutput((string?)args["format"] ?? "ass", (string?)args["text"] ?? ""); break;
                 case "exportVideo": await QueueVideo(args); break;
+                case "analyzeSpeech": await AnalyzeSpeech(args); break;
+                case "auditionIsolated": AuditionIsolatedAudio(args.Text("id")); break;
+                case "clearSpeech":
+                    StopIsolatedAudio();
+                    SpeechReview.Clear(args.Text("mode"));
+                    Refresh();
+                    break;
                 case "analyzeTiming": await AnalyzeTiming(); break;
                 case "applyTiming": ApplyTiming(args); break;
                 case "audition":
+                    StopIsolatedAudio();
                     media.Audition(((double?)args["start"] ?? PositionSeconds) + Origin, ((double?)args["end"] ?? PositionSeconds + .5) + Origin,
                         (bool?)args["loop"] == true, (bool?)args["karaoke"] == true);
                     break;
-                case "stopAudition": media.StopAudition(); break;
+                case "stopAudition": StopIsolatedAudio(); media.StopAudition(); break;
                 case "setAuditionLoop": media.SetAuditionLoop((bool?)args["enabled"] == true); break;
                 case "stepFrame":
                     await StepFrame((int?)args["frames"] ?? 1);
@@ -138,6 +149,8 @@ internal sealed partial class WorkbenchHost
                 DocumentStore.AtomicWrite(baseline, input.CopyTo);
                 var mobile = InspectSettings(baseline)["preferences"]!.AsObject();
                 mobile["TimelineSpectrumVisible"] = false;
+                mobile["Koumori"] ??= new JsonObject();
+                mobile["Koumori"]!["Enabled"] = true;
                 core.Query(EngineJson.Bytes(new JsonObject
                 {
                     ["kind"] = "writeSettings", ["path"] = baseline, ["target"] = settingsFile,
@@ -149,20 +162,33 @@ internal sealed partial class WorkbenchHost
                 File.Delete(baseline);
             }
         }
-        return DisplaySettings(InspectSettings(settingsFile));
+        var package = InspectSettings(settingsFile);
+        var local = ReadJson(MobileSettingsFile);
+        if (!local.Flag("videoPresetsMigrated"))
+        {
+            try
+            {
+                MigrateVideoPresets(package, local);
+                SaveMobileSettings(local);
+            }
+            catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException
+                or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
+            {
+                // Keep both legacy sources for retry. A malformed preset must not block the workbench.
+                main.Post(() => ShowError("压制预设", error));
+            }
+        }
+        return DisplaySettings(package);
     }
 
     private JsonObject DisplaySettings(JsonObject package)
     {
         var prefs = package["preferences"]!.DeepClone().AsObject();
-        var local = ReadJson(Path.Combine(root, "mobile-settings.json"));
+        var local = ReadJson(MobileSettingsFile);
         if (local["customAccent"]?.GetValue<bool>() != true)
         {
             prefs.Remove("AccentColor");
         }
-        prefs["exportPresets"] = local["exportPresets"]?.DeepClone() ?? PortableVideoPresets.Read(package["exportPresets"]!.AsObject());
-        prefs["savedVideoPresetIds"] = local["savedVideoPresetIds"]?.DeepClone() ?? new JsonArray(
-            (local["exportPresets"] as JsonArray ?? []).OfType<JsonObject>().Select(row => row["id"]?.DeepClone()).ToArray());
         prefs["importedVersion"] = local.Flag("imported") ? package["version"]?.DeepClone() : null;
         if (workspacePreferencesStore != null)
         {
@@ -173,26 +199,14 @@ internal sealed partial class WorkbenchHost
 
     private JsonObject InspectSettings(string path) => EngineJson.Object(core.Query(EngineJson.Bytes(new JsonObject { ["kind"] = "inspectSettings", ["path"] = path })));
 
-    private void SetSetting(string key, JsonNode? value, JsonArray? savedPresetIds = null)
+    private void SetSetting(string key, JsonNode? value)
     {
         var package = InspectSettings(settingsFile);
         var updated = package["preferences"]!.AsObject();
-        var localPath = Path.Combine(root, "mobile-settings.json");
-        var local = ReadJson(localPath);
-        JsonObject? exports = null;
+        var local = ReadJson(MobileSettingsFile);
         if (key == "AccentColor")
         {
             local["customAccent"] = true;
-        }
-        if (key == "exportPresets")
-        {
-            var rows = value!.AsArray();
-            exports = PortableVideoPresets.Merge(package["exportPresets"]!.AsObject(), preferences["exportPresets"]!.AsArray(), rows);
-            local["exportPresets"] = rows.DeepClone();
-            if (savedPresetIds is not null)
-            {
-                local["savedVideoPresetIds"] = savedPresetIds.DeepClone();
-            }
         }
         if (key == "Koumori.SnapEnabled" && (bool?)value == true)
         {
@@ -206,18 +220,11 @@ internal sealed partial class WorkbenchHost
             parent[component] ??= new JsonObject();
             parent = parent[component]!.AsObject();
         }
-        if (key != "exportPresets")
-        {
-            parent[path[^1]] = value?.DeepClone();
-        }
+        parent[path[^1]] = value?.DeepClone();
         var temporary = settingsFile + ".new";
         try
         {
             var request = new JsonObject { ["kind"] = "writeSettings", ["path"] = settingsFile, ["target"] = temporary, ["preferences"] = updated.DeepClone() };
-            if (exports is not null)
-            {
-                request["exportPresets"] = exports;
-            }
             core.Query(EngineJson.Bytes(request));
             File.Move(temporary, settingsFile, true);
         }
@@ -225,7 +232,7 @@ internal sealed partial class WorkbenchHost
         {
             File.Delete(temporary);
         }
-        DocumentStore.AtomicWrite(localPath, stream => stream.Write(EngineJson.Bytes(local)));
+        SaveMobileSettings(local);
         preferences = DisplaySettings(InspectSettings(settingsFile));
         media.SetVolume((double?)preferences["Volume"] ?? 1);
         if (key == "AudioAnalysis.Recipe")
@@ -273,12 +280,13 @@ internal sealed partial class WorkbenchHost
             return;
         }
         var package = InspectSettings(file);
+        var local = ReadJson(MobileSettingsFile);
+        local["customAccent"] = true;
+        local["imported"] = true;
+        MigrateVideoPresets(package, local);
         using var input = File.OpenRead(file);
         DocumentStore.AtomicWrite(settingsFile, input.CopyTo);
-        DocumentStore.AtomicWrite(Path.Combine(root, "mobile-settings.json"), stream => stream.Write(EngineJson.Bytes(new JsonObject
-        {
-            ["customAccent"] = true, ["imported"] = true
-        })));
+        SaveMobileSettings(local);
         preferences = DisplaySettings(package);
         media.SetVolume((double?)preferences["Volume"] ?? 1);
         BeginAudioAnalysis();

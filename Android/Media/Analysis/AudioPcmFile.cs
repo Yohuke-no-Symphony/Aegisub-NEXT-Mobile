@@ -65,7 +65,8 @@ internal static class AudioPcmFile
         return sum;
     }
 
-    internal static void WriteTimingInput(string source, string target, long samples, Action<double> progress, CancellationToken token)
+    internal static void WriteTimingInput(string source, string target, long samples, Action<double> progress, CancellationToken token,
+        long firstSample = 0)
     {
         using var input = File.OpenRead(source);
         using var output = File.Create(target);
@@ -79,7 +80,7 @@ internal static class AudioPcmFile
         {
             token.ThrowIfCancellationRequested();
             var count = (int)Math.Min(BLOCK, samples - start);
-            Read(input, start * DECIMATION - FILTER_HALF, raw.AsSpan(0, (count - 1) * DECIMATION + filter.Length));
+            Read(input, checked((start + firstSample) * DECIMATION - FILTER_HALF), raw.AsSpan(0, (count - 1) * DECIMATION + filter.Length));
             for (var index = 0; index < count; index++)
             {
                 pcm[index] = FilterSample(raw, index * DECIMATION, filter);

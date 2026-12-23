@@ -15,9 +15,10 @@ internal static class MobileSettingsPackage
     private const string STYLES = "subtitle-styles.aegistyles";
     private const string SCRIPTS = "effect-scripts.json";
     private const int PORTABLE_WORKSPACE_VERSION = 5;
+    private const int LOCAL_PRESETS_VERSION = 6;
     private const int MIB = 1024 * 1024;
     private const int MAXIMUM_BYTES = 128 * MIB;
-    private static readonly string[] sharedFiles = [MANIFEST, PREFERENCES, EXPORTS, LAYOUTS];
+    private static readonly string[] sharedFiles = [MANIFEST, PREFERENCES, LAYOUTS];
     private static readonly Dictionary<string, int> budgets = new(StringComparer.Ordinal)
     {
         [MANIFEST] = 1024, [PREFERENCES] = 64 * 1024, [EXPORTS] = 4 * MIB, [LAYOUTS] = 4 * MIB,
@@ -40,7 +41,18 @@ internal static class MobileSettingsPackage
             writer.WriteStartObject();
             writer.WriteNumber("version", version);
             WriteJson(writer, "preferences", archive.GetEntry(PREFERENCES)!);
-            WriteJson(writer, "exportPresets", archive.GetEntry(EXPORTS)!);
+            if (archive.GetEntry(EXPORTS) is { } presets)
+            {
+                WriteJson(writer, "exportPresets", presets);
+            }
+            else
+            {
+                writer.WriteStartObject("exportPresets");
+                writer.WriteNumber("version", 3);
+                writer.WriteStartArray("presets");
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
             if (archive.GetEntry(TAGS) is { } tags)
             {
                 WriteJson(writer, "colorTags", tags);
@@ -70,7 +82,7 @@ internal static class MobileSettingsPackage
                 using var output = new ZipArchive(stream, ZipArchiveMode.Create);
                 foreach (var entry in archive.Entries)
                 {
-                    if (portableWorkspace && entry.FullName is STYLES or SCRIPTS)
+                    if (portableWorkspace && entry.FullName is STYLES or SCRIPTS or EXPORTS)
                     {
                         continue;
                     }
@@ -120,7 +132,7 @@ internal static class MobileSettingsPackage
         writer.WriteStartObject();
         if (entry.FullName == MANIFEST)
         {
-            writer.WriteNumber("version", PORTABLE_WORKSPACE_VERSION);
+            writer.WriteNumber("version", LOCAL_PRESETS_VERSION);
         }
         else
         {
@@ -142,7 +154,7 @@ internal static class MobileSettingsPackage
                         writer.WriteStartObject(property.Name);
                         foreach (var koumori in property.Value.EnumerateObject())
                         {
-                            if (koumori.Name != "SnapEnabled")
+                            if (koumori.Name is "Enabled" or "MaximumSnapMilliseconds")
                             {
                                 koumori.WriteTo(writer);
                             }
@@ -196,11 +208,15 @@ internal static class MobileSettingsPackage
         using var manifest = ReadJson(archive.GetEntry(MANIFEST)!);
         var fields = manifest.RootElement.EnumerateObject().ToArray();
         if (fields.Length != 1 || fields[0].Name != "version" || !fields[0].Value.TryGetInt32(out var version) ||
-            version is < 1 or > PORTABLE_WORKSPACE_VERSION)
+            version is < 1 or > LOCAL_PRESETS_VERSION)
         {
             throw new InvalidDataException("用户设置包版本不受支持或清单无效。");
         }
         var expected = new HashSet<string>(sharedFiles, StringComparer.Ordinal);
+        if (version < LOCAL_PRESETS_VERSION)
+        {
+            expected.Add(EXPORTS);
+        }
         if (version < 3)
         {
             expected.Add(STYLES);
@@ -210,7 +226,7 @@ internal static class MobileSettingsPackage
         {
             expected.Add(TAGS);
         }
-        if (version == 4 || version == PORTABLE_WORKSPACE_VERSION && names.Contains(MCP))
+        if (version == 4 || version >= PORTABLE_WORKSPACE_VERSION && names.Contains(MCP))
         {
             expected.Add(MCP);
         }
@@ -221,11 +237,14 @@ internal static class MobileSettingsPackage
 
         using var preferences = ReadJson(archive.GetEntry(PREFERENCES)!);
         ValidatePreferences(preferences.RootElement);
-        using var exports = ReadJson(archive.GetEntry(EXPORTS)!);
-        ValidateExports(exports.RootElement);
+        if (archive.GetEntry(EXPORTS) is { } exportEntry)
+        {
+            using var exports = ReadJson(exportEntry);
+            ValidateExports(exports.RootElement);
+        }
         using var layouts = ReadJson(archive.GetEntry(LAYOUTS)!);
-        ValidateVersion(layouts.RootElement, "Version", 1, 8);
-        if (version == PORTABLE_WORKSPACE_VERSION &&
+        ValidateVersion(layouts.RootElement, "Version", 1, 11);
+        if (version >= PORTABLE_WORKSPACE_VERSION &&
             (layouts.RootElement.EnumerateObject().Count() != 2 ||
                 !layouts.RootElement.TryGetProperty("Presets", out var presets) || presets.ValueKind != JsonValueKind.Array))
         {

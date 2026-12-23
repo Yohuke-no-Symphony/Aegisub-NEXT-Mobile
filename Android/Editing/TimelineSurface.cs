@@ -65,7 +65,7 @@ internal sealed partial class TimelineSurface : View
     private WorkbenchUi Ui => screen.Ui;
     private IWorkbenchHost Host => screen.Host;
     private float Header => Math.Min(Ui.Unit(112), Math.Max(Ui.Unit(60), Width * .16f));
-    private float Ruler => Ui.Unit(27);
+    private float Ruler => Ui.Unit(27) + SpeechHeight;
     private float ClipHeight => Ui.Unit(34);
     private float MarkerHeight => Ui.Unit(21);
     private float WaveHeight => IsAudioTrackVisible(AudioTrackKind.WAVEFORM) ? Ui.Unit(AudioTrackHeight(AudioTrackKind.WAVEFORM)) : 0;
@@ -114,6 +114,7 @@ internal sealed partial class TimelineSurface : View
         }
         var state = Host.State;
         tracks = state.Rows("sceneTracks").ToArray();
+        RefreshSpeech();
         subtitleTitles.Clear();
         var emptySubtitle = Ui.L("空字幕");
         foreach (var cue in state.Rows("tracks").SelectMany(track => track.Rows("cues")))
@@ -410,6 +411,7 @@ internal sealed partial class TimelineSurface : View
                 Rect(canvas, x, Ruler - Ui.Unit(4), x + 1, Ruler, Ui.Line);
             }
         }
+        DrawSpeech(canvas);
         Rect(canvas, Header, Ruler - 1, Width, Ruler, Ui.Line);
         var committedSelection = tracks.SelectMany(track => track.Rows("clips"))
             .FirstOrDefault(clip => clip.Text("id") == screen.SelectedLayer);
@@ -854,13 +856,13 @@ internal sealed partial class TimelineSurface : View
                     {
                         if (Hit(downX, downY) is { } clip)
                         {
-                            screen.ClipMenu(clip);
+                            Ui.Menu(this, screen.ClipMenu(clip), (downX, downY));
                         }
                         else if (TrackAt(downY) is { } track)
                         {
                             var start = downX >= Header && TrackAt(downY, clipsOnly: true) != null
                                 ? EditingTimestamp.FromSeconds(ProjectTime(downX)) : (EditingTimestamp?)null;
-                            screen.TrackMenu(track, start);
+                            Ui.Menu(this, screen.TrackMenu(track, start), (downX, downY));
                         }
                     });
                 }, ViewConfiguration.LongPressTimeout);
@@ -1257,6 +1259,10 @@ internal sealed partial class TimelineSurface : View
     {
         if (!moved)
         {
+            if (TryReviewSpeech(x, y))
+            {
+                return;
+            }
             if (x < Header)
             {
                 if (TrackAt(y) is { } track)

@@ -99,11 +99,12 @@ extension WorkbenchSession {
         let selected = snapshot.tracks.flatMap(\.cues).filter { ids.contains($0.layerId) }
         let drafts = Dictionary(uniqueKeysWithValues: selected.compactMap { cue -> (String, String)? in
             let draft = draftText(for: cue)
-            return draft.utf16.elementsEqual(cue.text.utf16) ? nil : (cue.id, draft)
+            return richDrafts[cue.id] == nil && draft.utf16.elementsEqual(cue.text.utf16) ? nil : (cue.id, draft)
         })
         var command = EngineCommand(kind: "copyClips", id: primary, trackId: referenceTrackID, ids: ids.sorted())
         if !drafts.isEmpty {
             command.drafts = drafts
+            command.richDrafts = richDrafts.filter { drafts[$0.key] != nil }
         }
         do {
             let core = try engine()
@@ -123,7 +124,7 @@ extension WorkbenchSession {
         guard !ids.isEmpty, let snapshot else { return false }
         let selectedCues = snapshot.tracks.flatMap(\.cues).filter { ids.contains($0.layerId) }
         guard perform(EngineCommand(kind: "removeClips", ids: ids.sorted())) else { return false }
-        for cue in selectedCues where !draftText(for: cue).utf16.elementsEqual(cue.text.utf16) {
+        for cue in selectedCues where richDrafts[cue.id] != nil || !draftText(for: cue).utf16.elementsEqual(cue.text.utf16) {
             setDraftText(cue.text, for: cue)
         }
         if !clipTrackState.selectedLayerIDs.isDisjoint(with: ids) {
@@ -190,7 +191,7 @@ extension WorkbenchSession {
             return
         }
         let removedDrafts = (snapshot?.tracks.first(where: { $0.id == target.id })?.cues ?? []).filter {
-            !draftText(for: $0).utf16.elementsEqual($0.text.utf16)
+            richDrafts[$0.id] != nil || !draftText(for: $0).utf16.elementsEqual($0.text.utf16)
         }
         if perform(EngineCommand(kind: "removeTrack", trackId: target.id)) {
             for cue in removedDrafts { setDraftText(cue.text, for: cue) }

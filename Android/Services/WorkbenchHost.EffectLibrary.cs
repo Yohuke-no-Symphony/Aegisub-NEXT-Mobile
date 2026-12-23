@@ -10,7 +10,7 @@ internal sealed partial class WorkbenchHost
 
     private string LibraryTransferCache => Path.Combine(activity.CacheDir!.AbsolutePath, "effect-library");
 
-    private EffectLibraryPanel OpenEffectLibrary(JsonObject options)
+    private async Task<EffectLibraryPanel> OpenEffectLibrary(JsonObject options)
     {
         if (effectLibrary is not { } panel)
         {
@@ -25,7 +25,7 @@ internal sealed partial class WorkbenchHost
                 }
             };
         }
-        panel.Show(options);
+        await panel.Show(options);
         return panel;
     }
 
@@ -42,7 +42,7 @@ internal sealed partial class WorkbenchHost
         else
         {
             Pick("effectLibraryExport", new() { ["path"] = exportPath }, create: Path.GetFileName(exportPath),
-                mimeType: "application/vnd.aeginext.library", persist: false);
+                mimeType: Path.GetExtension(exportPath) == ".aegilibrary" ? "application/vnd.aeginext.library" : "application/octet-stream", persist: false);
         }
     }
 
@@ -52,12 +52,21 @@ internal sealed partial class WorkbenchHost
         {
             try
             {
+                if (action == "voiceSample")
+                {
+                    if (uris.FirstOrDefault() is { } file)
+                    {
+                        var target = effectLibrary ?? await OpenEffectLibrary(new() { ["page"] = "voices" });
+                        await target.AddVoiceFile(file, options.Text("role"));
+                    }
+                    return;
+                }
                 if (action == "effectLibraryImport")
                 {
                     var panel = effectLibrary;
                     if (panel is null && uris.Count > 0)
                     {
-                        panel = OpenEffectLibrary(new() { ["page"] = "transfer" });
+                        panel = await OpenEffectLibrary(new() { ["page"] = "transfer" });
                     }
                     if (panel is not null)
                     {
@@ -76,17 +85,17 @@ internal sealed partial class WorkbenchHost
                 var directory = Path.GetDirectoryName(path);
                 if (directory is not null && Path.GetDirectoryName(directory) == LibraryTransferCache &&
                     Guid.TryParseExact(Path.GetFileName(directory), "N", out _) &&
-                    Path.GetFileName(path) == EffectLibraryPanel.EXPORT_NAME && File.Exists(path))
+                    (Path.GetFileName(path) is EffectLibraryPanel.EXPORT_NAME or "AegiNext.aegivoice" or "AegiNext.aegiexports") && File.Exists(path))
                 {
                     try
                     {
                         if (uris.FirstOrDefault() is { } destination)
                         {
-                            await Task.Run(() => documents.Write(destination, output =>
+                            await Task.Run(() =>
                             {
                                 using var input = File.OpenRead(path);
-                                input.CopyTo(output);
-                            }));
+                                documents.Write(destination, input.CopyTo);
+                            });
                         }
                     }
                     finally
@@ -106,7 +115,7 @@ internal sealed partial class WorkbenchHost
     {
         if (!disposed)
         {
-            state = Query(new() { ["kind"] = "state" });
+            state.RefreshLibraryPresets(Query(new() { ["kind"] = "state" }));
             Refresh();
         }
     }

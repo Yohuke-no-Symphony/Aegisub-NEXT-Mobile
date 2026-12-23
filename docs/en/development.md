@@ -20,7 +20,7 @@ dotnet workload install android
 dotnet build Android/AegiNext.Mobile.Android.csproj
 ```
 
-The root `./build-core.sh` prepares Debug dependencies for both platforms by default. Use `--platform android` or `--platform ios` to prepare just one, or `--configuration Release` to prepare a Release build. The Android step prepares shared build inputs, the OpenH264 encoder, and NuGet dependencies. The iOS step produces an XCFramework for devices and simulators. Once it finishes, open `Apple/AegiNextMobile.xcodeproj` in Xcode.
+The root `./build-core.sh` prepares Debug dependencies for both platforms by default. Use `--platform android` or `--platform ios` to prepare just one, or `--configuration Release` to prepare a Release build. The Android step prepares shared build inputs, the OpenH264 encoder, native speech libraries, and NuGet dependencies. The iOS step produces an XCFramework for devices and simulators. Once it finishes, open `Apple/AegiNextMobile.xcodeproj` in Xcode.
 
 Apple test results are written to `Apple/build/TestResults/`. Release builds export the Git-pinned desktop core to an isolated directory. To develop against a local desktop checkout, run `./Apple/Distribution/build-core.sh --core-source PATH`.
 
@@ -39,9 +39,26 @@ dotnet build Android/AegiNext.Mobile.Android.csproj -p:AegiNextSourceRoot="$mobi
 
 Both platforms bundle the Koumori `2026.10.25.14` model and its license. The build scripts read eight files from `Models/koumori` in the submodule or from `aegi-next-koumori/artifacts/model` in the adjacent training repository. Set `AEGINEXT_KOUMORI_MODEL_DIR` to use another directory. The scripts verify the files' SHA-256 checksums against a pinned manifest.
 
+Install Python 3.12 or newer, CMake and Ninja. On the first build, `Shared/Distribution/Speech/build.py` verifies the SHA-256 hashes of the whisper.cpp 1.9.6 source and sherpa-onnx 2.0.4 native packages and caches them in `Shared/build/Speech`. Android packages a single ONNX Runtime library. Both iOS slices link the bridge statically. `Shared/Distribution/core-source.sh` includes `AegiNext.Inference` and `AegiNext.Speech` in pinned builds and local source overrides. Patches apply only to the build copy. Other machines need the pinned desktop Git object before they can build an unpublished revision.
+
+The Android sherpa-onnx 2.0.4 prebuilt library requires ONNX Runtime 1.28.2 symbol versions. `Android/Distribution/speech_ort.py` checks both input digests and binds the two imported C API symbols in the packaged copy to the app’s ONNX Runtime 1.31.0. Recheck the C API, symbols and digests on upgrades. Run `python3 -B Android/Tests/test_speech_ort.py`. Set `AEGINEXT_SPEECH_FIXTURES` as described below and run `python3 -B Android/Tests/test_speech_models.py` to test libraries extracted from the signed Debug APK on a disposable ARM64 emulator.
+
 ## Cross-Platform Acceptance
 
 Ship user-facing features, interactions, designs, and layout changes for both platforms in the same merge request. Maintainers review the tests, paired screenshots, and affected manual scenarios for both platforms at the current commit. Run `python3 Shared/Tests/run-parity.py --check` to validate the scenario manifest. See [Cross-platform acceptance](../../Shared/Tests/Parity/README.md) for device configurations and acceptance commands.
+
+### Offline speech model tests on iOS
+
+Set `AEGINEXT_SPEECH_FIXTURES` in the Xcode Test action or in `EnvironmentVariables` of a temporary `.xctestrun` file. Use an absolute directory path that the test process can read. Put read-only copies of the following files in that directory and run `AegiNextMobileTests/MobileSpeechModelTests`. Both tests skip when the variable is unset.
+
+| Fixture | File names |
+|---|---|
+| whisper.cpp sample audio | `jfk.wav` from `Shared/build/Speech/whisper/samples/` |
+| Whisper Large v3 Q5 | `ggml-large-v3-q5_0.bin` |
+| pyannote 3.0 and CAM++ | `model.onnx`, `embedding.onnx` |
+| VoxLock v2 floating-point weights | `voxlock_enroll.onnx`, `voxlock_chunk.onnx` |
+
+The tests import and select local models in temporary storage. They use an isolated library to check transcription, text insertion into selected intervals, voice training, speaker recognition, target extraction, subtitle generation, undo, and reopening. They never download models. Enrollment and recognition use the same recording to check the workflow. Evaluate recognition on independent recordings and hardware acceleration on physical devices separately.
 
 ## Release and Signing
 
@@ -83,13 +100,19 @@ Open a `.aeginext` file from **Project**, then use Files to select or relink med
 
 Use **Export** at the top of the workbench to write ASS, SRT, LRC, or Enhanced LRC files from all or selected tracks. Enhanced LRC retains word-level timing. If conversion loses information or the linked media's playback zero point is unknown, the export panel shows diagnostics and waits for confirmation before opening the save picker. Video export can burn subtitles into SDR H.264/AAC MP4 files. Open **Project → Task Center** to track audio analysis and video exports, cancel jobs, and save completed videos. iOS can grant background time for a user-initiated export. The default build uses the Skia/HarfBuzz renderer shared with the desktop app for both preview and video export. Use `--system-renderer` to build the Core Text compatibility path for development.
 
-**Project → Settings** includes shortcuts, appearance and language, colors, post-processing, audio analysis, preview, and export presets. You can import desktop `.aegisettings` files from versions 1–4. The app applies supported fields on mobile and preserves the desktop data so you can export the settings again and import them on desktop.
+**Project → Settings** includes shortcuts, appearance and language, colors, post-processing, audio analysis, speech analysis and preview. Import desktop `.aegisettings` versions 1–6. Version 6 exports omit video presets, device choices and local model paths. Manage presets in **Resource Library → Export Presets**. The export panel uses the same library. Migration merges existing mobile and legacy settings presets while preserving library entries. Mobile height and quality overrides stay on the device.
 
-Open **Resource Library** from the welcome screen or workbench to manage personal styles and effect scripts. In **Import & Export**, select any combination of `.aegilibrary`, `.aegistyles`, `.ass`, `.aegieffect`, and `.aegifx` files, then review conflicts before confirming. Select the saved items you want to share to export a `.aegilibrary` file. You can include fonts when every selected style's complete font family is in the app library. The script editor supports syntax highlighting and completion. Change the sample text, duration, style, or parameters to preview the current draft.
+Open **Resource Library** from the welcome screen or workbench to manage personal styles, effect scripts, character voices and export presets. In **Import & Export**, select any combination of `.aegilibrary`, `.aegistyles`, `.ass`, `.aegivoice`, `.aegiexports`, `.aegieffect`, and `.aegifx` files, then review conflicts before confirming. Select the saved items you want to share to export a `.aegilibrary` file. You can include fonts when every selected style's complete font family is in the app library. The script editor supports syntax highlighting and completion. Change the sample text, duration, style, or parameters to preview the current draft.
 
 ### Continuing a Project
 
-Open **Subtitles → Subtitle tools → Automatic Timing** to analyze the current audio track, audition and adjust suggestions, and apply the timings you want. Overlapping suggestions go on separate tracks and the subtitle text is left blank for editing. **Timeline → Koumori Smart Snapping** matches subtitle start and end times independently as you drag. Set the maximum snap distance in **Settings → Audio Analysis**. Analysis runs on the device and can be cancelled from the Task Center.
+Open **Speech Analysis** from **More** or the subtitle toolbar on a phone, or use the dockable panel on a tablet. Automatic timing, speaker analysis and standalone transcription share local 16 kHz mono audio. Review candidates and use **Transcribe Selected** to fill text without changing their timing. Applying the selection creates new tracks in one undoable edit. Overlaps go on separate tracks. Run analysis again after switching the project or audio track. Task Center shows device details and cancellation controls. Set the Koumori smart snap distance in **Settings → Speech Analysis**. It defaults to 250 ms and accepts 1–1000 ms.
+
+In **Manage Models**, explicitly download a model or import local files. Choose a Whisper GGML file or model directory. Speaker models must match the catalog. Select both VoxLock weights together. Each engine remembers its device. Only automatic mode permits fallback. Manually selected backends report failures and retain the selection. Koumori supports Core ML or QNN where available. NNAPI cannot guarantee a GPU or NPU. Whisper on iOS supports Metal and compatible Core ML packages. Android Whisper and speaker analysis on both platforms currently use the CPU. Record hardware, requested device, actual backend and errors when validating acceleration on physical devices.
+
+Use the voice library to register samples, train and apply voiceprint versions, and select a character for targeted extraction. Choose samples or models explicitly when sharing. Project v22 stores independent speaker snapshots. The shared core migrates older projects. Rich text edits use UTF-16 ranges. Formatting at the caret applies to new input after the input method commits its marked text.
+
+Run `dotnet test Shared/Tests/Engine.Tests` for shared regression tests. Android test projects are in `Android/Tests/AudioAnalysis`, `Speech`, `WorkbenchMenu` and `VideoPresets`. See the [paired test guide](../../Shared/Tests/Parity/README.md) for capture commands and scenarios.
 
 **Project → Merge Projects** can merge several projects at once if they share the same canvas dimensions and reference white level. You can undo the entire merge in one step. Use **Project Assets** to manage images, folders, and image clips on the timeline. Imported images are copied into the project by default, and you can also link external files. If access expires, select the original image again. On iPhone, open **Project Assets** from **More**.
 

@@ -40,6 +40,7 @@ internal sealed partial class EffectLibraryPanel
         form.CloseButton.Id = Resource.Id.library_close;
         form.Closed += OnClosed;
         tabs = ui.Stack(true);
+        tabs.BaselineAligned = false;
         tabs.SetPadding(ui.Unit(2), ui.Unit(2), ui.Unit(2), ui.Unit(2));
         tabs.Background = ui.Background(WorkbenchDesign.Color("segmentedControl", ui.Dark), Radius);
         form.Rows.AddView(tabs, -1, -2);
@@ -52,13 +53,13 @@ internal sealed partial class EffectLibraryPanel
     private int Spacing => ui.Unit(WorkbenchDesign.Metric("librarySpacing"));
     private static float Radius => WorkbenchDesign.Metric("libraryRadius");
 
-    internal async void Show(JsonObject options)
+    internal async Task Show(JsonObject options)
     {
         if (disposed || busy)
         {
             return;
         }
-        if (options.Text("page") is "styles" or "effects" or "transfer")
+        if (options.Text("page") is "styles" or "effects" or "voices" or "videoPresets" or "transfer")
         {
             page = options.Text("page");
         }
@@ -72,6 +73,10 @@ internal sealed partial class EffectLibraryPanel
         try
         {
             library = await QueryAsync("effectLibrary");
+            if (page == "voices")
+            {
+                voices = await QueryAsync("voices", VoiceOptions());
+            }
         }
         catch (Exception error)
         {
@@ -120,6 +125,8 @@ internal sealed partial class EffectLibraryPanel
         tabs.RemoveAllViews();
         AddTab("styles", "样式", Resource.Id.library_styles);
         AddTab("effects", "特效脚本", Resource.Id.library_effects);
+        AddTab("voices", "角色声库", Resource.Id.library_voices);
+        AddTab("videoPresets", "压制预设", Resource.Id.library_videoPresets);
         AddTab("transfer", "导入与导出", Resource.Id.library_transfer);
         body.RemoveAllViews();
         if (notice is { Length: > 0 })
@@ -134,6 +141,12 @@ internal sealed partial class EffectLibraryPanel
             case "effects":
                 AddScripts();
                 break;
+            case "voices":
+                AddVoices();
+                break;
+            case "videoPresets":
+                AddVideoPresets();
+                break;
             case "transfer":
                 AddTransfer();
                 break;
@@ -145,20 +158,27 @@ internal sealed partial class EffectLibraryPanel
         var selected = page == key;
         var button = ui.Button(title, () =>
         {
+            StopVoice();
             page = key;
+            if (key == "voices")
+            {
+                _ = VoiceOperation();
+            }
             Render();
         }, selected);
         button.Id = id;
         button.Selected = selected;
         button.Enabled = !busy;
-        button.TextSize = 15;
-        button.SetMinimumHeight(ui.Unit(34));
+        button.SetMaxLines(2);
+        button.SetPadding(ui.Unit(3), ui.Unit(3), ui.Unit(3), ui.Unit(3));
+        button.SetAutoSizeTextTypeUniformWithConfiguration(12, 15, 1, (int)Android.Util.ComplexUnitType.Sp);
+        button.SetMinimumHeight(ui.Unit(WorkbenchDesign.Metric("libraryTabHeight")));
         button.SetTextColor(form.Foreground);
         if (selected)
         {
             button.Background = ui.Background(WorkbenchDesign.Color("segmentedSelection", ui.Dark), Radius);
         }
-        tabs.AddView(button, new LinearLayout.LayoutParams(0, -2, 1) { LeftMargin = tabs.ChildCount == 0 ? 0 : ui.Unit(2) });
+        tabs.AddView(button, new LinearLayout.LayoutParams(0, -1, 1) { LeftMargin = tabs.ChildCount == 0 ? 0 : ui.Unit(2) });
     }
 
     private void AddStyles()
@@ -263,6 +283,9 @@ internal sealed partial class EffectLibraryPanel
     {
         var button = ui.Button(label, action);
         button.Id = id;
+        button.SetMinimumWidth(ui.Unit(WorkbenchDesign.Metric(id == Resource.Id.library_new_videoPreset
+            ? "libraryPresetActionWidth" : "libraryActionWidth")));
+        button.TextSize = 15;
         button.Enabled = !busy;
         button.SetTextColor(ui.Accent);
         button.Background = ui.Background(ui.Panel, Radius);
@@ -351,8 +374,13 @@ internal sealed partial class EffectLibraryPanel
         }
         disposed = true;
         lifetime.Cancel();
+        StopVoice();
         DeleteStage(importStage);
-        DeleteStage(Path.GetDirectoryName(exportPath));
+        // A recreated activity receives the picker result and its staging path.
+        if (!ui.Activity.IsChangingConfigurations)
+        {
+            DeleteStage(Path.GetDirectoryName(exportPath));
+        }
         _ = Task.Run(() =>
         {
             session.Dispose();

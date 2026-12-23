@@ -157,6 +157,11 @@ internal sealed partial class WorkbenchHost
             ["resource"] = source.Id, ["state"] = "running", ["progress"] = 0d, ["retryable"] = true,
             ["started"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         };
+        if (kind != "audio")
+        {
+            SpeechReview.Bind(state);
+            job["speechRevision"] = SpeechReview.Revision;
+        }
         analysisTasks.Insert(0, job);
         return job;
     }

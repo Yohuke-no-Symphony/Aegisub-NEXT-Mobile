@@ -60,6 +60,7 @@ struct ExportPanel: View {
         .accessibilityIdentifier("export.sheet")
         .tint(WorkbenchTheme.accent)
         .onAppear {
+            do { try settings.refreshVideoPresets() } catch { errorMessage = error.localizedDescription }
             mode = initialMode
             burnedTracks = session.defaultExportTrackIDs
         }
@@ -128,6 +129,8 @@ struct ExportPanel: View {
                         Text("自定义").tag(UUID?.none)
                         ForEach(settings.videoPresets) { Text($0.name).tag(Optional($0.id)) }
                     }
+                    .accessibilityIdentifier("export.videoPreset")
+                    .accessibilityValue(settings.videoPresets.first { $0.id == videoPreset }?.name ?? String(localized: "自定义"))
                 }
                 BurnInSettingsFields(draft: Binding(get: { videoDraft }, set: {
                     videoDraft = $0

@@ -26,6 +26,14 @@ internal static class WorkbenchData
         return (node?[key] as JsonArray)?.OfType<JsonObject>() ?? [];
     }
 
+    internal static void RefreshLibraryPresets(this JsonObject state, JsonObject snapshot)
+    {
+        // Only these fields in EngineSnapshot.State come from the personal library.
+        // Replacing the project object here would invalidate ongoing speech reviews.
+        state["stylePresets"] = snapshot["stylePresets"]?.DeepClone();
+        state["effectPresets"] = snapshot["effectPresets"]?.DeepClone();
+    }
+
     internal static JsonNode? At(this JsonObject node, string path)
     {
         JsonNode? value = node;

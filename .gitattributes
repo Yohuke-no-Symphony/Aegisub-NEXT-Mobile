@@ -1,2 +1,4 @@
 *.mp4 filter=lfs diff=lfs merge=lfs -text
 *.png filter=lfs diff=lfs merge=lfs -text
+# Preserve CRLF context when patching desktop sources with Windows line endings.
+Shared/Distribution/AegiNext.Koumori.Aot.patch -text whitespace=cr-at-eol

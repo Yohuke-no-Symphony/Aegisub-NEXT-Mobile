@@ -24,6 +24,8 @@ struct TimelineViewportContent {
     var snap: Bool
     var audioSnap: Bool
     var modelBoundaries: KoumoriBoundaries?
+    var speech: SpeechTimeline?
+    var speechFocus: UUID?
     var maximumModelSnap = 0.25
     var follow: Bool
     var step: Bool

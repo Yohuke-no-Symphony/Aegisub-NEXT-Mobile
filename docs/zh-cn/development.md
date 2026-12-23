@@ -20,7 +20,7 @@ dotnet workload install android
 dotnet build Android/AegiNext.Mobile.Android.csproj
 ```
 
-根目录的 `./build-core.sh` 默认准备两端的 Debug 构建依赖。只开发一端时，可传 `--platform android` 或 `--platform ios`，使用 `--configuration Release` 可选择 Release。Android 准备共享构建输入、OpenH264 编码器和 NuGet 依赖。iOS 生成真机与模拟器的 XCFramework，完成后可打开 `Apple/AegiNextMobile.xcodeproj` 进行开发。
+根目录的 `./build-core.sh` 默认准备两端的 Debug 构建依赖。只开发一端时，可传 `--platform android` 或 `--platform ios`，使用 `--configuration Release` 可选择 Release。Android 准备共享构建输入、OpenH264 编码器、语音运行库和 NuGet 依赖。iOS 生成真机与模拟器的 XCFramework，完成后可打开 `Apple/AegiNextMobile.xcodeproj` 进行开发。
 
 Apple 测试结果位于 `Apple/build/TestResults/`。发布构建将 Git 锁定的桌面核心导出至隔离目录。开发联调可通过 `./Apple/Distribution/build-core.sh --core-source PATH` 指定桌面源码。
 
@@ -39,9 +39,26 @@ dotnet build Android/AegiNext.Mobile.Android.csproj -p:AegiNextSourceRoot="$mobi
 
 两端随包分发 Koumori `2026.10.25.14` 模型及许可。构建脚本从子模块的 `Models/koumori` 或相邻训练仓库的 `aegi-next-koumori/artifacts/model` 读取八个文件，也可通过 `AEGINEXT_KOUMORI_MODEL_DIR` 指定目录。模型按固定清单校验 SHA-256。
 
+两端还需要 Python 3.12 或更高版本、CMake 和 Ninja。`Shared/Distribution/Speech/build.py` 首次构建按 SHA-256 检查 whisper.cpp 1.9.6 源码与 sherpa-onnx 2.0.4 原生包，缓存到 `Shared/build/Speech`。Android 只打包一份 ONNX Runtime，iOS 将原生桥静态链接到设备与模拟器切片。锁定源码和本地覆盖均由 `Shared/Distribution/core-source.sh` 引入 `AegiNext.Inference` 与 `AegiNext.Speech`。移动补丁仅应用于构建副本。桌面核心提交尚未发布时，其他设备需要先取得对应的 Git 对象。
+
+Android 的 sherpa-onnx 2.0.4 预编译库依赖 ONNX Runtime 1.28.2 的符号版本。构建脚本 `Android/Distribution/speech_ort.py` 核对输入摘要，再将打包副本中两个 C 入口的 ELF 版本要求绑定到本应用的 1.31.0。升级任一库时，核对 C API、符号和输入摘要，重跑 `python3 -B Android/Tests/test_speech_ort.py` 及原生模型测试。设置下文的 `AEGINEXT_SPEECH_FIXTURES` 后运行 `python3 -B Android/Tests/test_speech_models.py`，它从签名 Debug APK 提取实际库，在临时 ARM64 模拟器上运行。
+
 ## 双端验收
 
 用户可见的功能、交互、设计或布局在同一个合并请求中完成双端更新。维护者按当前提交核对两端测试、配对截图和受影响的人工场景。运行 `python3 Shared/Tests/run-parity.py --check` 可检查场景清单，设备配置与验收命令见 [双端验收](../../Shared/Tests/Parity/README.md)。
+
+### iOS 离线语音模型测试
+
+在 Xcode 的 Test 操作环境变量或临时 `.xctestrun` 的 `EnvironmentVariables` 中，将 `AEGINEXT_SPEECH_FIXTURES` 设为测试进程可读的绝对目录。将以下文件的只读副本放在同一级，运行 `AegiNextMobileTests/MobileSpeechModelTests`。未设置该变量时两项测试都会跳过。
+
+| 夹具 | 文件名 |
+|---|---|
+| whisper.cpp 示例音频 | `jfk.wav`，可取自 `Shared/build/Speech/whisper/samples/` |
+| Whisper Large v3 Q5 | `ggml-large-v3-q5_0.bin` |
+| pyannote 3.0 和 CAM++ | `model.onnx`、`embedding.onnx` |
+| VoxLock v2 浮点权重 | `voxlock_enroll.onnx`、`voxlock_chunk.onnx` |
+
+测试在临时目录导入和选用模型，使用独立资源库核对转写、候选填词、声纹训练、角色识别、定向提取、生成、撤销和重开。测试不下载模型。声纹登记和识别使用同一段录音，结果只能验证功能链路。真机加速和不同录音之间的识别质量需要另行评估。
 
 ## 发布与签名
 
@@ -83,13 +100,19 @@ Android 会使用 NDK 从固定的 Cisco OpenH264 2.7.0 源码编译备用 H.264
 
 顶部「导出」可按全部或所选轨道生成 ASS、SRT、LRC 或增强 LRC 文件。增强 LRC 保留逐词时间。格式转换有损失或关联媒体的播放零点未知时，面板会展示诊断，确认后才打开文件保存位置。视频烧录支持 SDR H.264／AAC MP4。「工程 → 任务中心」可查看音频分析和视频压制进度、取消任务并存储已完成的影片。iOS 可为用户发起的压制提供后台继续时间。默认构建使用桌面共享的 Skia／HarfBuzz 渲染器，视频预览与烧录共用该渲染路径。开发时可用 `--system-renderer` 单独构建 Core Text 兼容路径。
 
-「工程 → 设置」提供快捷键、外观与语言、配色、后续处理、音频分析、预览和压制预设。可导入桌面版 v1–v4 的 `.aegisettings`，应用移动端支持的字段并保留桌面数据，重新导出后可回导 PC。
+「工程 → 设置」提供快捷键、外观与语言、配色、后续处理、音频分析、语音分析和预览。可导入桌面 v1–v6 的 `.aegisettings`。导出使用 v6，不带压制预设、计算设备偏好或本机模型目录。打开「资源库 → 压制预设」管理预设，导出面板读取同一份数据。首次迁移会保留已有库条目，并合并旧版设置包与移动端预设。仅供移动端使用的高度和质量偏好留在本机。
 
-从欢迎页或工作台打开「资源库」管理个人样式与特效脚本。在「导入与导出」中混选 `.aegilibrary`、`.aegistyles`、`.ass`、`.aegieffect` 或 `.aegifx`，核对预览与冲突后确认导入。勾选要分享的已保存条目即可导出 `.aegilibrary`。所选样式的完整字体族都在个人库时，可以随包导出。特效脚本支持高亮和补全，调整样例文字、时长、样式和参数可预览当前草稿。
+从欢迎页或工作台打开「资源库」管理个人样式、特效脚本、角色声库与压制预设。在「导入与导出」中混选 `.aegilibrary`、`.aegistyles`、`.ass`、`.aegivoice`、`.aegiexports`、`.aegieffect` 或 `.aegifx`，核对预览与冲突后确认导入。勾选要分享的已保存条目即可导出 `.aegilibrary`。所选样式的完整字体族都在个人库时，可以随包导出。特效脚本支持高亮和补全，调整样例文字、时长、样式和参数可预览当前草稿。
 
 ### 工程续编
 
-在「字幕 → 字幕工具 → 自动打轴」中，分析当前音轨，试听、调整并采纳候选时间。重叠候选会分配到不同轨道，正文留空供填写。「时间线 → Koumori 智能吸附」在拖动字幕时分别匹配起点和终点。「设置 → 音频分析」可调整最大吸附距离。分析在本机执行，可从任务中心取消。
+手机从「更多」或字幕工具栏进入「语音分析」，平板使用停靠面板。自动打轴、多人声和独立转写复用本地 16 kHz 单声道音频。先复核候选，按需「转写所选」填入正文并保留原起止时间。生成字幕时一次写入新轨道，重叠候选拆轨，可整体撤销。换音轨或工程后需重新分析。任务中心可取消分析并查看设备详情。「时间线 → Koumori 智能吸附」分别匹配字幕起止点，最大距离在「设置 → 语音分析」调整，默认 250 ms，范围 1–1000 ms。
+
+「管理模型」支持用户主动下载和本地导入。可选取 Whisper 的 GGML 文件或模型目录，分段和声纹模型按目录清单校验，VoxLock 需要同时选中两份配套权重。三类引擎分别记住设备。只有默认模式允许回退，手动指定失败需手动切换。Koumori 支持平台可用的 Core ML 或 QNN。NNAPI 不保证指定 GPU 或 NPU。iOS Whisper 可使用 Metal 或配套 Core ML 加速包。Android Whisper 和双端说话人运行库当前使用 CPU。真机加速验收需记录设备、请求、实际后端与错误原因。
+
+「角色声库」可登记声样、训练并选用声纹版本。可指定角色进行人声提取。分享时显式选择声样或模型。v22 工程保存说话人快照，旧工程由共享核心迁移。富文本编辑器按 UTF-16 范围提交，未选择文字时的格式仅应用于后续输入，输入法上屏后写入草稿。
+
+共享回归使用 `dotnet test Shared/Tests/Engine.Tests`。Android 的音频、语音复核、菜单与预设测试分别位于 `Android/Tests/AudioAnalysis`、`Speech`、`WorkbenchMenu` 和 `VideoPresets`。双端场景和采集命令见 [验收说明](../../Shared/Tests/Parity/README.md)。
 
 「工程 → 合并工程」可一次选入多个画布尺寸、参考白一致的工程，合并后可整批撤销。「工程素材」管理图片、文件夹和时间线图片片段。默认将导入图片复制到工程，也可链接外部文件。授权失效后可重新选择原图。iPhone 从「更多」打开工程素材。
 

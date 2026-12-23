@@ -130,8 +130,11 @@ internal sealed class OrderedTransformEditor(WorkbenchScreen screen, JsonObject 
             }
             RefreshMode();
         }
-        chooseMode.Click += (_, _) => Ui.Choose("变换模式",
-            [("插值到目标值", () => SetMode("INTERPOLATE_TO")), ("乘以系数", () => SetMode("MULTIPLY_BY"))]);
+        chooseMode.Click += (_, _) => Ui.Menu(chooseMode, new WorkbenchMenuItem[]
+        {
+            new("插值到目标值", () => SetMode("INTERPOLATE_TO"), mode == "INTERPOLATE_TO"),
+            new("乘以系数", () => SetMode("MULTIPLY_BY"), mode == "MULTIPLY_BY")
+        });
         RefreshMode();
 
         body.AddView(Ui.Label(Ui.L("插值"), 15, true));
@@ -152,11 +155,11 @@ internal sealed class OrderedTransformEditor(WorkbenchScreen screen, JsonObject 
             ((View)exponent.Parent!).Visibility = interpolation == "POWER" ? ViewStates.Visible : ViewStates.Gone;
             picker.Text = Ui.L(Interpolations.FirstOrDefault(item => item.Value == interpolation).Label ?? "插值");
         }
-        picker.Click += (_, _) => Ui.Choose("插值", Interpolations.Select(item => (item.Label, (Action)(() =>
+        picker.Click += (_, _) => Ui.Menu(picker, Interpolations.Select(item => new WorkbenchMenuItem(item.Label, () =>
         {
             interpolation = item.Value;
             RefreshCurve();
-        }))));
+        }, item.Value == interpolation)));
         custom.CheckedChange += (_, _) => RefreshCurve();
         RefreshCurve();
 

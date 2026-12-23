@@ -87,6 +87,20 @@
             <dict><key>public.filename-extension</key><array><string>aegilibrary</string></array></dict>
         </dict>
         <dict>
+            <key>UTTypeIdentifier</key><string>com.yosymph.aeginext.exports</string>
+            <key>UTTypeDescription</key><string>AegiNext Export Presets</string>
+            <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>aegiexports</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.yosymph.aeginext.voice</string>
+            <key>UTTypeDescription</key><string>AegiNext Voice Library</string>
+            <key>UTTypeConformsTo</key><array><string>com.pkware.zip-archive</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>aegivoice</string></array></dict>
+        </dict>
+        <dict>
             <key>UTTypeIdentifier</key><string>com.yosymph.aeginext.effect</string>
             <key>UTTypeDescription</key><string>AegiNext Effect Preset</string>
             <key>UTTypeConformsTo</key><array><string>public.json</string></array>

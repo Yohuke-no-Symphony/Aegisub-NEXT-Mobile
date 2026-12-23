@@ -19,6 +19,8 @@ struct TextKitSelectionEditor: UIViewRepresentable {
     var requestFocus = false
     var editable = true
     var highlightSelection = false
+    var typingStyle: SubtitleAppearance?
+    var onEdit: ((String, NSRange, NSRange) -> Bool)?
 
     func makeUIView(context: Context) -> SubtitleTextView {
         let view = SubtitleTextView(usingTextLayoutManager: true)
@@ -69,7 +71,9 @@ struct TextKitSelectionEditor: UIViewRepresentable {
         if view.selectedRange != newSelection {
             view.selectedRange = newSelection
         }
-        if attributed.length > 0 {
+        if let typingStyle, newSelection.length == 0 {
+            view.typingAttributes = attributes(for: typingStyle, traits: traits)
+        } else if attributed.length > 0 {
             var typing = attributed.attributes(at: max(0, min(attributed.length - 1, newSelection.location)), effectiveRange: nil)
             typing.removeValue(forKey: .backgroundColor)
             view.typingAttributes = typing

@@ -80,6 +80,7 @@ public static class MobileKoumori
 
     private static string BackendName(MobileKoumoriBackend backend) => backend switch
     {
+        MobileKoumoriBackend.Auto => "auto",
         MobileKoumoriBackend.CoreMl => "coreml",
         MobileKoumoriBackend.CoreMlGpu => "coreml-gpu",
         MobileKoumoriBackend.CoreMlNative => "coreml-native",

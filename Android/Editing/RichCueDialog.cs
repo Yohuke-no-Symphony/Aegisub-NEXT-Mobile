@@ -9,8 +9,7 @@ using System.Text.Json.Nodes;
 
 namespace AegiNext.Mobile.AndroidApp;
 
-internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, Func<string?>? existingDraft = null,
-    Action<string>? updateDraft = null)
+internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, RichSubtitleDraft draft)
 {
     private WorkbenchUi Ui => screen.Ui;
     private readonly string id = initial.Text("id");
@@ -20,6 +19,8 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
     private SubtitleSelectionEditText text = null!;
     private KaraokeTimingEditor karaoke = null!;
     private LinearLayout visualStates = null!;
+    private readonly List<Java.Lang.Object> renderedSpans = [];
+    private JsonObject Projected => draft.Projection ?? Cue;
     private bool formatting;
     private string? visual;
     private Action? refreshFormatControls;
@@ -39,23 +40,29 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         }
         options ??= new();
         options["id"] = id;
-        if (text.Text != Cue.Text("text"))
+        if (text.IsComposing)
         {
-            options["draftText"] = text.Text ?? "";
+            return;
+        }
+        if (draft.Text is { } value)
+        {
+            options["draftText"] = value;
+            draft.Attach(options);
         }
         Ui.Command(kind, options);
+        draft.Clear();
         FormatText();
         RefreshVisualModes();
-        updateDraft?.Invoke(Cue.Text("text"));
     }
 
     private void SaveDraft()
     {
-        if (Cue.Text("text") == text.Text)
+        text.FinishComposition();
+        if (draft.Text == null || text.IsComposing)
         {
             return;
         }
-        Apply("replaceText", new() { ["text"] = text.Text ?? "" });
+        Apply("replaceText", new() { ["text"] = draft.Text });
         karaoke.Refresh();
     }
 
@@ -89,7 +96,10 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         form = new(Ui, "字幕详情", "subtitle_details", close: "完成", onClose: () =>
         {
             SaveDraft();
-            form!.Dismiss();
+            if (!text.IsComposing)
+            {
+                form!.Dismiss();
+            }
         });
         form.Rows.SetPadding(0, 0, 0, 0);
         form.Rows.AddView(Content());
@@ -105,11 +115,14 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         body.AddView(visualStates);
         text = new SubtitleSelectionEditText(Ui.Activity)
         {
-            Text = Cue.Text("text"),
+            Id = Resource.Id.subtitle_rich_text,
+            InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine | InputTypes.TextFlagCapSentences,
+            Text = Projected.Text("text"),
             TextSize = 19,
             Gravity = GravityFlags.Top,
             ContentDescription = Ui.L("正文")
         };
+        SelectText(draft.Selection.Start, draft.Selection.Length);
         text.SetMinLines(3);
         text.SetPadding(Ui.Unit(8), Ui.Unit(6), Ui.Unit(8), Ui.Unit(6));
         text.SetBackgroundColor(Color.Transparent);
@@ -123,10 +136,11 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         body.AddView(editing, -1, -2);
         FormatText();
         var selection = Ui.Stack(true);
-        var selectionLabel = Ui.Label(Ui.L("选择文字后可调整格式或新增计时。"), 11);
+        var selectionLabel = Ui.Label(Ui.L("无选区时，格式用于后续输入。"), 11);
         var save = Ui.Button("保存正文", SaveDraft);
         selection.AddView(selectionLabel, WorkbenchUi.Grow(true));
         var selectAll = Ui.Button("全选", () => text.SetSelection(0, text.Length()));
+        selectAll.Id = Resource.Id.subtitle_rich_select_all;
         selection.AddView(selectAll);
         selection.AddView(save);
         body.AddView(selection, -1, Ui.Unit(44));
@@ -147,28 +161,40 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
             var range = Range();
             var source = text.Text ?? "";
             selectionLabel.Text = range.Length == 0 || range.Start > source.Length - range.Length
-                ? Ui.L("选择文字后可调整格式或新增计时。")
+                ? Ui.L("无选区时，格式用于后续输入。")
                 : string.Format(CultureInfo.CurrentCulture, Ui.L("已选 %lld 个字符").Replace("%lld", "{0}", StringComparison.Ordinal),
                     StringInfo.ParseCombiningCharacters(source.Substring(range.Start, range.Length)).Length);
-            save.Visibility = source == Cue.Text("text") ? ViewStates.Gone : ViewStates.Visible;
+            save.Visibility = draft.Text == null ? ViewStates.Gone : ViewStates.Visible;
             selectAll.Enabled = source.Length > 0 && range.Length != source.Length;
             selectAll.Alpha = selectAll.Enabled ? 1f : .45f;
             refreshFormatControls?.Invoke();
             karaoke.FollowText();
         }
-        text.SelectionChanged += UpdateSelection;
-        text.TextChanged += (_, _) =>
+        text.SelectionChanged += () =>
         {
             if (!formatting)
             {
-                updateDraft?.Invoke(text.Text ?? "");
+                draft.Select(Range());
                 UpdateSelection();
             }
         };
-        if (existingDraft?.Invoke() is { } draft && draft != Cue.Text("text"))
+        text.TrackEdits((value, start, length) =>
         {
-            text.Text = draft;
-        }
+            if (formatting)
+            {
+                return;
+            }
+            try
+            {
+                draft.Change(screen.Host, Cue, value, start, length);
+            }
+            catch (Exception error)
+            {
+                Ui.Error(error.Message);
+            }
+            FormatText();
+            UpdateSelection();
+        });
         body.ViewDetachedFromWindow += (_, _) => karaoke.Stop();
         UpdateSelection();
         return body;
@@ -180,14 +206,14 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         row.SetGravity(GravityFlags.CenterVertical);
         var buttonSize = WorkbenchToolbarButton.Size(Ui);
         var spacing = WorkbenchToolbarButton.Spacing(Ui);
-        var sizes = ToolbarToolTip.Attach(Ui, Ui.Button("字号", PickSize));
+        var sizes = ToolbarToolTip.Attach(Ui, Ui.Button("字号", anchor => Ui.Menu(anchor, SizeOptions())));
         sizes.Id = Resource.Id.subtitle_rich_font_size;
         var font = ToolbarToolTip.Attach(Ui, Ui.Button("字体", PickFont));
         font.Id = Resource.Id.subtitle_rich_font;
         font.SetSingleLine(true);
         font.Ellipsize = TextUtils.TruncateAt.End;
         font.SetMaxWidth(Ui.Unit(135));
-        var properties = ToolbarToolTip.Attach(Ui, Ui.Button("文字格式", FormatSelection));
+        var properties = ToolbarToolTip.Attach(Ui, Ui.Button("文字格式", anchor => Ui.Menu(anchor, FormatSelection())));
         properties.Id = Resource.Id.subtitle_rich_properties;
         var clear = Ui.ToolbarButton("清除格式", "eraser", () => Span(null));
         var traits = new Dictionary<string, WorkbenchToolbarButton>(StringComparer.Ordinal);
@@ -201,22 +227,21 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         row.AddView(clear, buttonSize, buttonSize);
         row.AddView(new View(Ui.Activity), WorkbenchUi.Grow(true));
         var showInlineTools = false;
-        var more = Ui.ToolbarButton("更多格式", "more", () =>
+        var more = Ui.ToolbarButton("更多格式", "more", anchor =>
         {
-            var options = new List<(string Label, Action? Select)>();
-            var canFormat = visual != null || Range().Length > 0;
+            var options = new List<WorkbenchMenuItem>();
             if (!showInlineTools)
             {
                 if (visual == null)
                 {
-                    options.Add(("字体", canFormat ? PickFont : null));
-                    options.Add(("字号", canFormat ? PickSize : null));
+                    options.Add(new("字体", PickFont));
+                    options.Add(new("字号", Children: SizeOptions));
                 }
-                options.Add(("文字格式", canFormat ? FormatSelection : null));
-                options.Add(("清除格式", canFormat ? () => Span(null) : null));
+                options.Add(new("文字格式", Children: FormatSelection));
+                options.Add(new("清除格式", () => Span(null)));
             }
-            options.Add(("动画", screen.InspectScene));
-            EditingActionMenu.Show(Ui, "更多格式", options);
+            options.Add(new("动画", Icon: "diamond", Children: screen.SceneActions));
+            Ui.Menu(anchor, options);
         });
         more.Id = Resource.Id.subtitle_rich_more;
         row.AddView(more, buttonSize, buttonSize);
@@ -242,11 +267,10 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         {
             var normal = visual == null;
             var style = SelectedStyle();
-            var hasSelection = Range().Length > 0;
             foreach (var (key, button) in traits)
             {
                 button.Visibility = normal ? ViewStates.Visible : ViewStates.Gone;
-                button.SetState(hasSelection && style.Flag(key), hasSelection);
+                button.SetState(style.Flag(key), true);
             }
             font.Text = style.Text("fontFamily", Ui.L("字体"));
             var size = style["fontSize"];
@@ -259,13 +283,7 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
             showInlineTools = row.Width >= inlineWidth;
             font.Visibility = sizes.Visibility = normal && showInlineTools ? ViewStates.Visible : ViewStates.Gone;
             properties.Visibility = clear.Visibility = showInlineTools ? ViewStates.Visible : ViewStates.Gone;
-            var canFormat = hasSelection || !normal;
-            clear.SetState(false, canFormat);
-            foreach (var button in new[] { font, sizes, properties })
-            {
-                button.Enabled = canFormat;
-                button.Alpha = canFormat ? 1f : WorkbenchDesign.Metric("toolbarButtonDisabledOpacity");
-            }
+
         }
 
         static int ButtonWidth(TextView button) => Math.Max(button.MinimumWidth,
@@ -277,11 +295,12 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         CurrentStyleEditor.PickFont(Ui, SelectedStyle().Text("fontFamily"), family => Span(new() { ["fontFamily"] = family }));
     }
 
-    private void PickSize()
+    private IEnumerable<WorkbenchMenuItem> SizeOptions()
     {
+        var current = SelectedStyle().Number("fontSize");
         var options = new[] { 16, 24, 32, 40, 48, 52, 64, 80, 96, 120 }
-            .Select(size => (size.ToString(CultureInfo.CurrentCulture), (Action)(() => Span(new() { ["fontSize"] = size })))).ToList();
-        options.Add(("自定字号…", () => Ui.Prompt("字号", SelectedStyle().Text("fontSize"), value =>
+            .Select(size => new WorkbenchMenuItem(size.ToString(CultureInfo.CurrentCulture), () => Span(new() { ["fontSize"] = size }), current == size)).ToList();
+        options.Add(new("自定字号…", () => Ui.Prompt("字号", SelectedStyle().Text("fontSize"), value =>
         {
             if (!double.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out var size) ||
                 !double.IsFinite(size) || size is < .01 or > 4096)
@@ -290,7 +309,7 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
             }
             Span(new() { ["fontSize"] = size });
         })));
-        Ui.Choose("字号", options);
+        return options;
     }
 
     private void SelectText(int start, int length)
@@ -302,21 +321,11 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
     private void RefreshVisualModes()
     {
         visualStates.RemoveAllViews();
-        if (!Cue.Rows("karaoke").Any())
-        {
-            if (visual != null)
-            {
-                visual = null;
-                FormatText();
-            }
-            return;
-        }
         var states = Ui.Stack(true);
         foreach (var (label, mode) in new (string, string?)[] { ("正文", null), ("演唱前", "INACTIVE"), ("高亮后", "ACTIVE") })
         {
             var button = Ui.Button(label, () =>
             {
-                SaveDraft();
                 visual = mode;
                 FormatText();
                 RefreshVisualModes();
@@ -331,7 +340,7 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         }
     }
 
-    private void PickVisualPreset()
+    private void PickVisualPreset(View anchor)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
         var project = screen.Host.State.Rows("tracks").SelectMany(track => track.Rows("cues"))
@@ -350,15 +359,20 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
             presets.Add((Cue.Text("karaokePresetName"), () => ApplyVisualPreset("current")));
         }
         presets.AddRange(available.Select(preset => (preset.Name, (Action)(() => ApplyVisualPreset(preset.Id)))));
-        Ui.Choose("高亮样式预设", presets);
+        Ui.Menu(anchor, presets.Select((preset, index) => new WorkbenchMenuItem(preset.Item1, preset.Item2,
+            index == 0 ? currentId.Length == 0 : preset.Item1 == Cue.Text("karaokePresetName"))));
     }
 
     private void ApplyVisualPreset(string? preset)
     {
         var (start, length) = Range();
-        if (length == 0 && (visual != "ACTIVE" || preset == null))
+        if (length == 0)
         {
-            (start, length) = (0, text.Length());
+            Span(preset == null ? null : screen.Host.Query(new()
+            {
+                ["kind"] = "subtitleInsertionPreset", ["id"] = id, ["presetId"] = preset
+            }));
+            return;
         }
         Apply("applyKaraokePreset", new()
         {
@@ -371,10 +385,38 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
 
     private void FormatText()
     {
-        var bounds = Range();
-        var cue = Cue;
+        if (text.IsComposing)
+        {
+            return;
+        }
+        var cue = Projected;
         var content = cue.Text("text");
-        var styled = new SpannableStringBuilder(content);
+        formatting = true;
+        try
+        {
+            if (text.Text != content)
+            {
+                text.Text = content;
+                SelectText(draft.Selection.Start, draft.Selection.Length);
+            }
+            UpdateSpans(text.EditableText!, cue, content);
+        }
+        finally
+        {
+            formatting = false;
+        }
+        refreshFormatControls?.Invoke();
+    }
+
+    private void UpdateSpans(IEditable styled, JsonObject cue, string content)
+    {
+        // Keep the input connection, selection and native undo stack intact.
+        foreach (var item in renderedSpans)
+        {
+            styled.RemoveSpan(item);
+            item.Dispose();
+        }
+        renderedSpans.Clear();
         var size = Math.Max(1, cue["style"].Number("fontSize", 20));
         var scale = Math.Min(1, 20 / size);
         text.TextSize = (float)(size * scale);
@@ -395,20 +437,9 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
                 RenderSpan(styled, span, span[visual.ToLowerInvariant()] as JsonObject, scale);
             }
         }
-        formatting = true;
-        try
-        {
-            text.SetText(styled, TextView.BufferType.Editable);
-            SelectText(bounds.Start, bounds.Length);
-        }
-        finally
-        {
-            formatting = false;
-        }
-        refreshFormatControls?.Invoke();
     }
 
-    private static void RenderSpan(SpannableStringBuilder styled, JsonObject span, JsonObject? style, double scale)
+    private void RenderSpan(IEditable styled, JsonObject span, JsonObject? style, double scale)
     {
         if (style == null)
         {
@@ -420,7 +451,11 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         {
             return;
         }
-        void Add(Java.Lang.Object item) => styled.SetSpan(item, start, end, SpanTypes.ExclusiveExclusive);
+        void Add(Java.Lang.Object item)
+        {
+            styled.SetSpan(item, start, end, SpanTypes.ExclusiveExclusive);
+            renderedSpans.Add(item);
+        }
         if (style["colorHex"] != null)
         {
             Add(new ForegroundColorSpan(WorkbenchUi.FromCss(style.Text("colorHex"), "#FFFFFF")));
@@ -447,50 +482,68 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         }
     }
 
-    private void FormatSelection()
+    private IEnumerable<WorkbenchMenuItem> FormatSelection()
     {
-        Style(Ui, SelectedStyle(), Span, includeTypesetting: visual == null);
+        return Style(Ui, SelectedStyle(), Span, includeTypesetting: visual == null);
+    }
+
+    private JsonObject? RangeStyle(string key)
+    {
+        var cue = Projected;
+        var (start, length) = Range();
+        if (length == 0 && draft.InsertionStyle[key] is JsonObject pending)
+        {
+            return pending;
+        }
+        start = Math.Min(start, Math.Max(0, cue.Text("text").Length - 1));
+        var spans = cue.Rows(key == "body" ? "inlineStyles" : "karaokeStyleSpans");
+        return spans.FirstOrDefault(span => start >= span.Number("startIndex") &&
+            start < span.Number("startIndex") + span.Number("length"))?[key == "body" ? "style" : key] as JsonObject;
     }
 
     private JsonObject SelectedStyle()
     {
-        var cue = Cue;
+        var cue = Projected;
         var style = cue["style"]?.DeepClone().AsObject() ?? new();
-        var (start, _) = Range();
-        JsonObject? AtPosition(string key) => cue.Rows(key)
-            .FirstOrDefault(span => start >= span.Number("startIndex") && start < span.Number("startIndex") + span.Number("length"));
-        void Overlay(JsonNode? values)
-        {
-            if (values is JsonObject patch)
-            {
-                foreach (var (key, value) in patch)
-                {
-                    style[key] = value?.DeepClone();
-                }
-            }
-        }
-        Overlay(AtPosition("inlineStyles")?["style"]);
+        Overlay(style, RangeStyle("body"));
         if (visual == "ACTIVE")
         {
-            Overlay(cue["karaokeHighlightStyle"]);
+            Overlay(style, cue["karaokeHighlightStyle"] as JsonObject);
         }
         if (visual != null)
         {
-            Overlay(AtPosition("karaokeStyleSpans")?[visual.ToLowerInvariant()]);
+            Overlay(style, RangeStyle(visual.ToLowerInvariant()));
         }
         return style;
+    }
+
+    private static void Overlay(JsonObject style, JsonObject? patch)
+    {
+        if (patch != null)
+        {
+            foreach (var (key, value) in patch)
+            {
+                style[key] = value?.DeepClone();
+            }
+        }
     }
 
     private void Span(JsonObject? style)
     {
         var (start, length) = Range();
-        if (length == 0 && visual != null)
+        if (style != null && (style["shadowX"] != null || style["shadowY"] != null))
         {
-            (start, length) = (0, text.Length());
+            var current = SelectedStyle();
+            style["shadowX"] ??= current.Number("shadowX");
+            style["shadowY"] ??= current.Number("shadowY");
         }
         if (length == 0)
         {
-            Ui.Error(Ui.L("请选择文字"));
+            var key = visual?.ToLowerInvariant() ?? "body";
+            var pending = style != null ? RangeStyle(key)?.DeepClone().AsObject() ?? new() : new JsonObject();
+            Overlay(pending, style);
+            draft.InsertionStyle[key] = pending;
+            refreshFormatControls?.Invoke();
             return;
         }
         var args = new JsonObject { ["startIndex"] = start, ["length"] = length };
@@ -505,7 +558,7 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
         Apply("editSubtitleSpan", args);
     }
 
-    internal static void Style(WorkbenchUi ui, JsonObject? style, Action<JsonObject> apply, bool includeTypesetting = true)
+    private static IEnumerable<WorkbenchMenuItem> Style(WorkbenchUi ui, JsonObject? style, Action<JsonObject> apply, bool includeTypesetting = true)
     {
         var properties = new (string Key, string Label, string Type)[]
         {
@@ -514,26 +567,22 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
             ("outlineWidth", "描边宽度", "number"), ("outlineColorHex", "描边颜色", "color"), ("letterSpacing", "字距", "number"),
             ("fillBlur", "填充模糊", "number"), ("outlineBlur", "描边模糊", "number"), ("shadowX", "阴影 X", "number"),
             ("shadowY", "阴影 Y", "number"), ("shadowBlur", "阴影模糊", "number"), ("shadowColorHex", "阴影颜色", "color"),
-            ("position", "位置", "position")
         };
-        ui.Choose("文字格式", properties.Where(prop => includeTypesetting ||
-            prop.Key is not ("fontFamily" or "fontSize" or "letterSpacing" or "position" or "bold" or "italic" or "underline" or "strikethrough"))
-            .Select(prop => (ui.L(prop.Label) + "   " + style.Text(prop.Key), (Action)(() =>
+        foreach (var prop in properties.Where(prop => includeTypesetting ||
+            prop.Key is not ("fontFamily" or "fontSize" or "letterSpacing" or "bold" or "italic" or "underline" or "strikethrough"))
+        )
+        {
+            var label = ui.L(prop.Label) + "   " + style.Text(prop.Key);
+            yield return new(label, () => ApplyProperty(prop), prop.Type == "bool" && style.Flag(prop.Key));
+        }
+
+        void ApplyProperty((string Key, string Label, string Type) prop)
         {
             var patch = new JsonObject();
             if (prop.Type == "bool")
             {
                 patch[prop.Key] = !style.Flag(prop.Key);
                 apply(patch);
-            }
-            else if (prop.Type == "position")
-            {
-                ui.Choose("位置", new[] { "TOP_LEFT", "TOP_CENTER", "TOP_RIGHT", "MIDDLE_LEFT", "MIDDLE_CENTER", "MIDDLE_RIGHT", "BOTTOM_LEFT", "BOTTOM_CENTER", "BOTTOM_RIGHT" }
-                    .Select(v => (v, (Action)(() =>
-                    {
-                        patch[prop.Key] = v;
-                        apply(patch);
-                    }))));
             }
             else if (prop.Type == "font")
             {
@@ -552,7 +601,7 @@ internal sealed class RichCueDialog(WorkbenchScreen screen, JsonObject initial, 
                     apply(patch);
                 });
             }
-        }))));
+        }
     }
 
 }

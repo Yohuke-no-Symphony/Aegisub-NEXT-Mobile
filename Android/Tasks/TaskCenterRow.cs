@@ -35,6 +35,9 @@ internal sealed class TaskCenterRow
         var (symbol, label) = kind switch
         {
             "video" => ("preview", "视频压制"),
+            "speakers" => ("waveform", "多人声"),
+            "transcription" => ("subtitles", "转写"),
+            "fill" => ("textSelection", "转写所选"),
             "koumori" => ("wand.and.stars", "Koumori 自动打轴"),
             _ => ("waveform", "音频分析")
         };
@@ -60,7 +63,7 @@ internal sealed class TaskCenterRow
         detail.SetTextColor(WorkbenchDesign.Color("warning", ui.Dark));
         row.AddView(detail, -1, -2);
         actions = ui.Stack(true);
-        share = ui.Button("存储或分享", () => ui.Choose("存储或分享",
+        share = ui.Button("存储或分享", anchor => ui.Menu(anchor,
             [("分享", () => Perform("taskShare")), ("保存视频", () => Perform("taskSave"))]));
         retry = ui.Button("重试", () => Perform("taskRetry"));
         relink = ui.Button("重新选择原素材", () => Perform("taskRelink"));
@@ -110,7 +113,28 @@ internal sealed class TaskCenterRow
         }
         SetText(title, task.Text("title"));
         SetText(time, (long?)task["started"] is > 0 and var started ? DateTimeOffset.FromUnixTimeSeconds(started).LocalDateTime.ToString("t") : "");
-        SetText(detail, task.Text("message"));
+        var details = new List<string>();
+        if (task.Text("message") is { Length: > 0 } message)
+        {
+            details.Add(ui.L(message));
+        }
+        if (task.Text("timingDevice") is { Length: > 0 } timing)
+        {
+            details.Add("Koumori · " + timing);
+        }
+        if (task.Text("requestedBackend") is { Length: > 0 } requested)
+        {
+            details.Add(ui.L("请求设备") + " " + requested);
+        }
+        if (task.Text("backend") is { Length: > 0 } backend)
+        {
+            details.Add(ui.L("执行设备") + " " + backend);
+        }
+        if (task.Text("fallbackReason") is { Length: > 0 } reason)
+        {
+            details.Add(ui.L(reason));
+        }
+        SetText(detail, string.Join("\n", details));
         SetVisible(detail, !string.IsNullOrEmpty(detail.Text));
         SetVisible(progress, active || checking);
         progress.Indeterminate = state == "preparing" || checking;

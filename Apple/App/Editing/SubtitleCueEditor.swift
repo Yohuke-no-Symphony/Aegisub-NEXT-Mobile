@@ -103,7 +103,8 @@ struct SubtitleCueEditor: View {
                     TextKitSelectionEditor(
                         value: Binding(get: { session.draftText(for: cue) }, set: { session.setDraftText($0, for: cue) }),
                         selection: $textSelection, isInline: true,
-                        accessibilityID: "subtitles.text", onEnd: endEditing, onAdvance: advance, requestFocus: focus
+                        accessibilityID: "subtitles.text", onEnd: endEditing, onAdvance: advance, requestFocus: focus,
+                        onEdit: { session.acceptSubtitleEdit($0, range: $1, selection: $2, cue: cue, inline: true) }
                     )
                 }
         } else {

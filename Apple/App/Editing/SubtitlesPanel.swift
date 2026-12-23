@@ -4,11 +4,11 @@ struct SubtitlesPanel: View {
     let session: WorkbenchSession
     let keyboard: WorkbenchKeyboardInteraction
     var onSelectCue: ((SubtitleCue?) -> Void)?
+    let openSpeech: () -> Void
 
     @State private var askingTrackName = false
     @State private var trackName = ""
     @State private var showingDetails = false
-    @State private var showingAutoTiming = false
     @State private var filter = SubtitleTagFilter.all
     @State private var multiSelect = false
     @State private var selection = Set<String>()
@@ -31,7 +31,7 @@ struct SubtitlesPanel: View {
     }
     private var focusedCue: SubtitleCue? { selectedCues.first { $0.id == session.cueID } ?? selectedCues.first }
     private var panelShortcutsEnabled: Bool {
-        !showingDetails && !showingAutoTiming && !askingShift && !askingTrackName &&
+        !showingDetails && !askingShift && !askingTrackName &&
             trackDialogs.rename == nil && trackDialogs.delete == nil && !session.isSavingProject
     }
     private var clipShortcutsEnabled: Bool { panelShortcutsEnabled && editingRow == nil && timingFocusRows.isEmpty }
@@ -121,7 +121,6 @@ struct SubtitlesPanel: View {
             Text("输入偏移量，正数向后移动，负数向前移动。")
         }
         .trackManagementDialogs(session: session, state: $trackDialogs)
-        .sheet(isPresented: $showingAutoTiming) { KoumoriTimingPanel(session: session) }
         .sheet(isPresented: $showingDetails) {
             NavigationStack {
                 if let cue = session.cue {
@@ -152,6 +151,10 @@ struct SubtitlesPanel: View {
                 splitButton
                 mergeButton
                 detailsButton
+                WorkbenchToolbarButton("语音分析", icon: WorkbenchPanel.speechAnalysis.icon) {
+                    if commitFocused() { openSpeech() }
+                }
+                .accessibilityIdentifier("subtitles.speechAnalysis")
                 WorkbenchToolbarButton("显示时间", icon: "clock", selected: showTimes.wrappedValue) {
                     showTimes.wrappedValue.toggle()
                 }
@@ -257,11 +260,6 @@ struct SubtitlesPanel: View {
     private var moreMenu: some View {
         Menu {
             Button(multiSelect ? "结束多选" : "多选字幕", systemImage: "checklist") { toggleMultiSelect() }
-            Button("自动打轴", systemImage: "wand.and.stars") {
-                if commitFocused() { showingAutoTiming = true }
-            }
-            .disabled(!session.media.hasAudio)
-            .accessibilityIdentifier("subtitles.autoTiming")
             Button("全选可见字幕", systemImage: "checkmark.circle") {
                 if commitFocused() {
                     multiSelect = true

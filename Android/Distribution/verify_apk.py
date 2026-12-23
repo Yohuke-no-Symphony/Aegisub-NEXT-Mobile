@@ -8,6 +8,7 @@ import sys
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Shared/Distribution"))
+from speech_ort import BOUND_SHA256, SHERPA
 from android_native import digest_stream, verify_arm64_library, verify_qnn_library
 
 
@@ -77,13 +78,17 @@ def verify_apk(path, expected_manifest, expected_avc, expected_license, expected
     with zipfile.ZipFile(path) as archive:
         native_entries = [name for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")]
         native = set(native_entries)
-        required = {"libSkiaSharp.so", "libHarfBuzzSharp.so", "libonnxruntime.so", "libaeginext_avc.so"}
+        required = {"libSkiaSharp.so", "libHarfBuzzSharp.so", "libonnxruntime.so", "libaeginext_avc.so",
+                    "libaeginext_speech.so", "libsherpa-onnx-c-api.so"}
         if len(native_entries) != len(native) or any(len(name.split("/")) != 3 for name in native) or \
                 {name.split("/")[1] for name in native} != {"arm64-v8a"} or not required <= {name.split("/")[-1] for name in native}:
-            raise ValueError("APK 必须仅含 arm64-v8a，且包含 Skia、HarfBuzz、ONNX Runtime 和备用 AVC 编码器。")
+            raise ValueError("APK 必须仅含 arm64-v8a，且包含 Skia、HarfBuzz、ONNX Runtime、语音分析库和备用 AVC 编码器。")
         qnn_libraries = verify_qnn_inputs(archive, native, expected_qnn_manifest) if expected_qnn_manifest is not None else set()
         for name in native - qnn_libraries:
             verify_library(archive, name)
+        with archive.open("lib/arm64-v8a/" + SHERPA) as stream:
+            if digest_stream(stream) != BOUND_SHA256:
+                raise ValueError("APK 中的 sherpa-onnx 未正确绑定应用的 ONNX Runtime。")
         with archive.open("lib/arm64-v8a/libonnxruntime.so") as stream:
             if digest_stream(stream) != expected_ort:
                 raise ValueError("APK 中的 ONNX Runtime 与 Android AAR 中的 ARM64 库不一致。")
@@ -92,6 +97,9 @@ def verify_apk(path, expected_manifest, expected_avc, expected_license, expected
                 raise ValueError("APK 中的备用 AVC 编码器与本次本地构建不一致。")
         if archive.read("assets/Notices/OpenH264-LICENSE.txt") != expected_license:
             raise ValueError("OpenH264 许可与构建源码不一致。")
+        for notice in (Path(__file__).resolve().parents[2] / "Shared/Distribution/Speech/Notices").glob("*.txt"):
+            if archive.read("assets/Notices/" + notice.name) != notice.read_bytes():
+                raise ValueError(f"语音分析许可与构建源码不一致 {notice.name}")
         model = "assets/Koumori/"
         manifest = archive.read(model + "manifest.json")
         if hashlib.sha256(manifest).hexdigest() != expected_manifest:

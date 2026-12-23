@@ -1,18 +1,30 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
-using Android.Views;
 
 namespace AegiNext.Mobile.AndroidApp;
 
-internal sealed class SceneEditor(WorkbenchScreen screen)
+internal sealed class SceneEditor(WorkbenchScreen screen, JsonObject? target, string? range = null, string state = "NORMAL")
 {
     private WorkbenchUi Ui => screen.Ui;
     private IWorkbenchHost Host => screen.Host;
-    private string? range;
-    private string state = "NORMAL";
+
+    private void SelectTarget()
+    {
+        if (target != null && target.Text("id") != screen.SelectedLayer)
+        {
+            screen.Select(target);
+        }
+    }
+
+    private void Canvas(string mode = "select")
+    {
+        SelectTarget();
+        screen.ToggleSceneCanvas(mode);
+    }
+
     private JsonObject Target(JsonObject? property = null)
     {
-        var args = new JsonObject { ["layerId"] = screen.SelectedLayer, ["state"] = state };
+        var args = new JsonObject { ["layerId"] = target.Text("id"), ["state"] = state };
         if (range != null)
         {
             args["rangeId"] = range;
@@ -30,10 +42,10 @@ internal sealed class SceneEditor(WorkbenchScreen screen)
         return args;
     }
 
-    internal static void CreateShape(WorkbenchScreen screen)
+    internal static IEnumerable<WorkbenchMenuItem> Shapes(WorkbenchScreen screen, string? track = null)
     {
         var choices = new[] { ("矩形", "RECTANGLE"), ("圆角矩形", "ROUNDED_RECTANGLE"), ("椭圆", "ELLIPSE"), ("直线", "LINE"), ("箭头", "ARROW") };
-        screen.Ui.Choose("添加图形", choices.Select(row => (row.Item1, (Action)(() =>
+        return choices.Select(row => new WorkbenchMenuItem(row.Item1, () =>
         {
             var id = Guid.NewGuid().ToString();
             var host = screen.Host;
@@ -44,7 +56,7 @@ internal sealed class SceneEditor(WorkbenchScreen screen)
             screen.Ui.Command("sceneCreateShape", new()
             {
                 ["layerId"] = id,
-                ["trackId"] = screen.SelectedTrack,
+                ["trackId"] = track ?? screen.SelectedTrack,
                 ["shape"] = row.Item2,
                 ["name"] = screen.Ui.L(row.Item1),
                 ["start"] = EditingTimestamp.FromSeconds(start).Write(),
@@ -56,49 +68,41 @@ internal sealed class SceneEditor(WorkbenchScreen screen)
                 screen.Select(clip);
                 screen.SceneSurface.Activate("select");
             }
-        }))));
+        }));
     }
 
-    internal void Show()
+    internal IEnumerable<WorkbenchMenuItem> Actions()
     {
-        if (screen.SelectedLayer == null)
+        if (target == null)
         {
-            Ui.Choose("动画", [("添加图形", () => CreateShape(screen)), ("选择片段", () => Ui.Choose("片段", Host.State.Rows("sceneTracks").SelectMany(t => t.Rows("clips")).Select(c =>
-                (c.Text("name"), (Action)(() =>
-                {
-                    screen.Select(c, true);
-                    Show();
-                })))) )]);
-            return;
+            var clips = Host.State.Rows("sceneTracks").SelectMany(t => t.Rows("clips"));
+            return [
+                new("添加图形", Children: () => Shapes(screen)),
+                new("选择片段", Children: () => clips.Select(clip =>
+                    new WorkbenchMenuItem(clip.Text("name"), Children: new SceneEditor(screen, clip).Actions)))
+            ];
         }
-        Ui.Choose("动画", SceneActions());
-    }
-
-    private List<(string, Action)> SceneActions()
-    {
         var args = Target();
         args["kind"] = "sceneDetails";
         args["time"] = WorkbenchData.Time(Host.PositionSeconds);
         var scene = Host.Query(args);
-        var choices = new List<(string, Action)>
+        var choices = new List<WorkbenchMenuItem> { new("画布", () => Canvas()) };
+        if (target["subtitleId"] != null)
         {
-            ("画布", () => screen.ToggleSceneCanvas()),
-            ("文字范围", () => Ranges(scene)),
-            ("属性状态", () => Ui.Choose("属性状态", new[] { "NORMAL","INACTIVE","ACTIVE" }.Select(s => (s,(Action)(() =>
-            {
-                state = s;
-                Show();
-            }))))),
-            ("特效顺序", () => OrderRows(scene))
-        };
-        if (screen.Clip?["subtitleId"] != null)
+            choices.Add(new("蒙版", Children: () => Mask(scene["mask"] as JsonObject)));
+            choices.Add(new("文字范围", Children: () => Ranges(scene)));
+            choices.Add(new("属性状态", Children: () => new[] { ("正文", "NORMAL"), ("演唱前", "INACTIVE"), ("高亮后", "ACTIVE") }
+                .Select(option => new WorkbenchMenuItem(option.Item1, Selected: state == option.Item2,
+                    Children: new SceneEditor(screen, target, range, option.Item2).Actions))));
+        }
+        if (scene.Rows("effectRows").Any())
         {
-            choices.Insert(1, ("蒙版", () => Mask(scene["mask"] as JsonObject)));
+            choices.Add(new("特效顺序", Children: () => OrderRows(scene)));
         }
         if (scene["shape"] is JsonObject shape)
         {
-            choices.Add(("图形", () => Ui.Choose("图形", [
-                ("尺寸", () => Ui.Fields("尺寸", [("宽度",shape.Text("width")),("高度",shape.Text("height")),("圆角",shape.Text("cornerRadius","0"))],v =>
+            choices.Add(new("图形", Children: () => [
+                new("尺寸", () => Ui.Fields("尺寸", [("宽度",shape.Text("width")),("高度",shape.Text("height")),("圆角",shape.Text("cornerRadius","0"))],v =>
                 {
                     var req = Target();
                     req["width"] = Parse(v[0]);
@@ -106,10 +110,11 @@ internal sealed class SceneEditor(WorkbenchScreen screen)
                     req["cornerRadius"] = Parse(v[2]);
                     Ui.Command("sceneShapeSize", req);
                 })),
-                ("转换为路径", () => Ui.Command("sceneShapePath",Target())), ("删除图形", () => Ui.Confirm("删除图形", () => Ui.Command("sceneRemoveShape",Target())))
-            ])));
+                new("转换为路径", () => Ui.Command("sceneShapePath", Target())),
+                new("删除图形", () => Ui.Confirm("删除图形", () => Ui.Command("sceneRemoveShape", Target())), Destructive: true)
+            ]));
         }
-        choices.AddRange(scene.Rows("properties").Select(p => (p.Text("property") + "   " + Values(p["values"]), (Action)(() => Property(p)))));
+        choices.AddRange(scene.Rows("properties").Select(p => new WorkbenchMenuItem(p.Text("property") + "   " + Values(p["values"]), Children: () => Property(p))));
         return choices;
     }
 
@@ -117,7 +122,7 @@ internal sealed class SceneEditor(WorkbenchScreen screen)
     private static string Values(JsonNode? values) => values is JsonArray a ? string.Join(", ", a.Select(v => v?.ToString())) : "";
     private static JsonArray Numbers(string values) => new(values.Split([',', '，', ' '], StringSplitOptions.RemoveEmptyEntries).Select(n => (JsonNode?)JsonValue.Create(Parse(n))).ToArray());
 
-    private void Property(JsonObject p)
+    private IEnumerable<WorkbenchMenuItem> Property(JsonObject p)
     {
         void Set(bool atHead)
         {
@@ -132,21 +137,21 @@ internal sealed class SceneEditor(WorkbenchScreen screen)
                 Ui.Command("sceneProperty", args);
             });
         }
-        var choices = new List<(string, Action)> { ("基础值", () => Set(false)) };
+        var choices = new List<WorkbenchMenuItem> { new("基础值", () => Set(false)) };
         if (!p.Flag("ordered"))
         {
-            choices.Add(("在播放头添加关键帧", () => Set(true)));
+            choices.Add(new("在播放头添加关键帧", () => Set(true)));
         }
         if (p.Flag("ordered") || !p.Rows("keys").Any())
         {
-            choices.Add(("新增有序变换", () => Transform(p, null)));
+            choices.Add(new("新增有序变换", () => Transform(p, null)));
         }
         foreach (var key in p.Rows("keys"))
         {
             var originalTime = EditingTimestamp.From(key["time"]);
             var display = originalTime.Display();
-            choices.Add((display, () => Ui.Choose("关键帧", [
-                ("移动", () => Ui.Prompt("时间", display, v =>
+            choices.Add(new(display, Children: () => [
+                new("移动", () => Ui.Prompt("时间", display, v =>
                 {
                     var destination = originalTime.ParseEdit(v);
                     if (destination.CompareTo(originalTime) == 0)
@@ -158,50 +163,50 @@ internal sealed class SceneEditor(WorkbenchScreen screen)
                     req["newTime"] = destination.Write();
                     Ui.Command("sceneMoveKey", req);
                 })),
-                ("插值", () => Ui.Choose("插值", new[] { "HOLD","LINEAR","EASE_IN","EASE_OUT","EASE_IN_OUT","POWER" }.Select(mode =>
-                    (mode,(Action)(() =>
+                new("插值", Children: () => OrderedTransformEditor.Interpolations.Select(item =>
+                    new WorkbenchMenuItem(item.Label, () =>
                     {
                         var req = Target(p);
                         req["time"] = key["time"]!.DeepClone();
                         req["values"] = key["values"]!.DeepClone();
                         req["curves"] = new JsonArray(((JsonArray)req["values"]!).Select(_ => (JsonNode?)new JsonObject
-                            { ["interpolation"] = mode, ["exponent"] = 1, ["start"] = 0, ["end"] = 1, ["reverse"] = false }).ToArray());
+                            { ["interpolation"] = item.Value, ["exponent"] = 1, ["start"] = 0, ["end"] = 1, ["reverse"] = false }).ToArray());
                         Ui.Command("sceneProperty", req);
-                    }))))),
-                ("删除", () =>
+                    }, key.Rows("curves").FirstOrDefault().Text("interpolation") == item.Value))),
+                new("删除", () =>
                 {
                     var req = Target(p);
                     req["time"] = key["time"]!.DeepClone();
                     Ui.Command("sceneRemoveKey", req);
-                })
-            ])));
+                }, Icon: "trash", Destructive: true)
+            ]));
         }
         var ops = p.Rows("operations").ToArray();
         foreach (var (op, index) in ops.Select((o, i) => (o, i)))
         {
             var label = Ui.L(OrderedTransformEditor.ModeLabel(op.Text("mode"))) + " · "
                 + EditingTimestamp.From(op["start"]).Display() + " – " + EditingTimestamp.From(op["end"]).Display();
-            choices.Add((label, () =>
+            choices.Add(new(label, Children: () =>
             {
-                var actions = new List<(string, Action)> { ("编辑", () => Transform(p, op)) };
+                var actions = new List<WorkbenchMenuItem> { new("编辑", () => Transform(p, op)) };
                 if (index > 0)
                 {
-                    actions.Add(("上移", () => MoveTransform(p, op, index - 1)));
+                    actions.Add(new("上移", () => MoveTransform(p, op, index - 1)));
                 }
                 if (index + 1 < ops.Length)
                 {
-                    actions.Add(("下移", () => MoveTransform(p, op, index + 1)));
+                    actions.Add(new("下移", () => MoveTransform(p, op, index + 1)));
                 }
-                actions.Add(("删除变换", () =>
+                actions.Add(new("删除变换", () =>
                 {
                     var req = Target(p);
                     req["operationId"] = op.Text("id");
                     Ui.Command("sceneRemoveTransform", req);
-                }));
-                Ui.Choose("有序变换", actions);
+                }, Icon: "trash", Destructive: true));
+                return actions;
             }));
         }
-        Ui.Choose(p.Text("property"), choices);
+        return choices;
     }
 
     private void MoveTransform(JsonObject p, JsonObject op, int index)
@@ -214,69 +219,65 @@ internal sealed class SceneEditor(WorkbenchScreen screen)
 
     private void Transform(JsonObject p, JsonObject? op)
     {
+        SelectTarget();
         new OrderedTransformEditor(screen, p, Target(p), op).Show();
     }
 
-    private void Ranges(JsonObject scene)
+    private IEnumerable<WorkbenchMenuItem> Ranges(JsonObject scene)
     {
-        if (screen.Cue is not { } cue)
+        var cue = Host.State.Rows("tracks").SelectMany(t => t.Rows("cues"))
+            .FirstOrDefault(c => c.Text("id") == target.Text("subtitleId"));
+        if (cue == null)
         {
-            return;
+            yield break;
         }
-        var choices = new List<(string, Action)>
+        yield return new("全部文字", Selected: range == null, Children: new SceneEditor(screen, target, null, state).Actions);
+        yield return new("添加文字范围", () => Ui.Fields("文字范围", [("起点", "0"), ("长度", cue.Text("text").Length.ToString())], v =>
         {
-            ("全部文字", () =>
+            Ui.Command("sceneSetRange", new()
             {
-                range = null;
-                Show();
-            }),
-            ("添加文字范围", () => Ui.Fields("文字范围", [("起点","0"),("长度",cue.Text("text").Length.ToString())], v =>
-            {
-                var id = Guid.NewGuid().ToString();
-                Ui.Command("sceneSetRange",new() { ["subtitleId"] = cue.Text("id"), ["rangeId"] = id, ["startIndex"] = int.Parse(v[0]), ["length"] = int.Parse(v[1]) });
-                range = id;
-                Show();
-            }))
-        };
-        choices.AddRange(scene.Rows("ranges").Select(r => (r.Text("text"), (Action)(() =>
-            Ui.Choose(r.Text("text"), [
-                ("选择", () =>
-                {
-                    range = r.Text("id");
-                    Show();
-                }),
-                ("删除", () => Ui.Command("sceneRemoveRange",new() { ["subtitleId"] = cue.Text("id"), ["rangeId"] = r.Text("id") }))
-            ])))));
-        Ui.Choose("文字范围", choices);
+                ["subtitleId"] = cue.Text("id"), ["rangeId"] = Guid.NewGuid().ToString(),
+                ["startIndex"] = int.Parse(v[0]), ["length"] = int.Parse(v[1])
+            });
+        }));
+        foreach (var item in scene.Rows("ranges"))
+        {
+            var id = item.Text("id");
+            yield return new(item.Text("text"), Selected: range == id, Children: () => [
+                new("选择", Children: new SceneEditor(screen, target, id, state).Actions),
+                new("删除", () => Ui.Command("sceneRemoveRange", new() { ["subtitleId"] = cue.Text("id"), ["rangeId"] = id }),
+                    Icon: "trash", Destructive: true)
+            ]);
+        }
     }
 
-    private void OrderRows(JsonObject scene)
+    private IEnumerable<WorkbenchMenuItem> OrderRows(JsonObject scene)
     {
         var rows = scene.Rows("effectRows").ToArray();
         string Label(JsonObject row) => row.Text("name", row.Text("property"));
-        Ui.Choose("特效顺序", rows.Select(row => (Label(row), (Action)(() => Ui.Choose("移动到", rows.Where(r => r != row)
-            .Select(r => (Label(r), (Action)(() =>
+        foreach (var row in rows)
+        {
+            yield return new(Label(row), Children: () => rows.Where(other => other != row)
+                .Select(other => new WorkbenchMenuItem(Label(other), () => Move(other)))
+                .Append(new WorkbenchMenuItem("末尾", () => Move(null))));
+
+            void Move(JsonObject? before)
             {
                 var args = Target();
                 args["row"] = row.DeepClone();
-                args["before"] = r.DeepClone();
-                Ui.Command("sceneMoveEffectRow", args);
-            }))).Append(("末尾", () =>
-            {
-                var args = Target();
-                args["row"] = row.DeepClone();
+                args["before"] = before?.DeepClone();
                 Ui.Command("sceneMoveEffectRow", args);
             }
-        )))))));
+        }
     }
 
-    private void Mask(JsonObject? mask)
+    private IEnumerable<WorkbenchMenuItem> Mask(JsonObject? mask)
     {
-        var choices = new List<(string, Action)>
+        var choices = new List<WorkbenchMenuItem>
         {
-            ("矩形蒙版", () => screen.ToggleSceneCanvas("rectangle")),
-            ("贝塞尔蒙版", () => screen.ToggleSceneCanvas("vector")),
-            ("吸附到字幕边缘和中心", () => Host.Perform("setSetting", new()
+            new("矩形蒙版", () => Canvas("rectangle")),
+            new("贝塞尔蒙版", () => Canvas("vector")),
+            new("吸附到字幕边缘和中心", () => Host.Perform("setSetting", new()
             {
                 ["key"] = "MaskSnapEnabled",
                 ["value"] = !Host.Settings.Flag("MaskSnapEnabled", true)
@@ -285,23 +286,23 @@ internal sealed class SceneEditor(WorkbenchScreen screen)
         if (mask != null)
         {
             choices.AddRange([
-                ("反转蒙版", () => Ui.Command("sceneInvertMask", Target())),
-                ("编辑蒙版", () => screen.ToggleSceneCanvas("mask")),
-                ("蒙版定位", () => MaskPlacement(mask)),
-                ("清除蒙版关键帧", () => Ui.Confirm("清除蒙版关键帧", () => Ui.Command("sceneClearMaskKeys", Target()))),
-                ("删除蒙版", () => Ui.Confirm("删除蒙版", () => Ui.Command("sceneRemoveMask", Target())))
+                new("反转蒙版", () => Ui.Command("sceneInvertMask", Target())),
+                new("编辑蒙版", () => Canvas("mask")),
+                new("蒙版定位", Children: () => MaskPlacement(mask)),
+                new("清除蒙版关键帧", () => Ui.Confirm("清除蒙版关键帧", () => Ui.Command("sceneClearMaskKeys", Target()))),
+                new("删除蒙版", () => Ui.Confirm("删除蒙版", () => Ui.Command("sceneRemoveMask", Target())))
             ]);
             if (mask.Text("kind") == "VECTOR" && !mask.Flag("topologyLocked"))
             {
-                choices.Add(("追加轮廓", () => screen.ToggleSceneCanvas("contour")));
-                choices.Add(("添加孔洞", () => screen.ToggleSceneCanvas("hole")));
+                choices.Add(new("追加轮廓", () => Canvas("contour")));
+                choices.Add(new("添加孔洞", () => Canvas("hole")));
             }
             foreach (var contour in mask.Rows("contours"))
             {
                 foreach (var node in contour.Rows("nodes"))
                 {
-                    choices.Add((Ui.L("节点") + " " + node.Text("id")[..8], () => Ui.Choose("节点", [
-                        ("细分", () =>
+                    choices.Add(new(Ui.L("节点") + " " + node.Text("id")[..8], Children: () => [
+                        new("细分", () =>
                         {
                             var req = Target();
                             req["contourId"] = contour.Text("id");
@@ -309,43 +310,44 @@ internal sealed class SceneEditor(WorkbenchScreen screen)
                             req["time"] = WorkbenchData.Time(Host.PositionSeconds);
                             Ui.Command("sceneSplitSegment", req);
                         }),
-                        ("删除节点", () =>
+                        new("删除节点", () =>
                         {
                             var req = Target();
                             req["nodeId"] = node.Text("id");
                             req["time"] = WorkbenchData.Time(Host.PositionSeconds);
                             Ui.Command("sceneRemoveNode", req);
                         }),
-                        ("删除轮廓", () =>
+                        new("删除轮廓", () =>
                         {
                             var req = Target();
                             req["contourId"] = contour.Text("id");
                             req["time"] = WorkbenchData.Time(Host.PositionSeconds);
                             Ui.Command("sceneRemoveContour", req);
                         })
-                    ])));
+                    ]));
                 }
             }
         }
-        Ui.Choose("蒙版", choices);
+        return choices;
     }
 
-    private void MaskPlacement(JsonObject mask)
+    private IEnumerable<WorkbenchMenuItem> MaskPlacement(JsonObject mask)
     {
         var rows = new (string Label, string Field)[]
         {
             ("锚点", "anchor"), ("轴心", "pivot"), ("偏移", "offset")
         };
-        var choices = rows.Select(row => (row.Label, (Action)(() => Ui.Fields(row.Label,
+        var choices = rows.Select(row => new WorkbenchMenuItem(row.Label, () => Ui.Fields(row.Label,
             [("X", mask[row.Field].Text("x")), ("Y", mask[row.Field].Text("y"))],
-            values => SetMaskPlacement(row.Field, Parse(values[0]), Parse(values[1])))))).ToList();
-        choices.Insert(0, ("锚点预设", () => Ui.Choose("锚点预设", new (string Label, double X, double Y)[]
+            values => SetMaskPlacement(row.Field, Parse(values[0]), Parse(values[1]))))).ToList();
+        choices.Insert(0, new("锚点预设", Children: () => new (string Label, double X, double Y)[]
         {
             ("左上", 0, 0), ("顶部居中", .5, 0), ("右上", 1, 0),
             ("居左", 0, .5), ("居中", .5, .5), ("居右", 1, .5),
             ("左下", 0, 1), ("底部居中", .5, 1), ("右下", 1, 1)
-        }.Select(anchor => (anchor.Label, (Action)(() => SetMaskPlacement("anchorPreset", anchor.X, anchor.Y)))))));
-        Ui.Choose("蒙版定位", choices);
+        }.Select(anchor => new WorkbenchMenuItem(anchor.Label, () => SetMaskPlacement("anchorPreset", anchor.X, anchor.Y),
+            mask["anchor"].Number("x") == anchor.X && mask["anchor"].Number("y") == anchor.Y))));
+        return choices;
     }
 
     private void SetMaskPlacement(string field, double x, double y)

@@ -9,6 +9,8 @@ struct MobileVideoPreset: Codable, Identifiable, Equatable, Sendable {
     var audioBitrate: Int?
     var muteAudio = false
     var encoder: BurnInEncoder?
+    // Match local-only options to the exact portable settings last saved by this device.
+    var librarySettings: SettingsJSON?
 
     var options: BurnInOptions {
         BurnInOptions(height: height, quality: quality, videoBitrate: videoBitrate,
@@ -29,6 +31,24 @@ struct MobileVideoPreset: Codable, Identifiable, Equatable, Sendable {
                     audioBitrate: settings["audioBitrate"]?.integer,
                     muteAudio: settings["audioMode"]?.text?.lowercased() == "none",
                     encoder: settings["encodingMode"]?.text?.lowercased() == "hardware" ? .hardware : .automatic)
+    }
+
+    func libraryRow(editing row: LibraryExportPreset?, previous: Self?) -> SettingsJSON {
+        let newRow = desktopRow(version: 3)
+        guard let row, let previous, case .object(var settings) = row.settings,
+              case .object(let generated)? = newRow["settings"] else { return newRow }
+        let encoderChanged = (encoder ?? .automatic) != (previous.encoder ?? .automatic)
+        if encoderChanged { settings["encodingMode"] = generated["encodingMode"] }
+        if encoderChanged || quality != previous.quality || videoBitrate != previous.videoBitrate {
+            settings["rateControlMode"] = generated["rateControlMode"]
+            settings["videoBitrate"] = generated["videoBitrate"]
+        }
+        if quality != previous.quality {
+            settings["quality"] = .number(quality == .high ? 18 : quality == .small ? 25 : 20)
+        }
+        if muteAudio != previous.muteAudio { settings["audioMode"] = generated["audioMode"] }
+        if audioBitrate != previous.audioBitrate { settings["audioBitrate"] = generated["audioBitrate"] }
+        return newRow.replacing(["settings"][...], with: .object(settings))
     }
 
     func desktopRow(version: Int) -> SettingsJSON {

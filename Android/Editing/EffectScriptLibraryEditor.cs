@@ -78,10 +78,20 @@ internal sealed class EffectScriptLibraryEditor
             name.KeyListener = null;
             name.ShowSoftInputOnFocus = false;
         }
-        form.Rows.AddView(name, new LinearLayout.LayoutParams(-1, ui.Unit(44)) { BottomMargin = spacing });
+        var headerHeight = ui.Unit(WorkbenchDesign.Metric("libraryHeaderHeight"));
+        var nameHeight = ui.Unit(34);
+        name.Background = ui.Background(ui.Inset, radius);
+        name.SetPadding(spacing, 0, spacing, 0);
+        name.SetIncludeFontPadding(false);
+        var nameRow = new FrameLayout(ui.Activity);
+        nameRow.AddView(name, new FrameLayout.LayoutParams(-1, nameHeight, GravityFlags.CenterVertical));
+        form.Rows.AddView(nameRow, new LinearLayout.LayoutParams(-1, headerHeight) { BottomMargin = spacing });
 
         var editor = ui.Stack();
-        editor.AddView(ui.Label(ui.L("源码"), 15, true));
+        var heading = ui.Label(ui.L("源码"), form.TextSize, true);
+        heading.SetIncludeFontPadding(false);
+        heading.SetPadding(0, 0, 0, 0);
+        editor.AddView(heading, new LinearLayout.LayoutParams(-1, ui.Unit(20.4f)) { BottomMargin = ui.Unit(6) });
         source = new EffectScriptSourceInput(ui)
         {
             Id = Resource.Id.library_source,
@@ -104,7 +114,8 @@ internal sealed class EffectScriptLibraryEditor
         var suggest = ui.Button("代码提示", ShowHints);
         suggest.Id = Resource.Id.library_show_completions;
         suggest.Visibility = this.editable ? ViewStates.Visible : ViewStates.Gone;
-        editor.AddView(suggest, -1, -2);
+        suggest.SetMinimumHeight(ui.Unit(34.4f));
+        editor.AddView(suggest, new LinearLayout.LayoutParams(-2, ui.Unit(34.4f)) { TopMargin = ui.Unit(6) });
         completions = ui.Stack();
         completionScroll = ui.Scroll(completions);
         completionScroll.Id = Resource.Id.library_completions;
@@ -119,7 +130,7 @@ internal sealed class EffectScriptLibraryEditor
         form.Rows.AddView(columns, -1, -2);
         columns.AddView(editor, -1, -2);
         columns.AddView(preview.View, -1, -2);
-        bool? wide = null;
+        WorkbenchWindow? layout = null;
         columns.LayoutChange += (_, _) => Adapt();
         Adapt();
 
@@ -174,16 +185,19 @@ internal sealed class EffectScriptLibraryEditor
         void Adapt()
         {
             var size = WorkbenchWindow.Read(ui.Activity);
-            var useColumns = size.Width >= ui.Unit(WorkbenchDesign.Metric("compactWidth")) &&
-                size.Height >= ui.Unit(WorkbenchDesign.Metric("compactHeight"));
-            if (wide == useColumns)
+            var useColumns = !size.Compact;
+            if (layout == size)
             {
                 return;
             }
-            wide = useColumns;
+            layout = size;
             columns.Orientation = useColumns ? Orientation.Horizontal : Orientation.Vertical;
+            var editorHeight = size.Height - 2 * headerHeight - 3 * spacing;
+            source.LayoutParameters = useColumns
+                ? new LinearLayout.LayoutParams(-1, 0, 1)
+                : new LinearLayout.LayoutParams(-1, ui.Unit(WorkbenchDesign.Metric("libraryEditorHeight")));
             editor.LayoutParameters = useColumns
-                ? new LinearLayout.LayoutParams(0, -2, 1) { RightMargin = spacing }
+                ? new LinearLayout.LayoutParams(0, editorHeight, 1) { RightMargin = spacing }
                 : new LinearLayout.LayoutParams(-1, -2);
             preview.View.LayoutParameters = useColumns
                 ? new LinearLayout.LayoutParams(0, -2, 1)

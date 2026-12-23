@@ -34,14 +34,14 @@ internal sealed class EffectInstancePanel(WorkbenchScreen screen, JsonObject cli
                 screen.Host.TogglePlayback();
             }
         }, symbol: "▶"));
-        header.AddView(Ui.Button("片段特效", () => Ui.Choose("片段特效", [
-            ("查看脚本", viewScript),
-            ("移除当前实例", () => Ui.Confirm("移除当前实例", () =>
+        header.AddView(Ui.Button("片段特效", anchor => Ui.Menu(anchor, new WorkbenchMenuItem[] {
+            new("查看脚本", viewScript),
+            new("移除当前实例", () => Ui.Confirm("移除当前实例", () =>
             {
                 Ui.Command("removeEffect", new() { ["layerId"] = LayerId, ["effectId"] = EffectId });
                 removed();
-            }))
-        ]), symbol: "⋯"));
+            }), Icon: "trash", Destructive: true)
+        }), symbol: "⋯"));
         properties.AddView(header, -1, Ui.Unit(42));
         var offset = EditingTimestamp.From(clip["animationOffset"]);
         var originalStart = EditingTimestamp.From(effect["start"]);

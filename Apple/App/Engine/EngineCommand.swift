@@ -41,4 +41,7 @@ struct EngineCommand: Encodable {
     var colorHex: String?
     var draftText: String?
     var drafts: [String: String]?
+    var baseText: String?
+    var textEdits: [SubtitleTextEdit]?
+    var richDrafts: [String: RichSubtitleDraft]?
 }

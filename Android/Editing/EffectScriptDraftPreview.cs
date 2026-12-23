@@ -81,11 +81,11 @@ internal sealed class EffectScriptDraftPreview : IDisposable
         View.AddView(settings, -1, -2);
         View.AddView(ui.Label(ui.L("预览样式"), 14, true));
         var presets = library.Rows("stylePresets").ToArray();
-        style = ui.Button("默认样式", () =>
+        style = ui.Button("默认样式", anchor =>
         {
-            var choices = presets.Select(preset => (preset.Text("name"), (Action)(() =>
-                SetStyle(preset.Text("id"), preset.Text("name")))));
-            ui.Choose("预览样式", choices.Prepend(("默认样式", () => SetStyle(null, ui.L("默认样式")))));
+            var choices = presets.Select(preset => new WorkbenchMenuItem(preset.Text("name"),
+                () => SetStyle(preset.Text("id"), preset.Text("name")), selectedStyle == preset.Text("id")));
+            ui.Menu(anchor, choices.Prepend(new WorkbenchMenuItem("默认样式", () => SetStyle(null, ui.L("默认样式")), selectedStyle == null)));
         });
         style.Gravity = GravityFlags.Start | GravityFlags.CenterVertical;
         View.AddView(style, -1, -2);
@@ -313,12 +313,12 @@ internal sealed class EffectScriptDraftPreview : IDisposable
         parameterList.AddView(ui.Label(title, 14, true));
         if (options.Length > 0)
         {
-            TextView? control = null;
-            control = ui.Button(title, () => ui.Choose(title, options.Select(option => (option.Text("label"), (Action)(() =>
+            var control = ui.Button(title, anchor => ui.Menu(anchor, options.Select(option => new WorkbenchMenuItem(option.Text("label"), () =>
             {
-                control!.Text = option.Text("label");
-                SetOverride(option.Text("value"));
-            })))));
+                ((TextView)anchor).Text = option.Text("label");
+                value = option.Text("value");
+                SetOverride(value);
+            }, option.Text("value") == value))));
             control.Text = options.FirstOrDefault(option => option.Text("value") == value).Text("label", DisplayParameter(kind, value));
             control.Gravity = GravityFlags.Start | GravityFlags.CenterVertical;
             parameterList.AddView(control, -1, -2);
@@ -338,8 +338,9 @@ internal sealed class EffectScriptDraftPreview : IDisposable
             parameterList.AddView(field, -1, ui.Unit(44));
             if (suggestions.Length > 0)
             {
-                parameterList.AddView(ui.Button("建议值", () => ui.Choose(title, suggestions.Select(option =>
-                    (option.Text("label"), (Action)(() => SelectSuggestion(option)))))), -1, -2);
+                parameterList.AddView(ui.Button("建议值", anchor => ui.Menu(anchor, suggestions.Select(option =>
+                    new WorkbenchMenuItem(option.Text("label"), () => SelectSuggestion(option),
+                        option.Text("value") == overrides.GetValueOrDefault(name, value))))), -1, -2);
             }
 
             void ParameterChanged(object? sender, TextChangedEventArgs args)

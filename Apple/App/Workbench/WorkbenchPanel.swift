@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum WorkbenchPanel: String, Codable, CaseIterable, Identifiable {
-    case preview, timeline, subtitles, styles, effects, assets, more
+    case preview, timeline, subtitles, styles, effects, assets, speechAnalysis, more
 
     static let phonePanels: [Self] = WorkbenchDesign.shared.phonePanels.map { panel in
         guard let entry = Self(rawValue: panel) else { preconditionFailure("Unknown workbench panel: \(panel)") }
@@ -17,6 +17,7 @@ enum WorkbenchPanel: String, Codable, CaseIterable, Identifiable {
         case .subtitles: "字幕"
         case .styles: "样式"
         case .effects: "特效"
+        case .speechAnalysis: "语音分析"
         case .assets: "工程素材"
         case .more: "更多"
         }
@@ -29,6 +30,7 @@ enum WorkbenchPanel: String, Codable, CaseIterable, Identifiable {
         case .subtitles: "captions.bubble"
         case .styles: "paintbrush"
         case .effects: "sparkles"
+        case .speechAnalysis: "waveform.and.person.filled"
         case .assets: "photo.stack"
         case .more: "ellipsis"
         }

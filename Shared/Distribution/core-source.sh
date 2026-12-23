@@ -35,13 +35,13 @@ prepare_mobile_core_source() {
     if [[ -z $source_override ]]; then
         git -C "$source_repository" archive "$source_commit" -- \
             Directory.Build.props Directory.Build.targets Directory.Packages.props NuGet.Config scripts/build \
-            src/AegiNext.Core src/AegiNext.Application src/AegiNext.SubtitleFormats src/AegiNext.Rendering src/AegiNext.Koumori |
+            src/AegiNext.Core src/AegiNext.Application src/AegiNext.SubtitleFormats src/AegiNext.Rendering src/AegiNext.Koumori src/AegiNext.Inference src/AegiNext.Speech |
             tar -xf - -C "$source_root"
     else
         mkdir -p -- "$source_root/src" "$source_root/scripts"
         cp -- "$source_repository"/{Directory.Build.props,Directory.Build.targets,Directory.Packages.props,NuGet.Config} "$source_root/"
         cp -R -- "$source_repository/scripts/build" "$source_root/scripts/"
-        for project in Core Application SubtitleFormats Rendering Koumori; do
+        for project in Core Application SubtitleFormats Rendering Koumori Inference Speech; do
             rsync -a --exclude bin --exclude obj "$source_repository/src/AegiNext.$project" "$source_root/src/"
         done
     fi

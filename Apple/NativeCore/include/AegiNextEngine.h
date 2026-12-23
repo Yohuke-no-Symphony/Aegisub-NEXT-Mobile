@@ -74,6 +74,9 @@ void aegnext_koumori_session_release(uint64_t session);
 void aegnext_koumori_session_release_idle(uint64_t session);
 int32_t aegnext_koumori_session_analyze(uint64_t session, const char *model_directory, const char *pcm_path, int64_t sample_count,
     void *context, int32_t (*is_cancelled)(void *), void (*progress)(void *, double), AegiNextBuffer *result);
+/* Synchronous UTF-8 speech model and inference request. Callbacks are borrowed until return. */
+int32_t aegnext_speech_execute(const char *root, const uint8_t *request, size_t length, void *context,
+    int32_t (*is_cancelled)(void *), void (*progress)(void *, double), AegiNextBuffer *result);
 void aegnext_buffer_release(AegiNextBuffer *result);
 
 #ifdef __cplusplus

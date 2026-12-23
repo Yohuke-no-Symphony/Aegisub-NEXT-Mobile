@@ -65,7 +65,7 @@ internal sealed partial class TimelineSurface
                     screen.SelectedLayer = null;
                     screen.Selection.Clear();
                     screen.RequestRender();
-                }, () => screen.TrackMenu(track));
+                }, () => Ui.Menu(this, screen.TrackMenu(track), (Header / 2, (top + bottom) / 2)));
 
             foreach (var clip in track.Rows("clips"))
             {
@@ -83,7 +83,7 @@ internal sealed partial class TimelineSurface
                 var time = $"{WorkbenchData.Clock(start)} {Ui.L("至")} {WorkbenchData.Clock(end)}";
                 yield return new("clip:" + clipId, $"{title}，{time}", new Rect((int)left, (int)top, (int)Math.Ceiling(right), (int)Math.Ceiling(bottom)),
                     screen.SelectedLayer == clipId || screen.Selection.Contains(clipId),
-                    () => screen.Select(clip, Show("TimelineAutoSeekEnabled", true)), () => screen.ClipMenu(clip));
+                    () => screen.Select(clip, Show("TimelineAutoSeekEnabled", true)), () => Ui.Menu(this, screen.ClipMenu(clip), ((left + right) / 2, (top + bottom) / 2)));
             }
         }
     }

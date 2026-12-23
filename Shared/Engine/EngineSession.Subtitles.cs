@@ -111,7 +111,7 @@ internal sealed partial class EngineSession
         {
             if (request.OptionalString("draftText") is { } draft)
             {
-                document = ApplySubtitleDraft(document, id, draft);
+                document = ApplySubtitleDraft(document, id, draft, request);
             }
 
             return edit(document, id);
@@ -174,7 +174,8 @@ internal sealed partial class EngineSession
                     throw new ArgumentException("正文草稿须属于所选字幕。");
                 }
 
-                document = ApplySubtitleDraft(document, id, draft.Value.GetString() ?? string.Empty);
+                document = ApplySubtitleDraft(document, id, draft.Value.GetString() ?? string.Empty,
+                    request.Field("richDrafts") is { ValueKind: JsonValueKind.Object } rich ? rich.Field(draft.Name) : default);
             }
         }
 
@@ -189,8 +190,12 @@ internal sealed partial class EngineSession
         return layers.Length == selection.Count ? layers : throw new KeyNotFoundException("所选字幕已不存在。");
     }
 
-    private static ProjectDocument ApplySubtitleDraft(ProjectDocument document, Guid id, string text)
+    private static ProjectDocument ApplySubtitleDraft(ProjectDocument document, Guid id, string text, JsonElement request)
     {
+        if (request.ValueKind == JsonValueKind.Object && request.Field("textEdits").ValueKind != JsonValueKind.Undefined)
+        {
+            return ApplyTextEdits(document, id, request, text);
+        }
         var oldText = document.Subtitles.First(line => line.Id == id).Text;
         if (string.Equals(oldText, text, StringComparison.Ordinal))
         {

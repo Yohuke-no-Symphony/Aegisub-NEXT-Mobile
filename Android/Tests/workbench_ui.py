@@ -97,6 +97,14 @@ class WorkbenchDevice:
             self.tap("welcome.library")
             self.capture("library", ["library.close", "library.styles", "library.effects", "library.transfer"],
                          viewport_id="library.screen")
+            self.tap("library.voices")
+            self.assert_enabled("library.voice.create")
+            self.capture("libraryvoices", ["library.close", "library.voices", "library.voice.create"],
+                         viewport_id="library.screen")
+            self.tap("library.videoPresets")
+            self.assert_enabled("library.new.videoPreset")
+            self.capture("libraryvideopresets", ["library.close", "library.videoPresets", "library.new.videoPreset"],
+                         viewport_id="library.screen")
             self.tap("library.close")
             self.tap("welcome.new")
             self.wait_for(["workbench.preview"])
@@ -138,8 +146,15 @@ class WorkbenchDevice:
             self.tap("settings.timeline.drag.offset")
             self.assert_checked("settings.timeline.drag.offset", True)
             self.tap("settings.back")
+            self.reveal("settings.speech.analysis")
+            self.tap("settings.speech.analysis")
+            self.capture("speechsettings", ["settings.sheet", "speech.device.koumori"], modal="settings")
+            self.tap("settings.back")
             self.tap("settings.close")
-            self.tap_project_action("workbench.tasks")
+            if compact and self.window_viewport[2] > self.window_viewport[3]:
+                self.tap("workbench.tasks.active")
+            else:
+                self.tap_project_action("workbench.tasks")
             self.capture("tasks", ["tasks.sheet", "tasks.close"])
         except (RuntimeError, subprocess.SubprocessError):
             self.capture_failure()
@@ -159,6 +174,11 @@ class WorkbenchDevice:
         self.tap("library.new.style")
         self.wait_for(["library.name", "library.style.format", "library.style.preview"])
         self.tap("library.name")
+        # Landscape keyboards may open a full-screen editor above the save button.
+        self.wait_for(["library.name"])
+        if b"mInputShown=true" in self.shell("dumpsys", "input_method"):
+            self.shell("input", "keyevent", "BACK")
+            self.wait_for(["library.name", "library.save"])
         self.shell("input", "text", "Parity%sstyle")
         self.tap("library.save")
 
@@ -187,8 +207,17 @@ class WorkbenchDevice:
         self.tap("library.close")
 
     def document(self):
-        self.shell("uiautomator", "dump", DUMP_PATH, timeout=15)
-        return ET.fromstring(self.command("exec-out", "cat", DUMP_PATH))
+        # A transition can yield a null root with a zero exit code. Never reuse a previous screen.
+        deadline = time.monotonic() + 24
+        while True:
+            self.shell("rm", "-f", DUMP_PATH)
+            try:
+                self.shell("uiautomator", "dump", DUMP_PATH, timeout=15)
+                return ET.fromstring(self.command("exec-out", "cat", DUMP_PATH))
+            except (ET.ParseError, subprocess.SubprocessError):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.3)
 
     def reveal_subtitle_toolbar_end(self):
         for _ in range(4):
@@ -202,9 +231,13 @@ class WorkbenchDevice:
 
     def assert_checked(self, identifier, expected):
         resource_id = f"{PACKAGE}:id/{identifier.replace('.', '_')}"
-        node = self.document().find(f".//node[@resource-id='{resource_id}']")
-        if node is None or node.get("checkable") != "true" or (node.get("checked") == "true") != expected:
-            raise RuntimeError(f"Android 控件 {identifier} 的开关状态与预期不同")
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            node = self.document().find(f".//node[@resource-id='{resource_id}']")
+            if node is not None and node.get("checkable") == "true" and (node.get("checked") == "true") == expected:
+                return
+            time.sleep(0.3)
+        raise RuntimeError(f"Android 控件 {identifier} 的开关状态与预期不同")
 
     def assert_new_project_language(self, language):
         self.wait_for(["welcome.new"])

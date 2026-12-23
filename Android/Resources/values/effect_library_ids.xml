@@ -10,6 +10,8 @@
   <item name="library_back" type="id" />
   <item name="library_styles" type="id" />
   <item name="library_effects" type="id" />
+  <item name="library_videoPresets" type="id" />
+  <item name="library_new_videoPreset" type="id" />
   <item name="library_transfer" type="id" />
   <item name="library_import" type="id" />
   <item name="library_export" type="id" />
@@ -33,4 +35,10 @@
   <item name="library_export_selection" type="id" />
   <item name="library_export_save" type="id" />
   <item name="library_export_all" type="id" />
+  <item name="library_export_presets" type="id" />
+  <item name="library_voices" type="id" />
+  <item name="library_voice_create" type="id" />
+  <item name="library_voice_sample" type="id" />
+  <item name="library_voice_train" type="id" />
+  <item name="library_voice_export" type="id" />
 </resources>

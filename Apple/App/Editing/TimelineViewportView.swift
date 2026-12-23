@@ -68,6 +68,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
     var onClearRangeAndSeek: ((Double) -> Void)?
     var onViewportCommit: ((TimelineViewportState) -> Void)?
     var onSelect: ((TimelineViewportContent.Clip) -> Void)?
+    var onSpeechSelection: ((SpeechTimelineItem) -> Void)?
     var onSelectTrack: ((String) -> Void)?
     var onCollapse: ((String) -> Void)?
     var onEdit: ((TimelineViewportContent.Drag) -> Void)?
@@ -123,7 +124,8 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
 
     private var waveHeight: CGFloat { audioTrackHeight(.waveform) }
     private var spectrumHeight: CGFloat { audioTrackHeight(.spectrogram) }
-    private var audioHeight: CGFloat { waveHeight + spectrumHeight }
+    private var speechHeight: CGFloat { CGFloat(content?.speech?.laneCount ?? 0) * clipHeight }
+    private var audioHeight: CGFloat { waveHeight + spectrumHeight + speechHeight }
 
     private var contentRowsHeight: CGFloat {
         audioHeight + (content?.tracks.reduce(0) { $0 + rowHeight($1) } ?? 0)
@@ -237,7 +239,8 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             }
             accessibilityGeometryDirty = true
         }
-        if prior?.collapsed != next.collapsed || prior?.wave != next.wave || prior?.spectrum != next.spectrum ||
+        if prior?.speech !== next.speech || prior?.speechFocus != next.speechFocus ||
+            prior?.collapsed != next.collapsed || prior?.wave != next.wave || prior?.spectrum != next.spectrum ||
             prior?.audioTrackHeights != next.audioTrackHeights || prior?.audioTrackLocale != next.audioTrackLocale ||
             prior?.selectedLayer != next.selectedLayer || prior?.selectedTrack != next.selectedTrack ||
             prior?.selectedLayers != next.selectedLayers || prior?.disabledTracks != next.disabledTracks {
@@ -632,7 +635,9 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             return
         }
         guard point.x >= labelWidth else { return }
-        if let marker = marker(at: point) {
+        if !isRulerPoint(point), let item = visibleSpeechItems().first(where: { speechRect($0).contains(point) }) {
+            onSpeechSelection?(item)
+        } else if let marker = marker(at: point) {
             onSelect?(marker.clip)
             onSeek?(marker.marker.time)
         } else if content?.classic != true, let clip = clipHit(at: point)?.clip {
@@ -1034,6 +1039,7 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
                              offset: content.audioOffset, color: UIColor(StyleColor.color(content.palette.wave)), context: context)
             }
         }
+        drawSpeech(content, context: context)
         var y = rulerHeight + audioHeight - viewport.vertical
         for (index, row) in content.tracks.enumerated() {
             let height = rowHeight(row)
@@ -1076,6 +1082,41 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
             }
             context.restoreGState()
         }
+    }
+
+    private var speechTop: CGFloat { rulerHeight + spectrumHeight + waveHeight - viewport.vertical }
+
+    private func visibleSpeechItems() -> [SpeechTimelineItem] {
+        guard speechTop + speechHeight > rulerHeight, speechTop < bounds.height else { return [] }
+        return content?.speech?.visible(from: timelineTime(at: labelWidth), to: timelineTime(at: bounds.maxX)) ?? []
+    }
+
+    private func speechRect(_ item: SpeechTimelineItem) -> CGRect {
+        let x = screenX(item.start)
+        return CGRect(x: x, y: speechTop + CGFloat(item.lane) * clipHeight + 2,
+                      width: max(2, screenX(item.end) - x), height: clipHeight - 4)
+    }
+
+    private func drawSpeech(_ content: TimelineViewportContent, context: CGContext) {
+        guard speechHeight > 0 else { return }
+        let bounds = CGRect(x: 0, y: speechTop, width: self.bounds.width, height: speechHeight)
+        fill(bounds, UIColor(WorkbenchTheme.inset))
+        context.saveGState()
+        context.clip(to: CGRect(x: 0, y: speechTop, width: labelWidth, height: speechHeight))
+        drawText(String(localized: "多人声"), at: CGPoint(x: 8, y: speechTop + 9), size: 12, color: .secondaryLabel)
+        context.restoreGState()
+        for item in visibleSpeechItems() {
+            let frame = speechRect(item)
+            let tint = UIColor(StyleColor.color(item.speaker.color))
+            context.saveGState()
+            context.clip(to: CGRect(x: labelWidth, y: speechTop, width: timeWidth, height: speechHeight).intersection(frame))
+            fill(frame, tint.withAlphaComponent(item.id == content.speechFocus ? 0.52 : 0.22))
+            fill(CGRect(x: frame.minX, y: frame.minY, width: 2, height: frame.height), tint)
+            drawText(item.speaker.name, at: CGPoint(x: max(labelWidth, frame.minX) + 5, y: frame.minY + 6),
+                     size: 12, color: .label)
+            context.restoreGState()
+        }
+        horizontalLine(context, y: bounds.maxY)
     }
 
     private func drawClip(_ clip: TimelineViewportContent.Clip, start: Double, end: Double, y: CGFloat,
@@ -1303,6 +1344,18 @@ final class TimelineViewportView: ClipShortcutResponderView, UIKeyInput, UIGestu
         }
         var y = rulerHeight + audioHeight - viewport.vertical
         let clipBounds = CGRect(x: labelWidth, y: rulerHeight, width: timeWidth, height: max(0, bounds.height - rulerHeight))
+        for item in visibleSpeechItems() {
+            let frame = speechRect(item).intersection(clipBounds)
+            guard !frame.isNull else { continue }
+            let label = TimelineAccessibilityItem(accessibilityContainer: self)
+            label.accessibilityIdentifier = "timeline.speech.\(item.id)"
+            label.accessibilityLabel = item.speaker.name
+            label.accessibilityValue = MediaTimestamp(seconds: item.start).display
+            label.accessibilityTraits = item.id == content.speechFocus ? [.button, .selected] : .button
+            label.accessibilityFrameInContainerSpace = frame
+            label.activate = { [weak self] in self?.onSpeechSelection?(item) }
+            items.append(label)
+        }
         for row in content.tracks {
             let height = rowHeight(row)
             defer { y += height }

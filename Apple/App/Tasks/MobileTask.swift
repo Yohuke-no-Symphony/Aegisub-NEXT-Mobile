@@ -8,11 +8,13 @@ struct MobileTask: Codable, Identifiable {
     enum Kind: String, Codable {
         case audioAnalysis
         case koumoriAnalysis
+        case speechAnalysis
         case videoExport
 
         var title: String {
             switch self {
             case .audioAnalysis: String(localized: "音频分析")
+            case .speechAnalysis: String(localized: "语音分析")
             case .koumoriAnalysis: String(localized: "Koumori 自动打轴")
             case .videoExport: String(localized: "视频压制")
             }
@@ -21,6 +23,7 @@ struct MobileTask: Codable, Identifiable {
         var icon: String {
             switch self {
             case .audioAnalysis: "waveform"
+            case .speechAnalysis: "waveform.and.person.filled"
             case .koumoriAnalysis: "wand.and.stars"
             case .videoExport: "film.stack"
             }

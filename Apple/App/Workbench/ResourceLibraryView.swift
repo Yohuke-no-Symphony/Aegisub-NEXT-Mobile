@@ -46,6 +46,11 @@ struct ResourceLibraryView: View {
         .task {
             await load()
         }
+        .onChange(of: page) { previous, _ in
+            if previous == .voices {
+                Task { await load() }
+            }
+        }
         .fileImporter(isPresented: $showingImporter, allowedContentTypes: EffectLibraryFileType.importTypes,
                       allowsMultipleSelection: true, onCompletion: handleImport)
         .sheet(item: $exportFile) { package in
@@ -71,7 +76,8 @@ struct ResourceLibraryView: View {
                     } label: {
                         Text(tab.title)
                             .font(.subheadline.weight(.medium))
-                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .lineLimit(2).minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity, minHeight: design.metric("libraryTabHeight"))
                             .background(page == tab ? design.color("segmentedSelection") : .clear,
                                         in: .rect(cornerRadius: design.metric("libraryRadius")))
                             .contentShape(Rectangle())
@@ -90,6 +96,14 @@ struct ResourceLibraryView: View {
                     switch page {
                     case .styles: styles
                     case .effects: effects
+                    case .voices:
+                        VoiceLibraryView(session: session, store: store, exportFile: $exportFile, busy: $busy, error: $error) {
+                            page = .transfer
+                            if review == nil { showingImporter = true }
+                        }
+                        .id(library?.revision)
+                    case .videoPresets:
+                        VideoPresetSettingsPanel { await load() }
                     case .transfer: transfer
                     }
                 }
@@ -102,7 +116,7 @@ struct ResourceLibraryView: View {
 
     @ViewBuilder
     private var styles: some View {
-        libraryAction("新建样式") { detail = .style(nil) }
+        ResourceLibraryAction("新建样式") { detail = .style(nil) }
             .accessibilityIdentifier("library.new.style")
             .disabled(library == nil)
         let styles = library?.stylePresets ?? []
@@ -122,7 +136,7 @@ struct ResourceLibraryView: View {
 
     @ViewBuilder
     private var effects: some View {
-        libraryAction("新建脚本") { detail = .script(EffectScriptDraft()) }
+        ResourceLibraryAction("新建脚本") { detail = .script(EffectScriptDraft()) }
             .accessibilityIdentifier("library.new.effect")
             .disabled(library == nil)
         if let library {
@@ -148,10 +162,10 @@ struct ResourceLibraryView: View {
     @ViewBuilder
     private var transfer: some View {
         HStack(spacing: design.metric("librarySpacing")) {
-            libraryAction("导入文件", fillsWidth: true) { showingImporter = true }
+            ResourceLibraryAction("导入文件", fillsWidth: true) { showingImporter = true }
                 .accessibilityIdentifier("library.import")
                 .disabled(review != nil)
-            libraryAction("导出资源包", fillsWidth: true) {
+            ResourceLibraryAction("导出资源包", fillsWidth: true) {
                 exportSaved = false
                 detail = .export
             }
@@ -211,20 +225,6 @@ struct ResourceLibraryView: View {
         }
     }
 
-    private func libraryAction(_ title: LocalizedStringKey, fillsWidth: Bool = false,
-                               action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, design.metric("librarySpacing"))
-                .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: 38)
-                .background(WorkbenchTheme.panel, in: .rect(cornerRadius: design.metric("libraryRadius")))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(WorkbenchTheme.accent)
-    }
-
     private func libraryRow(_ title: String, comment: String, symbol: String, identifier: String,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -272,8 +272,14 @@ struct ResourceLibraryView: View {
             let result = try await store.commitImport(id, decisions: decisions)
             switch result.status {
             case .committed:
+                let hasVoices = review?.rows.contains { $0.kind == .voice && decisions[$0.index] != .skip } == true
                 review = nil
                 if let updated = result.library { acceptChange(updated) }
+                if hasVoices {
+                    let roles = try await store.voices(VoiceRequest(kind: "voices", summary: true))
+                    session.media.koumori.speech.roles = roles.voices.map(SpeechIdentity.init)
+                }
+                try MobileSettings.shared.refreshVideoPresets()
                 status = "导入完成"
             case .stale:
                 status = "资源库已更新，请重新确认导入。"
@@ -293,12 +299,12 @@ struct ResourceLibraryView: View {
         }
     }
 
-    private func export(styles: [String], effects: [String], includeFonts: Bool, revision: String) {
+    private func export(styles: [String], effects: [String], presets: [String], includeFonts: Bool, revision: String, presetsOnly: Bool) {
         exportSaved = false
         perform {
             do {
                 exportFile = try await store.export(styleIDs: styles, effectIDs: effects,
-                                                     includeFonts: includeFonts, revision: revision)
+                                                     includeFonts: includeFonts, revision: revision, presetIDs: presets, presetsOnly: presetsOnly)
             } catch {
                 if let current = try? await store.read() { library = current }
                 throw error
@@ -324,6 +330,7 @@ struct ResourceLibraryView: View {
         busy = true
         defer { busy = false }
         do {
+            try MobileSettings.shared.refreshVideoPresets()
             let state = try await store.read()
             try Task.checkCancellation()
             library = state

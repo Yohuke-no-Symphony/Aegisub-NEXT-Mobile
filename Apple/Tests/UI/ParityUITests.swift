@@ -38,6 +38,14 @@ final class ParityUITests: XCTestCase {
         try capture("library", in: app, orientation: orientation,
                     identifiers: ["library.close", "library.styles", "library.effects", "library.transfer"],
                     viewportID: "parity.library")
+        try element("library.voices", in: app).tap()
+        try capture("libraryvoices", in: app, orientation: orientation,
+                    identifiers: ["library.close", "library.voices", "library.voice.create"],
+                    viewportID: "parity.library")
+        try element("library.videoPresets", in: app).tap()
+        try capture("libraryvideopresets", in: app, orientation: orientation,
+                    identifiers: ["library.close", "library.videoPresets", "library.new.videoPreset"],
+                    viewportID: "parity.library")
         try element("library.close", in: app).tap()
         create.tap()
 
@@ -68,12 +76,20 @@ final class ParityUITests: XCTestCase {
         try capture("settings", in: app, orientation: orientation, identifiers: ["settings.sheet", "settings.close"])
         try element("settings.appearance", in: app).tap()
         try capture("settingdetails", in: app, orientation: orientation,
-                    identifiers: ["settings.sheet", "settings.appearance.language"], modal: "settings")
+                    identifiers: ["settings.sheet", "settings.appearance.language", "settings.timeline.drag.offset"], modal: "settings")
+        app.navigationBars.buttons.firstMatch.tap()
+        try reveal("settings.speechAnalysis", in: app).tap()
+        try capture("speechsettings", in: app, orientation: orientation,
+                    identifiers: ["settings.sheet", "speech.device.koumori"], modal: "settings")
         app.navigationBars.buttons.firstMatch.tap()
         try element("settings.close", in: app).tap()
 
-        try element("workbench.project", in: app).tap()
-        try element("workbench.tasks", in: app).tap()
+        if compact && orientation.isLandscape {
+            try element("workbench.tasks.active", in: app).tap()
+        } else {
+            try element("workbench.project", in: app).tap()
+            try element("workbench.tasks", in: app).tap()
+        }
         try capture("tasks", in: app, orientation: orientation, identifiers: ["tasks.sheet", "tasks.close"])
     }
 
@@ -156,16 +172,28 @@ final class ParityUITests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.83))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.35))
         for _ in 0..<5 {
-            if target.exists && target.isHittable { return target }
+            if target.exists {
+                let frame = target.frame
+                if target.isHittable || (!frame.isEmpty && app.frame.contains(frame)) { return target }
+            }
             start.press(forDuration: 0.05, thenDragTo: end)
         }
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = "missing-\(identifier)"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
         throw ParityUIError.missingElement(identifier)
     }
 
     private func capture(_ name: String, in app: XCUIApplication, orientation: UIDeviceOrientation,
                          identifiers: [String], modal: String? = nil, viewportID: String? = nil) throws {
         let positions = try identifiers.map { identifier in
-            let control = try element(identifier == "effects.panel" ? "workbench.effects" : identifier, in: app)
+            let nativeID = switch identifier {
+            case "effects.panel": "workbench.effects"
+            case "settings.timeline.drag.offset": "settings.timeline.dragOffsetTooltip"
+            default: identifier
+            }
+            let control = try element(nativeID, in: app)
             let bounds = switch identifier {
             case "workbench.preview": try element("parity.preview", in: app).frame
             case "workbench.timeline": try element("parity.timeline", in: app).frame
